@@ -44,11 +44,6 @@ def available() -> bool:
     return os.path.exists(_exe()) and bool(_model())
 
 
-def voice_name() -> str:
-    m = _model()
-    return os.path.splitext(os.path.basename(m))[0] if m else ""
-
-
 def _read_wav(path: str) -> tuple[int, np.ndarray]:
     from scipy.io import wavfile
     sr, x = wavfile.read(path)

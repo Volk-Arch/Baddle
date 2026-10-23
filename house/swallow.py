@@ -18,12 +18,6 @@ def swallowed() -> None:
         pass  # ⊙молчит: единственный законный `pass`
 
 
-def report(fatal_only: bool = False) -> "list[tuple[str, int, str, int]]":
-    """→ [(файл, строка, тип, сколько)], частое первым; `fatal_only` — типы, не бывающие потоком управления."""
-    fatal = ("NameError", "UnboundLocalError", "AttributeError", "TypeError", "IndexError")
-    rows = [(f, ln, t, n) for (f, ln, t), n in _SEEN.items()
-            if not fatal_only or t in fatal]
-    return sorted(rows, key=lambda r: -r[3])
-
-
-
+def report() -> "list[tuple[str, int, str, int]]":
+    """→ [(файл, строка, тип, сколько)], частое первым."""
+    return sorted(((f, ln, t, n) for (f, ln, t), n in _SEEN.items()), key=lambda r: -r[3])

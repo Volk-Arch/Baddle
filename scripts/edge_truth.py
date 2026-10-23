@@ -4,15 +4,14 @@
 (`Cone.keep`: вперёд · вбок · чтения `READINGS`), пишется вместе со своим местом в мире по истинной позе записи (поза — судье,
 не органу): `media/<запись>/edges.npz` (`rows`: кадр · X · Y · дальность, м · чтения; `cols`). Шаг 2 — карта мира называет
 каждый край (`map_truth.py <запись> edges`, `.venv-carla10`): бордюр (граница полосы движения и не-движения), разметка (граница
-двух полос движения), внутри полосы, вне дороги, перекрёсток. Чтения меняются вместе с органом: правка `Cone._lines` — снять
-заново.
+двух полос движения), внутри полосы, вне дороги, перекрёсток. Чтения меняются вместе с органом: правка чтений края
+(`witnesses.ground_lines` · `cells_t` через `Cone._read`) — снять заново.
 
 usage: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/edge_truth.py <запись — снятая от покоя> [кадров = 1500]
 """
 import os
 import sys
 
-os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
 

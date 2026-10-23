@@ -1,26 +1,43 @@
-"""Поле мысли — СРЕДА (Игорь 10-07: «поле — среда, которую волны звука и зрения возмущают, интерферируют; релаксирует оно
-потому, что само такое, а не функциями на нём»). ЯДРО — волна, три закона и одно отношение; всё прочее — записи органов и
-чтения (как ядро goldlab: одна формула мира и одно отношение, Игорь 10-22).
+"""ЯДРО среды мысли — граф событий, свёрнутый в поле с синапсами (Игорь 10-22: «как ядро goldlab — событие и отношения, всё
+прочее выведено»). Обоснования — `docs/wave-operations.ru.md`; состояние, записи органов и чтения — `memory/field.py`.
 
-    волна входа    z = exp(iπ(1 + tanh(R·ê)))                       R ~ N(0, 1) по сиду среды (`project`)
-    объяснение     b = Re⟨Z − ā, c⟩/n;   u ← u + ¼(b + ctx − f − G·a − u),   a = [u > λ]·min(u, 1)       (LCA, `_settle`)
-                   ведущая ОБЪЯСНЯЕТ вход всегда, если выжил хоть кто-то; она и есть вход, если b > √(2 ln N)/√(2n) и
-                   контекст мира выносит её из ряда (`explain`); присутствие — тот же закон на волне поля (`_presence`)
-    шаг поля       H′ = κH + g·Σ J·Z + ξ·√((1 − s)·room/n),   κ = e^(−Δ/τ);   вход мира держит свой резонанс единицей
-                   J = gate·Pᵀ(x(1 − κ)/Δ),   P = строки (W∘W / Σ_вход W),   W = E + A + C + Cᵀ          (`_grain_law`)
-    рост синапсов  на появлении входа мира (событие α = неожиданность · сила звука):
-                   E_ij += ctx_i·α_j — что за чем, с ЗАДЕРЖКОЙ d_ij — средним интервалом его событий;   A — звезда целого
-    поток          подача «что за чем» приходит через d_ij: J_j = Σ_i P_ij·[out_i(t − d_ij)·e_ij + out_i(t)·(1 − e_ij)],
-                   e = E/W — доля «что за чем» в синапсе (со-удержание и разворот — сразу)
-    сумма сборки   S += x·z·Δ/τ — вид, что вход предъявляет сейчас, весом присутствия × времени; Z = ∠S на конце входа
-    ночь           E, A × 0.82;   A < 1 — обрезано                                                         (`_night`)
+СОБЫТИЕ — начало входа мира (взгляд, звучание слова, вид места, ключ целого). СБОРКА — строка поля: слово, имя, вещь, место,
+целое; её сумма — впитанное событиями, что оказались ею. Вид — всегда новое событие, сборка-ребёнок; кончился вход и ведущая
+припомнилась (L3) — ребёнок вливается в неё (сумма и синапсы — ей, ключ — её имя).
+ДВА ОТНОШЕНИЯ:
+    раньше       E_ij — сборка i была контекстом, когда пришла j: порядок — направлением, смежность — силой (Kahana 1996;
+                 Howard & Kahana 2002); интервала синапс не несёт — проведение короче зерна (Swadlow 1985)
+    объясняет    link — ближайшая известная объясняет сборку всегда, долей e (сирот нет); C_fj — j часть целого f
 
-ОТНОШЕНИЕ: j объясняет k — j вёл подавление под подсказкой k (между ними никого). Необъяснённое сиротой не живёт (Игорь
-10-22): вход, которого не узнал никто, — новая сборка, связанная с тем, что её объясняет, а её впитанное, когда вход кончился,
-объясняется снова — узнанная ведущая и есть она.
-Узел (слово, имя, вещь, место, целое) — СБОРКА: её волна
-`Z` — угол её суммы `lex` (инстар — Grossberg 1976). Новая сборка помечена и падает, пока её не захватит второй вход (Frey &
-Morris 1997). Мысль — зажигания потока (`memory/thought`). Адрес узла — ключ органа; текст — метка рта.
+L1 волна      z = exp(iπ(1 + tanh(R·ê)))                                            R ~ N(0, 1) по сиду среды
+L2 объяснение b = Re⟨Z − ā, c⟩/n;  u ← u + ¼(b + χ − f − G·a − u) ×12;  a = [u > λ]·min(u, 1)   (LCA; G — перекрытия;
+              χ — поток от того, что держат входы мира, кроме входов самой подсказки; точный код — из покоя, χ = 0)
+L3 тождество  ведущая j* = argmax u; знакомость e = b_j*/b_сам(j*) — сама вещь, градуированно (периринальная); ПРИПОМНИЛАСЬ (доля
+              1, событие вливается в неё на конце входа) — отклик выше экстремума приманок N кодов (√(2 ln N)/√(2n), Gumbel
+              1958 — статистика, рукой) И аттрактор достроился: a_j* > ½ в живом осаждении, где контекст входов мира тянет
+              мембрану (достраивание по части с контекстом — Yassa & Stark 2011; вещь × контекст — Diana, Yonelinas &
+              Ranganath 2007; Yonelinas 2002)
+L4 подача     J = gate·(Pᵀ out⁻ + J0·(a − o⁺/x_min)⁺) — всякий синапс отдаёт через зерно (out⁻ — присутствие до зерна);
+              out = x·ω(1 − κ)/Δ;  gate = (1 − x)(1 − r)·h·ω/(1 + давление сна)
+              тело (a полов) тянет к СВОЕМУ уровню a·x_min — ошибка в своих единицах (Rao & Ballard 1999): долгая нагрузка
+              предсказана тем, что поле уже держит, удар √n — к резонансу 1
+              P = строки (W∘W/Σ_вход W), W = E + A + V + Vᵀ, V = [C > 0];  ω = 1 − усталость целых;  h = f̄/(f̄ + f)
+L5 поле       H′ = κH + g·Zᵀ(JΔ) + ξ√((1 − s)(1 − κ²)),  |H′|²/n = 1,  s = ΣJ²/(ΣJ² + J0²);  вход мира — резонанс 1
+L6 ресурс     r ← r + U·x(1 − r)·Δ/миг − r·Δ/τ_rec (депрессия);  f ← f·K^(Δ/миг) + (1 − K)·min(1, x + Cx)·Δ/миг (усталость)
+L7 следы      контекст c и членство m: событие ставит 1, тают окном своего этажа и этажа над ним, звучащее целое закрывает
+L8 рост       событие α = (1 − предсказание)·сила звука:  E₁ += c ⊗ α;  A₁ += звезда целого по m — в первый сосуд
+L9 сумма      S += x·z·Δ/τ,  w += x·Δ/τ — вид, что вход предъявляет сейчас;  Z = ∠S на конце входа
+L10 зажигание порог пересечён не входом мира: подача ≥ 2σ — продолжает (через зажигания ≥ ½) или ведомо; иначе искра
+L11 синапс    ЛЕСТНИЦА СООБЩАЮЩИХСЯ СОСУДОВ (Benna & Fusi 2016): C_k du_k/dt = g_{k−1}(u_{k−1} − u_k) − g_k(u_k − u_{k+1}),
+              u_{K+1} = 0;  C_k = 2^k,  g_k = 4^(−k)/τ₁ — ступень ×8 медленнее, забывание степенное (Wixted & Ebbesen 1991);
+              видимый вес — первый сосуд; однократное стекает и выцветает, повторённое копится в глубине; сон — те же
+              часы для синапсов, и со-удержание, где воды меньше одной записи (ни разу не подкреплено), уходит
+
+ВЗЯТО РУКАМИ (как HAND у goldlab — всё прочее выведено): τ = 1.5 с (фасилитация — Mongillo 2008) · зерно Δ = 30 мс (ухо) ·
+τ_rec = 0.8 с, U = ½ (депрессия — Tsodyks & Markram 1997) · мембрана 10 мс · n = 256 осцилляторов · λ = 2σ = 2/√(2n) (бар
+дома) · бассейн ½ · усталость K = 0.99 за миг 0.2 с (`FATIGUE_KEEP`, общий закон с телом) · лестница синапса: пять
+ступеней, первая — минута (посттетаническая потенциация — Zucker & Regehr 2002), ёмкость ×2 и проводимость ×¼ на ступень
+(Benna & Fusi 2016).
 """
 from __future__ import annotations
 
@@ -29,51 +46,37 @@ from types import SimpleNamespace
 import numpy as np
 
 from house.device import torch_device
-from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, out_of_ordinary, stein
+from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, stein
 
-#: релаксация сборки, с — синаптическая фасилитация (Mongillo, Barak & Tsodyks 2008: τ_F = 1.5 с), названа биологией до
-#:   замера; окно этажа над словами — дольше в меру прожитой длины своих целых (`_windows`)
 TAU_S = 1.5
-#: зерно среды, с — зерно уха (три кадра улитки по 10 мс: тоньше ухо не различает); на нём и начала входов
 GRAIN_S = 0.03
-#: восстановление ресурса сборки, с — депрессия синапса (Tsodyks & Markram 1997: 0.45…0.8 с); миг присутствия тратит
-#:   долю U = ½ ресурса (среднее U_SE ≈ 0.5) — состояние кончается за 0.3…0.7 с (Mazzucato et al. 2015: 0.3…0.7 с)
 TAU_REC_S = 0.8
-#: мембрана сборки, с (Dayan & Abbott 2001: 10…20 мс) — успевает осесть за зерно; шаг её Эйлера — четверть мембраны
-TAU_M_S = 0.01
-_M_STEPS = int(round(GRAIN_S / (0.25 * TAU_M_S)))
-#: память отпущенного для задержек синапса, зёрен — 4τ: контекст слова падает под пол слышимости за ~3τ, дальше синапс не растёт
-RING = int(np.ceil(4.0 * TAU_S / GRAIN_S))
-#: что остаётся от синапса за ночь — сон уменьшает синапсы на ~18 % (площадь контакта аксон–шипик: de Vivo et al. 2017;
-#:   SHY — Tononi & Cirelli 2014)
-NIGHT_KEEP = 0.82
-#: проекции входа в фазы среды — матрица на (n, сид, ширина входа), одна на процесс
+_M_STEPS = int(round(GRAIN_S / (0.25 * 0.01)))           # мембрана 10 мс, шаг Эйлера — четверть мембраны
+LADDER = 5                                                # ступеней сосудов синапса: 1 мин, 8 мин, ~1 ч, ~8.5 ч, ~3 сут
+TAU_PTP_S = 60.0                                          # первая ступень — посттетаническая потенциация (Zucker & Regehr 2002)
+AGE_GRAINS = int(round(MOMENT_S / GRAIN_S))                # синапсы стареют на сетке зёрен мира — мигами (ступень ≫ мига)
 _R: dict = {}
 
-
-def grain_of(t: float) -> int:
-    """Час мира `t` (с) → зерно, в котором он лежит: до него среда живёт (`live_to`) и в нём просыпается. Вход мира и тела
-    звучит от ближайшей границы зерна до ближайшей (`sound`, `afferent`)."""
-    return int(np.floor(float(t) / GRAIN_S + 1e-6))
-
-#: области поля — по префиксу ключа органа; прочее — своя область
 _AREAS = ("слово:", "имя:", "вещь:", "chunk:", "тело:", "место:")
 WORD, NAME, THING, CHUNK, BODY, PLACE, OTHER = range(7)
 
 
-class Core:
-    """ЯДРО среды — его законы; состояние и чтения — у среды (`memory/field.BeliefCore`)."""
+def grain_of(t: float) -> int:
+    """Час мира `t` → зерно, в котором он лежит."""
+    return int(np.floor(float(t) / GRAIN_S + 1e-6))
 
-    # ── ЯДРО · волна входа ──
+
+class Core:
+    """Законы среды; состояние, записи и чтения — `memory/field.BeliefCore`."""
+
+    # ── L1 волна ──
     def _z(self, phases):
-        """Фазы → единичные фазоры на устройстве."""
         torch, dev = torch_device()
-        xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
-        return torch.as_tensor(np.exp(1j * xi), dtype=torch.complex64, device=dev)
+        return torch.as_tensor(np.exp(1j * (np.asarray(phases, dtype=float)[: self.n] % TWO_PI)), dtype=torch.complex64,
+                               device=dev)
 
     def prepare(self, size: int):
-        """Проекция входа ширины `size` — матрица по сиду среды (на видеокарте, если есть); строить дорого: вне замка ядра,
-        под ним только читается. → матрица."""
+        """Проекция входа ширины `size` по сиду среды (строить дорого — вне замка ядра)."""
         key = (self.n, self._seed, int(size))
         if key not in _R:
             R = np.random.default_rng(self._seed + 1).standard_normal((self.n, int(size))).astype(np.float32)
@@ -82,60 +85,45 @@ class Core:
         return _R[key]
 
     def project(self, e) -> np.ndarray:
-        """Вход (массив хоста или тензор устройства) → N фаз ∈ [0, 2π) — вход всякой волны в среду: слово, вид, место.
-        Проекция принадлежит принимающей среде, по её сиду (переживает рестарт без сохранения): случайная проекция входа в
-        популяцию (Dasgupta, Stevens & Navlakha 2017); единичный вход, `R @ e ~ N(0,1)`, tanh на размах
-        (недомасштабированный вход свалил бы фазы в π)."""
-        return self.project_rows(e.reshape(1, -1) if hasattr(e, "numel") else np.asarray(e, dtype=np.float32).reshape(1, -1)
-                                 )[0].cpu().numpy().astype(float)
+        """Вход → n фаз (случайная проекция в популяцию — Dasgupta, Stevens & Navlakha 2017)."""
+        e = e.reshape(1, -1) if hasattr(e, "numel") else np.asarray(e, dtype=np.float32).reshape(1, -1)
+        return self.project_rows(e)[0].cpu().numpy().astype(float)
 
     def project_rows(self, E):
-        """Входы строками (k, D) → фазы (k, n), одной матрицей — закон `project` (вход вещи под взглядом и кандидаты шаблона
-        читаются одним путём)."""
+        """Входы строками (k, D) → фазы (k, n)."""
         torch, _dev = torch_device()
         E = torch.as_tensor(E).float()
         E = E / torch.linalg.vector_norm(E, dim=1, keepdim=True).clamp_min(1e-9)
         R = self.prepare(E.shape[1])
         R = torch.as_tensor(R, device=E.device) if isinstance(R, np.ndarray) else R
-        Y = E.to(R.device) @ R.T
-        return (torch.tanh(Y) + 1.0) * float(np.pi)
+        return (torch.tanh(E.to(R.device) @ R.T) + 1.0) * float(np.pi)
 
     def _cue(self, cue):
-        """Подсказка — волна (комплексная) или фазы (единичными фазорами) — мощностью одной полной сборки (|c|²/n = 1)."""
+        """Подсказка (волна или фазы) мощностью одной полной сборки, |c|²/n = 1."""
         torch, dev = torch_device()
         if hasattr(cue, "numel"):
-            c = cue.to(dev) if cue.is_complex() else torch.exp(1j * cue.to(dev).double()).to(torch.complex64)
+            c = cue.to(dev) if cue.is_complex() else torch.exp(1j * cue.to(dev).double())
         else:
             c = np.asarray(cue)
-            c = (torch.as_tensor(c, dtype=torch.complex64, device=dev) if np.iscomplexobj(c) else self._z(c))
+            c = torch.as_tensor(c, device=dev) if np.iscomplexobj(c) else self._z(c)
         c = c.to(torch.complex64)
         return c * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(c).clamp_min(1e-12))
 
-    # ── ЯДРО · объяснение — один закон: присутствие под подсказкой ──
+    # ── L2 объяснение ──
     def _axes(self):
-        """Общая ось кодов СВОЕЙ популяции (область ⊕ этаж — тот же пул, где идёт подавление): средняя волна её живых,
-        сжатая к нулю на шум своей выборки (James & Stein 1961: среднее N единичных фазоров несёт шум n/N; ось, не стоящая
-        над ним, — ноль); у одиночной популяции (сердце) оси нет; общее тождества не несёт, и у каждой популяции оно своё
-        (слова делят мало, целые — направление своих частей); живёт, пока строение то же (`_restructure`). → (строк, n):
-        ось строки."""
-        if self._ax is not None:
-            return self._ax
-        torch, _dev = torch_device()
-        pop = torch.stack([self.area, self.lvl.round().long()], 1)
-        uniq, inv = torch.unique(pop, dim=0, return_inverse=True)
-        live = self.live.to(self.x.dtype)
-        N = torch.zeros(uniq.shape[0], dtype=self.x.dtype, device=self.Z.device).index_add_(0, inv, live)
-        m = torch.zeros((uniq.shape[0], self.n), dtype=self.Z.dtype, device=self.Z.device).index_add_(
-            0, inv, self.Z * live[:, None].to(self.Z.dtype)) / N.clamp_min(1.0)[:, None]
-        shrink = stein(self.n / N.clamp_min(1.0), m.abs().pow(2).sum(1).clamp_min(1e-12))
-        self._ax = (m * shrink[:, None])[inv] * live[:, None].to(self.Z.dtype)
+        """Общая ось кодов своей популяции (область ⊕ этаж), сжатая к нулю на шум выборки (James & Stein 1961)."""
+        if self._ax is None:
+            torch, _dev = torch_device()
+            _u, inv = torch.unique(torch.stack([self.area, self.lvl.round().long()], 1), dim=0, return_inverse=True)
+            live = self.live.to(self.x.dtype)
+            N = torch.zeros(int(inv.max()) + 1, dtype=live.dtype, device=live.device).index_add_(0, inv, live).clamp_min(1.0)
+            m = torch.zeros((N.shape[0], self.n), dtype=self.Z.dtype, device=live.device).index_add_(
+                0, inv, self.Z * live[:, None].to(self.Z.dtype)) / N[:, None]
+            self._ax = (m * stein(self.n / N, m.abs().pow(2).sum(1).clamp_min(1e-12))[:, None])[inv] * live[:, None]
         return self._ax
 
     def _lca(self, b, G, lam, u):
-        """LCA — разреженное объяснение (Rozell, Johnson, Baraniuk & Olshausen 2008): мембрана `u` тянется к отклику `b` за
-        вычетом торможения выживших в меру ПОЛОЖИТЕЛЬНОГО перекрытия их волн `G` (закон Дейла — King, Zylberberg & DeWeese
-        2013); выживает выступившее над `lam` и держит свою амплитуду до насыщения; оседает за зерно (`TAU_M_S`). →
-        (мембрана, присутствие ∈ [0, 1])."""
+        """LCA (Rozell et al. 2008): мембрана тянется к отклику за вычетом торможения выживших по их перекрытию (Дейл)."""
         torch, _dev = torch_device()
         a = torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u))
         for _ in range(_M_STEPS):
@@ -143,255 +131,187 @@ class Core:
             a = torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u))
         return u, a
 
-    def _settle(self, rows, c, live: bool = False):
-        """Подсказка `c` звучит популяции `rows` тем же подавлением, что держит присутствие (`_presence`: коды против своей
-        оси, бар — шум суперпозиции 2σ и пол слышимости 1/√n): с покоя или — `live` — в ЖИВУЮ популяцию, где к отклику
-        прибавлен КОНТЕКСТ — поток одного зерна от того, что держат входы мира (место, только что виденное и услышанное), к
-        сборке, кроме неё самой (вещь, с которой глаз ушёл, держится собой, а не контекстом); не мысль: блуждая, она подняла бы
-        родню из чужого места (вещь в месте — Gaffan 1994); кто не выступил над баром, не выступит и в подавлении
-        (торможение только тормозит). → (строки выступивших, их отклик на подсказку, их контекст над рядом популяции, мембрана,
-        присутствие)."""
+    def _settle(self, rows, c, live: bool = False, own=()):
+        """Подсказка `c` звучит популяции `rows`; `live` — в живую: с контекстом χ (поток от того, что держат входы мира,
+        кроме входов самой подсказки `own`) и током усталости. → (выжившие, отклик, мембрана, присутствие)."""
         torch, _dev = torch_device()
         Zc = self.Z[rows] - self._axes()[rows]
         b = (Zc.conj() @ c).real / self.n
-        if live:                                                   # контекст — что предъявляет мир: держимое входов мира
+        drive = b - self.f[rows] if live else b
+        src = sorted({s[0] for s in self._src} - set(own)) if live else []
+        if src:
             xw = torch.zeros_like(self.x)
-            if self._src:
-                src = torch.as_tensor(sorted({s[0] for s in self._src}), device=self.x.device)
-                xw[src] = self.x[src]
-            ctx = (self.P.T @ xw)[rows] - self.P[rows, rows] * xw[rows]
-        else:
-            ctx = torch.zeros_like(b)
-        drive = b + ctx - self.f[rows] if live else b             # живая — с током адаптации: пройденное только что устало
+            ix = torch.as_tensor(src, device=self.x.device)
+            xw[ix] = self.x[ix]
+            drive = drive + (self.P.T @ xw)[rows]
         lam = max(TWO_SIGMA / float(np.sqrt(2.0 * self.n)), self.x_min)
         on = drive > lam
-        ord_ctx = out_of_ordinary(ctx.cpu().numpy()) if live and ctx.numel() else 0.0
-        rows, Zc, b, ctx, drive = rows[on], Zc[on], b[on], ctx[on], drive[on]
+        rows, Zc, b, drive = rows[on], Zc[on], b[on], drive[on]
         if rows.numel() == 0:
-            return rows, b, ctx - ord_ctx, b, b
+            return rows, b, b, b
         G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0)
         G.fill_diagonal_(0.0)
         u, a = self._lca(drive, G, lam, torch.zeros_like(drive))
-        return rows, b, ctx - ord_ctx, u, a
-
-    def _population(self, area: int, floor: "int | None"):
-        m = self.live & (self.area == area)
-        if floor is not None:
-            m &= self.lvl == float(floor)
-        return m.nonzero().flatten()
-
-    def explain(self, area: int, cue, floor: "int | None" = None, basin: "float | None" = HALF_SATURATED,
-                besides=()) -> tuple:
-        """ОБЪЯСНЕНИЕ И ТОЖДЕСТВО — один закон для слова, имени, вещи, места и целого: подсказка `cue` звучит популяции области
-        `area` (на этаже `floor`, кроме `besides`) подавлением присутствия (`_settle`) — ведущая сборка, что выжила и ведёт
-        мембрану, ОБЪЯСНЯЕТ вход всегда, если выжил хоть кто-то («примерно знаю, что это» — периринальная кора отвечает всегда;
-        Игорь 10-22), и вход — она сама, если узнана: узнавание, которое всегда что-то узнаёт, — не узнавание. Первые сборки
-        этажа узнаются как всякие. Чем узнана — от рода входа. ТОЧНЫЙ код (слово двери текста, целое: тот же звук — тот же
-        код) держит подсказку в своём БАССЕЙНЕ — присутствие выше `basin` (½ — сходимость на один аттрактор): «ток» не «кот».
-        ГРАДУИРОВАННЫЙ вход (`basin` None — вид вещи, форма имени: тот же предмет в другой раз, та же лексема в другой форме
-        похожи лишь отчасти) звучит в ЖИВУЮ популяцию, и ведущий узнан, если сама подсказка стоит над экстремумом шанса N кодов
-        популяции (σ·√(2 ln N), σ = 1/√(2n) — Gumbel 1958; не ниже бара дома); вход живёт в СЦЕНЕ (вид вещи — она в месте,
-        Gaffan 1994; Komorowski et al. 2009) и зовёт второго свидетеля — контекст, поток от того, что держат входы мира,
-        выносит ведущего из ряда популяции (`out_of_ordinary`): вид родню не различает (V·60). Только чтение. → (ведущая |
-        None, её присутствие, узнана ли)."""
-        pop = self._population(area, floor)
-        if besides:
-            own = {self._row[str(k)] for k in besides if str(k) in self._row}
-            pop = pop[[int(r) not in own for r in pop.tolist()]]
-        rows, b, ctx, u, a = self._settle(pop, self._cue(cue), live=basin is None)
-        if rows.numel() == 0:
-            return None, 0.0, False
-        j = int(u.argmax())
-        v = float(a[j])
-        lead = self._key_at[int(rows[j])]
-        if basin is None:
-            n_pop = max(2, int(pop.numel()))
-            bar = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(n_pop)))) / float(np.sqrt(2.0 * self.n))
-            return lead, v, float(b[j]) > bar and float(ctx[j]) > 0.0
-        return lead, v, v > float(basin)
+        return rows, b, u, a
 
     def _presence(self, H):
-        """Присутствие — РАЗРЕЖЕННОЕ ОБЪЯСНЕНИЕ волны сборками, подавлением (`docs/fep-subtractive-derivation.ru.md`: паттерн
-        — то, что не подавлено; `_lca`): мембрана `u` сборки тянется к её резонансу с волной за вычетом торможения выживших
-        соседей СВОЕГО ЭТАЖА — слово объясняется среди слов, целое среди целых; этаж этажа не гасит (предиктивное кодирование,
-        ART — Rao & Ballard 1999, Grossberg 2013); общая ось кодов вне конкуренции; выживает выступившее над шумом
-        суперпозиции 2σ(|H|) и над полом слышимости 1/√n; усталость пройденного `f` — ток адаптации мембраны. Конкуренция —
-        одна, это она. → присутствие ∈ [0, 1]."""
+        """Присутствие — разреженное объяснение волны поля сборками своего этажа (тот же LCA), с током усталости."""
         torch, _dev = torch_device()
         geo = self._geo
-        b = (geo.Zc.conj() @ H).real / self.n
-        noise = H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0)))
-        lam = torch.clamp(TWO_SIGMA * noise, min=self.x_min)
-        u, a = self._lca(b - self.f, geo.G, lam, self.u)
+        lam = torch.clamp(TWO_SIGMA * H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0))), min=self.x_min)
+        u, a = self._lca((geo.Zc.conj() @ H).real / self.n - self.f, geo.G, lam, self.u)
         self.u.copy_(u * geo.live)
         return a * geo.live
 
-    # ── ЯДРО · шаг поля и рост синапсов ──
+    # ── L3 тождество ──
+    def explain(self, area: int, cue, floor: "int | None" = None, live: bool = False, besides=()) -> tuple:
+        """ДВА ПРОЦЕССА УЗНАВАНИЯ (L3; Yonelinas 2002): ведущая — по мембране — объясняет вход всегда («примерно знаю, что
+        это») ЗНАКОМОСТЬЮ e — долей отклика самой вещи, без контекста (периринальная). ПРИПОМНИЛАСЬ — отклик выше экстремума
+        приманок N кодов (Gumbel) и её аттрактор достроился: присутствие в бассейне, куда мембрану тянут вид и контекст
+        входов мира (`live`; достраивание по части с контекстом — Yassa & Stark 2011; Norman & O'Reilly 2003; вещь ×
+        контекст — Diana, Yonelinas & Ranganath 2007); доля такой — 1. Точный код звучит из покоя (дверь кладёт слово раньше
+        звука). Только чтение. → (ведущая | None, доля, припомнилась ли)."""
+        pop = self.live & (self.area == area)
+        if floor is not None:
+            pop &= self.lvl == float(floor)
+        own = [self._r(k) for k in besides if str(k) in self]
+        for r in own:
+            pop[r] = False
+        pop = pop.nonzero().flatten()
+        rows, b, u, a = self._settle(pop, self._cue(cue), live, own)
+        if rows.numel() == 0:
+            return None, 0.0, False
+        j = int(u.argmax())
+        r = int(rows[j])
+        mine = float(((self.Z[r] - self._axes()[r]).conj() @ self.Z[r]).real) / self.n
+        e = min(1.0, max(0.0, float(b[j]) / max(mine, 1e-12)))
+        chance = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(max(2, int(pop.numel())))))) / float(np.sqrt(2.0 * self.n))
+        same = float(b[j]) > chance and float(a[j]) > HALF_SATURATED
+        return self._key_at[r], (1.0 if same else e), same
+
+    # ── запросы подсказкой (L2, только чтение) ──
+    def surfaced(self, cue, floor: int, besides=()) -> list:
+        """ЧТО ВСПЛЫЛО: целые этажа `floor`, выжившие под подсказкой (часть восстанавливает целое — Marr 1971), кроме
+        `besides`. → [(целое, присутствие)] ↓."""
+        pop = self.live & (self.area == CHUNK) & (self.lvl == float(floor))
+        for k in besides:
+            if k in self:
+                pop[self._r(k)] = False
+        rows, _b, _u, a = self._settle(pop.nonzero().flatten(), self._cue(cue))
+        return sorted(((self._key_at[int(r)], float(v)) for r, v in zip(rows.tolist(), a.tolist()) if v > 0.0),
+                      key=lambda kv: -kv[1])
+
+    def tuned(self, area: int, cues) -> np.ndarray:
+        """ШАБЛОН ВНИМАНИЯ (Desimone & Duncan 1995): резонанс подсказок с тем, что держит мысль области, в меру того, как
+        крепко она держит; мысль ничего не держит — единицы. → (k,) ∈ [0, 1]."""
+        torch, _dev = torch_device()
+        rows = self._inside(area)
+        if rows.numel() == 0 or not len(cues):
+            return np.ones(len(cues))
+        ax = self._axes()[rows]
+        T = (self.x[rows].to(self.Z.dtype)[:, None] * (self.Z[rows] - ax)).sum(0)
+        C = torch.exp(1j * torch.as_tensor(cues, device=self.Z.device).double()).to(self.Z.dtype) - ax[0][None, :]
+        g = (C.conj() @ T).real / (torch.linalg.vector_norm(C, dim=1) * torch.linalg.vector_norm(T)).clamp_min(1e-12)
+        s = 1.0 - torch.prod(1.0 - self.x[rows].clamp(0.0, 1.0))
+        return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
+
+    # ── L4–L8, L10: зерно — два графа (до входа мира и после) ──
     def _grain_law(self):
-        """Закон зерна среды. Состояние — волна поля `H`: отпускает за τ; присутствие — её разреженное объяснение сборками
-        (`_presence`) — окно держимого: оно осыпается само, и новая тема его рассыпает. Отпущенное тянет получателей по синапсам
-        (вбок, вниз и вверх по этажам, к со-удержанным), тело — своей афферентной силой (`afferent`), в меру места (полная
-        сборка не берёт) и РЕСУРСА: быстрого — депрессия, кончающая состояние за доли секунды (`TAU_REC_S`), и медленного —
-        усталость пройденного (`FATIGUE_KEEP` за миг: отдых ~20 с), что делит тягу средней усталостью популяции (адаптация
-        уравнивает средние ответы — Benucci, Saleem & Carandini 2013). Мысль, что держит себя сама, кончается усталостью
-        ЦЕЛОГО: его тратит каждая пройденная часть сполна, и уставшее целое гасит своих — и отдачу, и приём (общий порог
-        единицы — Russo & Treves 2012; медленный калиевый ток UP-состояния — Compte et al. 2003). Получатели соревнуются только
-        в присутствии — подавлением (`_presence`): второго закона конкуренции нет. ПОТОК — по трём синапсам на каждом зерне:
-        «что за чем» `E`, разворот `C` в обе стороны и со-удержание `A`; синапс — в квадрате своей специфичности: вход `k`
-        делится на всех, кто в него ведёт, — хаб берёт мало; строка — на единицу. ПЛАСТИЧНОСТЬ — свойство среды (Хебб 1949;
-        STDP — Bi & Poo 1998): СОБЫТИЕ — вход, что мир предъявил с этого зерна, весом своей неожиданности `1 − u` (чего
-        мембрана до прихода не предсказала: предсказание — предактивация, Rao & Ballard 1999; ожиданное не учит — Rescorla &
-        Wagner 1972) и силы своего звука (`_heft`); «что за чем» — от СЛЕДА прежних событий своего этажа к нему (контекст
-        тает за окно этажа над ним — Howard & Kahana 2002; `_windows`); целое, прозвучав, закрывает цепь своих частей;
-        со-удержание — ЗВЕЗДА ЦЕЛОГО: с тем, что в следе цепи, — частями того же складывающегося целого (предмет не становится
-        хабом от со-присутствия всего этажа) и видом и местом рядом (их след ключ речи не закрывает — `_speech`), единица на
-        событие, деленная в меру их следа (гетеросинаптическая норма — Chistiakova et al. 2014); своя мысль и тело синапсов
-        не растят. Среда — НАКАЧКА (Игорь 10-08: «мысли в тихой комнате не
-        затухают»): мощность постоянна, одна полная сборка (|H|²/n = 1 — Raichle & Mintun 2006); когерентна её доля
-        s = ΣJ²/(ΣJ² + J0²) (нормировка с полунасыщением на полу слышимости — Carandini & Heeger 2012), прочее — флуктуация n
-        осцилляторов (Mazzucato et al. 2015). ЗАЖИГАНИЕ — сборка, пересёкшая порог подавления в этом зерне не входом мира (Dehaene &
-        Changeux 2011); зажжённое невосприимчиво, пока след его зажигания не упал под пол слышимости (ресурс
-        восстанавливается за `TAU_REC_S`; рефрактерность после зажигания — Raymond, Shapiro & Arnell 1992); ПРОДОЛЖАЕТ
-        прежние зажигания, если подача, пришедшая к нему через них, стоит над случайным толчком флуктуации (2σ — бар дома):
-        два чтения одной накачки. Зерно — запись (`house.device`): до входа мира и после — два графа на строение среды. →
-        (до, после)."""
         from house.device import capture
         torch, dev = torch_device()
         cap = self.x.shape[0]
         keep = float(np.exp(-GRAIN_S / TAU_S))
-        J0 = self.x_min * (1.0 - keep) / GRAIN_S                    # тяга сборки на полу слышимости по полному синапсу
+        room = self.n * (1.0 - keep * keep)                              # подача одной полной сборки, |H|²/n = 1
+        J0 = self.x_min * (1.0 - keep) / GRAIN_S                          # отдача сборки на полу — полунасыщение накачки
         rec = float(np.exp(-GRAIN_S / TAU_REC_S))
-        a = SimpleNamespace(free=torch.zeros(cap, dtype=self.x.dtype, device=dev), aff=torch.zeros(cap, dtype=self.x.dtype,
-                            device=dev), aff_at=(), p=torch.zeros((), dtype=torch.float64, device=dev),
-                            rand=torch.zeros(self.n, dtype=torch.float64, device=dev), k=torch.zeros((), dtype=torch.float32,
-                            device=dev), ring=torch.zeros((), dtype=torch.int64, device=dev), out=None, graph=None)
-        b = SimpleNamespace(H=torch.zeros_like(self.H), alpha=torch.zeros(cap, dtype=self.x.dtype, device=dev),
-                            xs=torch.zeros(cap, dtype=self.x.dtype, device=dev), out=None, graph=None)
+        moments = GRAIN_S / MOMENT_S
+        zeros = lambda *s, dt=torch.float32: torch.zeros(s, dtype=dt, device=dev)  # noqa: E731
+        a = SimpleNamespace(free=zeros(cap), aff=zeros(cap), aff_at=(), p=zeros(dt=torch.float64), rand=zeros(
+            self.n, dt=torch.float64), k=zeros(), out=None, graph=None)
+        b = SimpleNamespace(H=torch.zeros_like(self.H), alpha=zeros(cap), xs=zeros(cap), out=None, graph=None)
 
-        def before(io):
-            x0 = self.x.clone()
-            geo = self._geo
-            S = self.E + self.A + geo.V + geo.V.T
-            w = S * S / S.sum(0).clamp_min(1e-12)[None, :]
+        def before(io):                                                   # L4, L5
+            x0, geo = self.x.clone(), self._geo
+            W = self.E + self.A + geo.V + geo.V.T
+            w = W * W / W.sum(0).clamp_min(1e-12)[None, :]
             self.P.copy_(w / w.sum(1, keepdim=True).clamp_min(1e-12))
-            awake = 1.0 - (geo.whole.T @ self.f) / geo.whole_n         # бодрость целого, где узел — часть
-            out = x0 * ((1.0 - keep) / GRAIN_S) * awake
-            o = (self.Z.conj() @ self.H).real / self.n
-            fm = (self.f * geo.live).sum() / geo.live_n                # гомеостаз популяции: средняя тянет вполовину,
-            homeo = torch.where(self.f > 0, fm / (fm + self.f).clamp_min(1e-12), torch.ones_like(self.f))   # отдохнувший — вся
+            awake = 1.0 - (geo.whole.T @ self.f) / geo.whole_n
+            out = x0 * awake * ((1.0 - keep) / GRAIN_S)
+            fm = (self.f * geo.live).sum() / geo.live.sum().clamp_min(1.0)
+            homeo = torch.where(self.f > 0, fm / (fm + self.f).clamp_min(1e-12), torch.ones_like(self.f))
             gate = io.free * (1.0 - x0) * (1.0 - self.dep) * homeo * awake / (1.0 + io.p)
-            # отпущенное помнится кольцом; подача «что за чем» приходит через задержку своего синапса, прочее — сразу
-            self.out_ring.index_copy_(0, io.ring.view(1), out[None, :])
-            self.ign_ring.index_copy_(0, io.ring.view(1), (out * self.ign)[None, :])
-            lag = torch.remainder(io.ring - self.Ed.round().long(), RING)
-            Pe = self.P * (self.E / S.clamp_min(1e-12))
-            Pn = self.P - Pe
-
-            def supply(now, ring):
-                return Pn.T @ now + (Pe * torch.gather(ring.T, 1, lag)).sum(0)
-            J = (supply(out, self.out_ring) + io.aff * J0 * (1.0 - o).clamp(min=0.0)) * gate
-            through = supply(out * self.ign, self.ign_ring) * gate     # тяга через прежние зажигания
+            o = (self.Z.conj() @ self.H).real / self.n
+            J = (self.P.T @ out + J0 * (io.aff - o.clamp(min=0.0) / self.x_min).clamp(min=0.0)) * gate
+            through = (self.P.T @ (out * self.ign)) * gate
             jj = (J * J).sum()
             s = jj / (jj + J0 * J0)
             D = self.Z.T @ (J * GRAIN_S).to(self.Z.dtype)
             kH = self.H * keep
-            dd = D.abs().pow(2).sum()
-            bb = (kH.conj() * D).real.sum()
-            room = self.n * (1.0 - keep * keep)    # подача: столько, сколько отпускает одна полная сборка (|H|²/n = 1)
+            dd, bb = D.abs().pow(2).sum(), (kH.conj() * D).real.sum()
             g = torch.where(dd > 0, (torch.sqrt(bb * bb + dd * room * s) - bb) / dd.clamp_min(1e-30), torch.zeros_like(dd))
-            # флуктуация — остаток накачки волной случайных фаз; её толчок по коду сборки — σ = √((1 − s)·room)/(n√2)
-            xi = torch.exp(1j * TWO_PI * io.rand)
-            # подача через прежние зажигания за зерно и стационарный толчок флуктуации на код (2σ — бар дома): приёмник
-            #   копит обе с утечкой волны — когерентное складывается, случайное — блужданием, σ/√(1 − keep²)
-            bar = TWO_SIGMA * torch.sqrt((1.0 - s) * room / 2.0) / self.n / float(np.sqrt(1.0 - keep * keep))
-            return x0, 2.0 * through >= J, J * (GRAIN_S * g), bar, kH + D * g + (
-                xi * torch.sqrt((1.0 - s) * room / self.n).double()).to(self.H.dtype)
+            bar = TWO_SIGMA * torch.sqrt((1.0 - s) / (2.0 * self.n))       # 2σ флуктуации на код
+            noise = torch.exp(1j * TWO_PI * io.rand) * torch.sqrt((1.0 - s) * room / self.n).double()
+            # маршрут подачи — чтение подачи: копится с утечкой волны; выше флуктуации — через прежние зажигания (1) или
+            #   ведомо (2), ниже — 0; ничего не пришло через зажигания — не продолжение (тело, предсказанная нагрузка)
+            self.pull.copy_(self.pull * keep + J * (GRAIN_S * g))
+            route = (self.pull > bar).to(torch.int8) * (1 + (2.0 * through <= J).to(torch.int8))
+            return x0, route, kH + D * g + noise.to(self.H.dtype)
 
-        def after(io):
-            x0, share, total, bar, _H = a.out
+        def after(io):                                                    # L2 присутствие, L6–L8, L10
+            x0, route, _H = a.out
             self.H.copy_(io.H)
-            u0 = self.u.clone()                                        # предсказание — мембрана до прихода
+            u0 = self.u.clone()                                           # предсказание — мембрана до прихода
             x = self._presence(io.H)
             self.x.copy_(x)
             geo = self._geo
-            # ресурс сборки: быстрый — депрессия (миг присутствия тратит долю U = ½, восстановление за `TAU_REC_S`);
-            #   медленный — один закон узлов мысли и актов тела (`FATIGUE_KEEP` за миг: отдых ~20 с); целое тратит каждая его
-            #   пройденная часть сполна (часть тратит целое — Rabinovich et al. 2014)
-            moments = GRAIN_S / MOMENT_S
-            self.dep.copy_((self.dep + HALF_SATURATED * x * (1.0 - self.dep) * moments
-                            - self.dep * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
             spent = (x + geo.V @ x).clamp(max=1.0)
             self.f.copy_((self.f * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
-            # пластичность: удивительное появление входа мира. «Что за чем» — от КОНТЕКСТА событий своего этажа: он тает за
-            #   окно своего этажа и сдвигается каждым событием этажа в меру его неожиданности (TCM — Howard & Kahana 2002).
-            #   Со-удержание — ЧЛЕНСТВО в складывающемся целом: след держится окном этажа над ним, пока целое не прозвучит и не
-            #   закроет цепь своих частей; единица события делится между частями в меру их следа (звезда предложения).
-            #   Звучащий вход сам себе контекст: его след полон, пока он звучит (место — всё время визита)
+            self.dep.copy_((self.dep + HALF_SATURATED * x * (1.0 - self.dep) * moments
+                            - self.dep * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
             alpha = io.alpha * (1.0 - u0.clamp(0.0, 1.0))
-            born = (x - x0).clamp(min=0.0) * alpha
             ev = (alpha > 0.0).to(x.dtype)
             sounding = (1.0 - a.free) * geo.live
-            # «что за чем» растёт событием от контекста — и помнит интервал (зёрна от события контекста до этого), средним
-            #   весом событий, на которых рос
-            w = self.ctx[:, None] * geo.same * alpha[None, :]
-            gap = (a.k - self.last).clamp(0.0, float(RING - 1))[:, None]
-            grown = self.E + w
-            self.Ed.copy_(torch.where(w > 0.0, (self.E * self.Ed + w * gap) / grown.clamp_min(1e-12), self.Ed))
-            self.E.copy_(grown)
+            self.E.add_(self.ctx[:, None] * geo.same * alpha[None, :])
             co = self.trace[:, None] * geo.same
-            dA = co * (born / co.sum(0).clamp_min(1e-12))[None, :]
+            dA = co * ((x - x0).clamp(min=0.0) * alpha / co.sum(0).clamp_min(1e-12))[None, :]
             self.A.add_(dA + dA.T)
-            drift = (geo.same @ alpha).clamp(max=1.0)                  # события своего этажа сдвигают контекст
-            closed = (geo.V.T @ ev).clamp(max=1.0)                     # прозвучавшее целое закрывает цепь своих частей
-            cx = self.ctx * geo.ckeep * (1.0 - drift) * (1.0 - closed)
-            cx = cx * (cx >= self.x_min)
-            self.ctx.copy_(torch.maximum(cx + ev * (1.0 - cx), sounding))
-            tr = self.trace * geo.tkeep * (1.0 - closed)
-            tr = tr * (tr >= self.x_min)                               # след ниже пола слышимости — вне контекста
-            self.trace.copy_(torch.maximum(tr + ev * (1.0 - tr), sounding))
-            io.xs.add_(x)                                              # присутствие звучащих — инстару отрезка (`_instar`)
-            # зажигание: порог подавления пересечён не входом мира, след прежнего зажигания угас; продолжает — подача через
-            #   прежние зажигания над толчком флуктуации
-            # зажигание читается трижды из одной накачки: ПРОДОЛЖАЕТ — подача через прежние зажигания стоит над толчком
-            #   флуктуации; ВЕДОМО — вся подача стоит над ним, но пришла не через зажигания последних ~2 с (держимое: вход
-            #   мира, тело, давняя мысль — 10-21: в тишине у большинства ведомых зёрен нет ни входа, ни тела); ИСКРА — ни
-            #   то ни другое
-            self.pull.copy_(self.pull * keep + total)
+            closed = (geo.V.T @ ev).clamp(max=1.0)                        # прозвучавшее целое закрывает цепь частей
+            for tr, kp, other in ((self.ctx, geo.ckeep, (geo.same @ alpha).clamp(max=1.0)), (self.trace, geo.tkeep, 0.0)):
+                t1 = tr * kp * (1.0 - other) * (1.0 - closed)
+                t1 = t1 * (t1 >= self.x_min)                              # след ниже пола слышимости — вне
+                tr.copy_(torch.maximum(t1 + ev * (1.0 - t1), sounding))
+            self.last.copy_(torch.where(ev > 0.0, a.k.expand_as(self.last), self.last))
+            io.xs.add_(x)
             lit = (x0 <= 0.0) & (x > 0.0) & (a.free > 0.0) & (self.ign < self.x_min)
-            heard = lit & (self.pull > bar)
-            go = heard & share
-            led = heard & ~share
             self.ign.copy_(torch.where(lit, torch.ones_like(x), self.ign * rec))
-            self.last.copy_(torch.where(ev > 0.0, a.k.expand_as(self.last), self.last))   # зерно последнего события
-            return lit.to(torch.int8) + go.to(torch.int8) + 2 * led.to(torch.int8)
+            return lit.to(torch.int8) * (1 + route)
 
         a.body, b.body = before, after
-        capture(a, before, (self.P, self.out_ring, self.ign_ring))
-        capture(b, after, (self.H, self.u, self.x, self.dep, self.f, self.E, self.Ed, self.A, self.trace, self.ctx, self.ign,
-                           self.pull, self.last, b.xs))
+        capture(a, before, (self.P, self.pull))
+        capture(b, after, (self.H, self.u, self.x, self.f, self.dep, self.E, self.A, self.trace, self.ctx, self.ign,
+                           self.last, b.xs))
         return a, b
 
+    # ── L9 сумма ──
     def _instar(self, on, xs) -> None:
-        """ИНСТАР (Grossberg 1976) — СУММА ВПИТЫВАЕТ ВО ВРЕМЕНИ (Игорь 10-22: «подержать на объекте и впитывать»): звучащая
-        сборка копит вид, который вход предъявляет сейчас, весом присутствия × прожитого времени (`xs` — сумма присутствия
-        по зёрнам отрезка, × Δ/τ): дольше держал — больше впитал, как часто приходят кадры — не важно. Вход своей же волной
-        (место) суммы не копит. Волна — угол суммы, на зерне конца входа (переписывается, лишь если сумма ушла от волны)."""
+        """Сумма впитывает во времени: вид, что вход предъявляет сейчас, весом присутствия × Δ/τ; волна — угол суммы на
+        зерне конца входа. Вход своей волной (место) суммы не копит."""
         for r, _k0, k1, zin in on:
             if zin is None:
                 continue
             w = float(xs[r]) * GRAIN_S / TAU_S
             if w > 0.0:
                 self.lex[r] += w * zin
+                self.wt[r] += w
             z = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
             if self._k >= k1 and bool((self.lex[r].abs() > 0).any()) and float((z - self.Z[r]).abs().max()) > 1e-3:
                 self.Z[r] = z
                 self._restructure()
 
+    # ── жизнь зёрнами ──
     def live_to(self, t: float, pressure: float = 0.0) -> list:
-        """Среда живёт до `t` с мира зёрнами; входы мира держат свои сборки, сумма звучавших копит вход (`_instar`); приём
-        потока делится на 1 + давление сна дома `pressure` (насыщенные синапсы хуже различают — SHY, Tononi & Cirelli
-        2014); помеченное и упавшее уходит (`_sweep`). → [(с мира, [(ключ, чтение)])] —
-        зажигания по зёрнам: 1 — искра, 2 — продолжает, 3 — ведомо."""
+        """Среда живёт до `t` зёрнами: вход мира держит резонанс своих сборок единицей, тело тянет афферентом, давление сна
+        делит приём. → [(с мира, [(сборка, 1 искра · 2 продолжает · 3 ведомо)])]."""
         torch, dev = torch_device()
         k_to = grain_of(t)
         if k_to <= self._k:
@@ -402,75 +322,101 @@ class Core:
             self._law = self._grain_law()
         before, after = self._law
         before.p.fill_(float(pressure))
-        root_n = float(np.sqrt(self.n))
-        k_first, lit = self._k, []
-        holds = torch.ones_like(self.live)                       # кончившийся вход держится, пока его сборка ни на зерно не гасла
+        out = []
+        holds = torch.ones_like(self.live)                                # кончившийся вход держится, пока держится сборка
         while self._k < k_to:
             world = {b for s in self._src + self._aff for b in (s[1], s[2])}
-            k_next = min([b for b in world if self._k < b < k_to], default=k_to)
+            aging = (self._k // AGE_GRAINS + 1) * AGE_GRAINS
+            k_next = min([b for b in world | {aging} if self._k < b < k_to], default=k_to)
             on = [s for s in self._src if s[1] <= self._k < s[2]]
-            clamp = torch.zeros_like(self.live)
-            if on:
-                clamp[torch.as_tensor([s[0] for s in on], device=dev)] = True
-            free = (~clamp & self.live).float()
-            ci = clamp.nonzero().flatten()
-            Zs = self.Z[ci]                                       # вход мира отрезка: его коды и обратные перекрытия
+            ci = torch.as_tensor(sorted({s[0] for s in on}), dtype=torch.int64, device=dev)
+            free = self.live.float()
+            free[ci] = 0.0
+            Zs = self.Z[ci]
             starts = {s[0] for s in self._src if s[1] == self._k}
-            new = torch.as_tensor([int(r) in starts for r in ci.tolist()], dtype=after.alpha.dtype, device=dev)
-            new = new * self._heft(ci)                            # событие — силой своего звука
+            new = torch.as_tensor([self._surprise(int(r)) if int(r) in starts else 0.0 for r in ci.tolist()],
+                                  dtype=after.alpha.dtype, device=dev) * self._heft(ci)
             Gi = torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True)
             body: dict = {}
-            for r, k0, k1, a in self._aff:                     # строку тянут все её входы разом, до размаха среды
+            for r, k0, k1, s in self._aff:
                 if k0 <= self._k < k1:
-                    body[r] = (body[r] if r in body else 0.0) + a
-            held = tuple(sorted((r, min(root_n, a)) for r, a in body.items()))
-            if held != before.aff_at:                          # афферент ложится в запись, лишь когда сменился
+                    body[r] = (body[r] if r in body else 0.0) + s
+            held = tuple(sorted((r, min(float(np.sqrt(self.n)), s)) for r, s in body.items()))
+            if held != before.aff_at:
                 v = np.zeros(before.aff.shape[0], dtype=np.float32)
-                for r, a in held:
-                    v[r] = a
+                for r, s in held:
+                    v[r] = s
                 before.aff.copy_(torch.from_numpy(v))
                 before.aff_at = held
             before.free.copy_(free)
             after.xs.zero_()
-            k_seg = self._k
-            for s in self._src:                                  # вход, кончившийся на этой границе, держится с неё
+            k_seg, lit = self._k, []
+            for s in self._src:
                 if s[2] == k_seg:
                     holds[s[0]] = True
             for k in range(self._k, k_next):
-                # флуктуация: зерно мира и сид дома задают её фазы (нарезка времени её не меняет)
-                gen = torch.Generator(device=dev).manual_seed(self._seed * 1_000_003 + k + 1)
+                gen = torch.Generator(device=dev).manual_seed(self._seed * 1_000_003 + k + 1)   # фазы флуктуации — зерно ⊕ сид
                 before.rand.copy_(torch.rand(self.n, generator=gen, device=dev, dtype=torch.float64))
-                before.k.fill_(float(k))                               # час зерна — задержкам синапсов
-                before.ring.fill_(k % RING)
+                before.k.fill_(float(k))
                 H = replay(before)[-1]
-                o = (Zs.conj() @ H).real / self.n                      # вход мира: резонанс своих узлов — единица, всех разом
+                o = (Zs.conj() @ H).real / self.n
                 after.H.copy_(H + Zs.T @ (Gi @ (1.0 - o)).to(self.Z.dtype))
-                after.alpha.zero_()                                     # событие — вход, что мир предъявил с этого зерна
+                after.alpha.zero_()
                 if k == k_seg:
                     after.alpha[ci] = new
                 lit.append(replay(after).clone())
                 holds &= self.x > 0.0
             self._k = k_next
             self._instar(on, after.xs)
-            # вход, кончившийся сейчас, продолжит следующий кадр; кончившийся раньше держится, пока держится его сборка
-            #   (`driven`) — зерно за зерном: как часто зовут среду, держимого миром не меняет
+            codes = torch.stack(lit).cpu().numpy()                        # ключи — до того, как ушедшее уйдёт
+            out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
+                    for i, row in enumerate(codes)]
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]
             self._aff = [s for s in self._aff if s[2] > self._k]
-            if k_next in world:                                        # граница входа — час мира: упавшее уходит
+            if k_next in world:
                 self._sweep()
+            if self._k % AGE_GRAINS == 0:
+                self._age(AGE_GRAINS * GRAIN_S)
             self._flow()
-        codes = torch.stack(lit).cpu().numpy()
-        out = [((k_first + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
-               for i, row in enumerate(codes)]
         return out
 
-    # ── ЯДРО · ночь ──
-    def _night(self) -> None:
-        """НОЧЬ — понижение синапсов во сне (SHY — Tononi & Cirelli 2014): всё слабеет пропорционально (`NIGHT_KEEP` — de Vivo
-        et al. 2017). Последовательности прожитого («что за чем») сон проигрывает и хранит (реплей — Wilson & McNaughton 1994;
-        Ji & Wilson 2007): они стоят в своих долях. Со-удержание отбирается вниз: ставшее слабее одного полного события —
-        то, что выстроило одно случайное событие, — обрезано; повторённое стоит (down-selection)."""
-        self.E.mul_(NIGHT_KEEP)
-        self.A.mul_(NIGHT_KEEP)
-        self.A.masked_fill_(self.A < 1.0, 0.0)
+    def _surprise(self, r: int) -> float:
+        """Неожиданность начала входа поверх своей мембраны (её граф берёт сам): первый взгляд-ребёнок вещи судится
+        предсказанием той, что его объясняет, — поле ждало её, не новую строку; новое слово, похожее звуком, — новое, его
+        неожиданность полная. → множитель силы события."""
+        k = self._key_at[r]
+        if int(self.area[r]) != THING or float(self.last[r]) >= 0.0 or k not in self.link or self.link[k][0] not in self:
+            return 1.0
+        p = float(self.u[self._r(self.link[k][0])].clamp(0.0, 1.0))
+        return (1.0 - p) / max(1.0 - float(self.u[r].clamp(0.0, 1.0)), 1e-6)
+
+    # ── L11 синапс: лестница сосудов ──
+    def _ladder(self, dt: float):
+        """Пропагатор лестницы за `dt` с — exp(M·dt), M из ёмкостей и проводимостей ступеней. → (LADDER, LADDER)."""
+        torch, dev = torch_device()
+        C = 2.0 ** np.arange(LADDER)
+        g = 4.0 ** -np.arange(LADDER) / TAU_PTP_S                # g[k] — ступень k ↔ k + 1; у последней — наружу
+        M = np.diag(-(g + np.concatenate([[0.0], g[:-1]])) / C)
+        M += np.diag(g[:-1] / C[1:], -1) + np.diag(g[:-1] / C[:-1], 1)
+        return torch.linalg.matrix_exp(torch.as_tensor(M * float(dt))).to(device=dev, dtype=torch.float32)
+
+    def _sleep(self, slept: float) -> None:
+        """СОН: часы сна проходят по лестнице (L11); со-удержание, где за всю жизнь воды меньше одной записи (ни разу не
+        подкреплено), уходит — повторённое остаётся (Benna & Fusi 2016; Tononi & Cirelli 2014); «раньше» не режется: одно
+        называние переживает ночь."""
+        torch, _dev = torch_device()
+        self._age(slept)
+        C = torch.as_tensor(2.0 ** np.arange(1, LADDER), dtype=self.A.dtype, device=self.A.device)
+        kept = (self.A + torch.tensordot(C, self.Adeep, dims=([0], [0])) >= 1.0).to(self.A.dtype)
+        self.A.mul_(kept)
+        self.Adeep.mul_(kept[None])
+
+    def _age(self, dt: float) -> None:
+        """Синапсы стареют за `dt` с: вес «раньше» и со-удержания перетекает по лестнице сосудов (L11)."""
+        torch, _dev = torch_device()
+        phi = self._ladder(dt)
+        for M, deep in ((self.E, self.Edeep), (self.A, self.Adeep)):
+            S = torch.tensordot(phi, torch.cat([M[None], deep]), dims=([1], [0]))
+            M.copy_(S[0])
+            deep.copy_(S[1:])

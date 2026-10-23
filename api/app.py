@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from flask import Flask, render_template
 
-from ._core import get_runtime  # noqa: F401  — run.py импортирует отсюда
-
 app = Flask(__name__)
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0     # статика без кэша
 

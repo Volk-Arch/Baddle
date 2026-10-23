@@ -35,4 +35,4 @@ class Heart:
 
     def systole(self, bc, t0: float) -> None:
         """Систола тянет подачу среды `bc` с `t0`."""
-        bc.afferent(KEY, self.phases, t0, t0 + SYSTOLE_S, 1.0)
+        bc.feel(KEY, self.phases, t0, t0 + SYSTOLE_S, 1.0)

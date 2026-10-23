@@ -23,10 +23,8 @@
         <textarea id="book-text" placeholder="Вставь главу / стих / статью..." rows="8"></textarea>
         <div class="book-actions">
           <input id="book-source" type="text" placeholder="source label (e.g. 'borges-aleph')" class="book-source-input">
-          <input id="book-file" type="file" accept=".fb2,.txt,text/plain" hidden>
-          <button id="book-file-btn" type="button" class="book-feed-btn" title="Выбрать .fb2 / .txt — сразу прожить через волновую, без вставки в окно">📂 Загрузить книгу</button>
-          <input id="self-ingest-file" type="file" accept=".md,.txt,text/markdown" multiple hidden>
-          <button id="self-ingest-btn" type="button" class="book-feed-btn" title="Прогнать СВОЮ физику (docs/*.md) через волновую — как self_physics: вне камертонов, но в RAG. Холодный субстрат получает SELF.">🧠 Self-ingest</button>
+          <input id="book-file" type="file" accept=".fb2,.txt,.md,text/plain,text/markdown" multiple hidden>
+          <button id="book-file-btn" type="button" class="book-feed-btn" title="Выбрать .fb2 / .txt / .md (можно несколько) — сразу прожить через волновую, без вставки в окно">📂 Загрузить книгу</button>
           <button id="book-feed-btn" class="book-feed-btn">▶ Прогнать через волновую</button>
           <span id="book-status" class="muted"></span>
         </div>
@@ -68,10 +66,6 @@
 
     <section class="tab-content" data-tab="drive" hidden>
       <div class="drive-wrap">
-        <nav class="act-bar" id="act-bar">
-          <button type="button" class="act-btn active" data-act="eye">👁 глаз</button>
-        </nav>
-
         <!-- ГЛАЗ — один на все источники: хост рисует POV в drive-stream. -->
         <div class="eye-shared" id="eye-shared">
           <div class="drive-view drive-view-main">
@@ -87,18 +81,16 @@
 
         <!-- ═══ ГЛАЗ — ОДИН ВХОД, ЧЕТЫРЕ ИСТОЧНИКА. Вождение и зрение были двумя актами, хотя оба СМОТРЯТ одним
              и тем же органом: разделение шло по тому, кто подаёт кадры, а органу это не дано знать. ═══ -->
-        <div class="act-panel" data-act="eye">
-          <div class="drive-controls">
-            <!-- ИСТОЧНИК — ОДИН ВХОД, ЧЕТЫРЕ РЕАЛИЗАЦИИ. Вход глаза есть ПАРА кадров; откуда она
-                 пришла, органу знать не дано, поэтому это не режимы работы, а способы подать одно
-                 и то же. Кнопки названы по ИСТОЧНИКУ, а не по действию: прежде «поехать» скрывало
-                 выбор мира, а рядом стояли явные «CARLA» и «запись» — выбор был, а видно его не было. -->
-            <span class="muted" style="font-size:12px;align-self:center;margin-right:4px;">источник:</span>
-            <button id="src-camera" type="button" class="drive-btn primary" title="живая стереопара: физическая камера, поле зрения и база ВЫВЕДЕНЫ из калибровки, а не назначены">👀 стереокамера</button>
-            <button id="src-carla" type="button" class="drive-btn" title="симулятор CARLA (UE5, Town10HD): нужен запущенный CarlaUnreal.exe на порту 2000">🏙 CARLA</button>
-            <button id="src-record" type="button" class="drive-btn" title="снятая запись с покоя: та же пара, только заранее — media/carla_live2048">⏵ запись</button>
-            <button id="src-stop" type="button" class="drive-btn" title="остановить текущий источник">■ стоп</button>
-          </div>
+        <div class="drive-controls">
+          <!-- ИСТОЧНИК — ОДИН ВХОД, ЧЕТЫРЕ РЕАЛИЗАЦИИ. Вход глаза есть ПАРА кадров; откуда она
+               пришла, органу знать не дано, поэтому это не режимы работы, а способы подать одно
+               и то же. Кнопки названы по ИСТОЧНИКУ, а не по действию: прежде «поехать» скрывало
+               выбор мира, а рядом стояли явные «CARLA» и «запись» — выбор был, а видно его не было. -->
+          <span class="muted" style="font-size:12px;align-self:center;margin-right:4px;">источник:</span>
+          <button id="src-camera" type="button" class="drive-btn primary" title="живая стереопара: физическая камера, поле зрения и база ВЫВЕДЕНЫ из калибровки, а не назначены">👀 стереокамера</button>
+          <button id="src-carla" type="button" class="drive-btn" title="симулятор CARLA (UE5, Town10HD): нужен запущенный CarlaUnreal.exe на порту 2000">🏙 CARLA</button>
+          <button id="src-record" type="button" class="drive-btn" title="снятая запись с покоя: та же пара, только заранее — media/carla_live2048">⏵ запись</button>
+          <button id="src-stop" type="button" class="drive-btn" title="остановить текущий источник">■ стоп</button>
         </div>
 
       </div>

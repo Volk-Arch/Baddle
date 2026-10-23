@@ -2,7 +2,7 @@
 тождества среды (`BeliefCore.hear`): код слова даёт один орган слуха (`hearing.ear.Ear`), в фазы его проецирует
 принимающая среда; «что за чем» и со-удержание звучавшего (внутри целого, что складывается) растут в среде сами, силой
 своего звука; ключи мира — точка, конец абзаца, конец реплики — свёртка одним законом этажа (`BeliefCore.wrap`); целое
-предложения — эпизод гиппокампа (голос источника); тема — звезда держимого (`field_theme`). Ответ —
+предложения — эпизод гиппокампа (голос источника); тема — звезда держимого (`Runtime.theme`). Ответ —
 язык, когда реплика прозвучала. Лента реплик и голоса во времени — орган разговора (`Talk`); дословной нити разговора рядом
 с полем нет: сказанное живёт волнами и эпизодами, дословное забывается и при припоминании строится заново (Sachs 1967; Potter &
 Lombardi 1990). Дверь текста (`read_into_field`) только ставит миги органов ключами мира.
@@ -12,8 +12,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import re
-
-import numpy as np
 
 if TYPE_CHECKING:  # pragma: no cover
     from house.runtime import Runtime
@@ -49,11 +47,10 @@ class Talk:
         """Рот занят в час мира `now`: акт его держит или звук акта ещё звучит."""
         return self._act is not None or now < self.voice_end(MOUTH)
 
-    def record(self, role: str, text: str, via: str = "") -> int:
-        """Реплика в ленту → её индекс."""
+    def record(self, role: str, text: str, via: str = "") -> None:
+        """Реплика в ленту."""
         import time as _t
         self.turns.append({"role": str(role), "text": str(text)[:4000], "ts": float(_t.time()), "via": str(via)})
-        return len(self.turns) - 1
 
     def sounds(self, voice: str, end: float) -> None:
         """Поставленное голосом `voice` звучит до `end`, с мира."""
@@ -88,7 +85,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
         sentences = rt.ear.read(para)                             # слова без кода ухо не отдаёт
         if left is not None:
             sentences, left = sentences[:left], max(0, left - len(sentences))
-        said = [[(w, bc0.project(rt.ear.code(w)), rt.ear.sound_time(w)) for w in words] for _s, words in sentences]
+        said = [[(w, bc0.project(rt.ear.code(w)), rt.ear.sound_time(w)) for w in words] for words in sentences]
         said = [phs for phs in said if phs]
         if said:
             paras.append(said)
@@ -96,17 +93,15 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
     laid = {"sentences": sum(len(said) for said in paras), "episodes": []}
     naming = source == "user_message" and n_words == 1         # одно слово собеседника — имя вещи под глазом
     with rt._core:
-        from memory.field import GRAIN_S
+        from memory.field import GRAIN_S, WORD
         bc = rt.substrate.belief_core
         # голос идёт вслед за ещё звучащим собой; звук приходит к уху не раньше следующего зерна
-        t = max(rt.speaks_until(source), float(rt._clock) + GRAIN_S)
+        t = max(rt.talk.voice_end(source), float(rt._clock) + GRAIN_S)
         for said in paras:
             for phs in said:
                 for w, ph, T in phs:
-                    k = bc.hear(ph, w)                              # узнано — та же сборка, нет — новая дорожка
-                    if naming:
-                        rt.thing.name(k, ph)                        # совместное внимание: глаз ведёт вещь, когда приходит слово
-                    bc.sound(k, ph, t, t + T)
+                    # узнано — та же сборка, нет — новая дорожка; совместное внимание: глаз ведёт вещь, когда приходит слово
+                    bc.input(WORD, ph, t, t + T, label=w, naming=naming)
                     t += T
                 rt.at(t, lambda: _sentence_heard(rt, source, laid))
                 t += GRAIN_S                                        # точка — зерно уха: звучит свёрнутое, цепь закрыта
@@ -120,55 +115,34 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
 
 
 def _sentence_heard(rt: "Runtime", source: str, laid: dict) -> None:
-    """Точка: свёртка предложения (`BeliefCore.wrap`) → его целое — эпизод голоса `source`."""
+    """Точка: свёртка предложения (`BeliefCore.wrap`) → его целое — эпизод голоса `source`; предложение из одного слова
+    целого не складывает (свёртка — семья самого слова): эпизода нет, слово — лишь адрес припоминания."""
     whole = rt.substrate.belief_core.wrap(1)
     if whole is not None:
-        laid["episodes"].append(rt.substrate.hippocampus.lay(whole, source))
+        laid["episodes"].append(rt.substrate.hippocampus.lay(whole, source) if whole.startswith("chunk:") else whole)
 
 
-def field_theme(bc, k: int = 64) -> list:
-    """Тема среды `bc` — ЗВЕЗДА держимого (`BeliefCore.star`: держимое потоком слово весом своей роли — соседи по
-    со-удержанию внутри целого знают друг друга), до `k` голосов рта (`speech.language.voice`: форма — именем лексемы) по
-    убыванию веса; служебное выдаёт себя формой соседства (и учит среду слабее своим коротким звуком — `_heft` среды), не
-    списком и не баром."""
-    from speech.language import voice
-    out: list = []
-    for key, _w in bc.star():
-        w = voice(bc, key)
-        if w and w not in out:
-            out.append(w)
-    return out[:k]
-
-
-def recall_cue(episodes, bc) -> "np.ndarray | None":
-    """Адрес припоминания — суперпозиция волн целых реплики (`episodes` — их ключи в среде `bc`): часть восстанавливает целое
-    (Marr 1971); звук прошёл ухо один раз — второго слушания текста нет. Целых нет — None."""
-    waves = [np.exp(1j * bc.phases(k)) for k in episodes if k in bc]
-    return np.sum(waves, axis=0) if waves else None
-
-
-def execute(rt: "Runtime", text: str) -> tuple[str, int, list[str]]:
-    """Круг разговора: вход в поле → реплика прозвучала → припоминание волной → ответ рта (что дом держит — `Runtime.held`)
-    → обе реплики в ленте. Круг держит рот, пока отвечает (`Talk.take`), — голос боя молчит, готовившийся снят; рот
-    отпускается и тогда, когда язык бросил: внутренний голос не остаётся немым. → (ответ, индекс ответа, строки
-    резонанса)."""
+def execute(rt: "Runtime", text: str) -> tuple[str, list[str]]:
+    """Круг разговора: вход в поле → реплика прозвучала → припоминание волной (`speech.language.recalled`; прожитое этим
+    входом себя не припоминает) → ответ рта (что дом держит — `Runtime.held`) → обе реплики в ленте. Круг держит рот от
+    выбора до конца звука ответа (`Talk.take` … `said`, `mouth.act_s`) — голос боя молчит, готовившийся снят; рот
+    отпускается и тогда, когда язык бросил: внутренний голос не остаётся немым. → (ответ, строки резонанса)."""
+    from speech.language import recalled
+    from speech.mouth import act_s
     act = object()
     with rt._core:
         rt.talk.take(act)
+    T = 0.0
     try:
         heard = read_into_field(rt, text, source="user_message")
         rt.hear_out(heard["end"])                   # отвечают на прозвучавшее
-        laid = heard["episodes"]                    # прожитое этим входом себя не припоминает
-        lines: list[str] = []
         with rt._core:
-            query = recall_cue(laid, rt.substrate.belief_core)
-            if query is not None:
-                from speech.language import wave_resonance_lines
-                lines = wave_resonance_lines(query, rt.substrate, exclude=laid)
+            lines = recalled(rt.substrate, heard["episodes"])
         rt.talk.record("user", text)
         response = rt.llm_gateway.chat(text, rt.held(), wave_lines=lines)
-        r_idx = rt.talk.record("baddle", response)
+        rt.talk.record("baddle", response)
+        T = act_s(response)
     finally:
         with rt._core:
-            rt.talk.said(act, rt._clock)
-    return (response, r_idx, lines)
+            rt.talk.said(act, rt._clock + T)
+    return response, lines

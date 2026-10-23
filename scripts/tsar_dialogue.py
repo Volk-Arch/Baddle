@@ -1,15 +1,13 @@
 """tsar_dialogue — ОДИН сквозной прогон мышления, как оно есть после 09-12/13: слово входит как речь (рот учит ухо),
 предложение — целое, повтор копит его сумму, «что за чем» — ребро среды `E`, мысль в покое ходит сама, тема — звезда
-держимого, ночь (навязанная, `NIGHT_S`) масштабирует синапсы к суммам сборок. Показ, не гейт: всё, что рот кладёт в ответ,
+держимого, ночь (навязанная, `NIGHT_S`) понижает синапсы пропорционально. Показ, не гейт: всё, что рот кладёт в ответ,
 печатается рядом с тем, что в тот же миг держит ПОЛЕ, — чтобы было видно, откуда ответ: из поля или из нити.
 
 ⊗ Прежний царь-прогон (до 09-12) стоял на эмбеддере, графе, аналогиях и think-действиях — снесён с ними. Этот собран
 из того, что осталось: `Runtime.hear` (слова ртом), `chat`, поток среды (`Runtime.live`), ночь (`Runtime.sleep`).
 
 Что показывает каждый ход (печатается под ответом):
-  тема      — `rt.theme()`: звезда держимого (то, что «о чём:» получает рот)
-  чанки     — сколько целых держит среда и три самых крепких — когерентной массой суммы (|сумма|/√n — полных предъявлений;
-              члены; имени у целого нет)
+  держит    — `rt.held()`: тема (звезда держимого — то, что «о чём:» получает рот), тело, место, вещь под взглядом
   всплыло   — строки резонанса гиппокампа с провенансом (читал · говорил собеседник · своя фраза · сам додумался)
 
 Дуга: кто ты → чем занимался (после покоя, где мысль ходила сама) → память и время → мир Меори (введение, сольники) →
@@ -19,10 +17,10 @@
 ПОСЛЕ
 СВОИХ ФРАЗ — единственный гейт прогона (пре-рег. 10-14): 120 с стенных часов, свои фразы — события `thought`; Е1 своих
 фраз ≥ 2; Е2 доля эха по соседним парам (≥ половины меток итога следующей — среди слов прошлой длиннее трёх букв, правило
-содержательных слов `record_judge talk`) ≤ ½ при ≥ 1 паре; темп — печать (его держит один рот, числа биологии нет).
+`checks.echo`) ≤ ½ при ≥ 1 паре; темп — печать (его держит один рот, числа биологии нет).
 
 Run (LM Studio ⊕ piper): PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/tsar_dialogue.py
-Стенограмма течёт в scripts/tsar_out.md по ходу; курируется в docs/tsar-dialogue.md.
+Стенограмма течёт в scripts/tsar_out.md по ходу.
 """
 from __future__ import annotations
 
@@ -32,7 +30,6 @@ import queue
 import sys
 import time
 
-os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -89,35 +86,16 @@ class _Tee:
             pass
 
 
-def _member_name(k, bc) -> str:
-    """Голос рта узла (метка волны, имя лексемы), иначе адрес как есть."""
-    return bc.label(k) or str(k)
-
-
-def _chunks(bc, top: int = 3) -> tuple[int, list[str]]:
-    """Целые среды по связке: сколько их и `top` самых крепких — когерентной массой суммы (|сумма|/√n)."""
-    import numpy as np
-    d = bc.to_dict()
-    rows = []
-    for key in d["nodes"]:
-        if not str(key).startswith("chunk:"):
-            continue
-        re, im = d["sums"][key] if key in d["sums"] else ([0.0], [0.0])
-        members = [_member_name(mk, bc) for mk in bc.chunk_members(key)][:6]
-        rows.append((float(np.linalg.norm(np.asarray(re) + 1j * np.asarray(im))) / float(np.sqrt(bc.n)), members))
-    rows.sort(key=lambda r: -r[0])
-    out = [f"{w:.2f} [{' '.join(m)}]" for w, m in rows[:top]]
-    return len(rows), out
-
-
-def _readout(emit, rt, bc) -> None:
-    emit(f"  тема: {' '.join(str(x) for x in (rt.theme() or [])) or '—'} · держит слов {len(bc.held_keys())}")
-    n, rows = _chunks(bc)
-    emit(f"  чанки: {n}" + (" · " + " · ".join(rows) if rows else ""))
+def _readout(emit, rt) -> None:
+    """Что дом держит — то, что он отдаёт рту (`Runtime.held`): тема, тело, место, вещь под взглядом."""
+    h = rt.held()
+    emit(f"  тема: {' '.join(h['theme']) or '—'} · тело: {' '.join(h['body']) or '—'} · место: {h['where']} · "
+         f"вещь: {h['looking'][0]}")
 
 
 def _quiet(emit, rt) -> None:
     """Покой после своих фраз (пре-рег. 10-14): стенные часы 120 с, свои фразы — события `thought` → Е1, Е2, темп."""
+    from checks import echo
     from house.laws import HALF_SATURATED
     emit.note("▸ покой после своих фраз: 120 с стенки… ")
     rt.start_wall_clock()
@@ -135,11 +113,7 @@ def _quiet(emit, rt) -> None:
             said.append((str(evt["text"]), [str(x).lower() for x in evt["itog"]]))
     emit.note("готово\n")
     pairs = list(zip(said, said[1:]))
-
-    def echo(prev, nxt) -> bool:
-        words = {w.strip(".,!?»«").lower() for w in prev[0].split() if len(w) > 3}
-        return bool(nxt[1]) and 2 * sum(1 for x in nxt[1] if x in words) >= len(nxt[1])
-    e2 = sum(1 for a, b in pairs if echo(a, b)) / len(pairs) if pairs else float("nan")
+    e2 = sum(1 for a, b in pairs if echo(a[0], b[1])) / len(pairs) if pairs else float("nan")
     emit(f"\n### покой после своих фраз (120 с стенки): своих фраз {len(said)} · {len(said) / 2.0:.1f} в минуту")
     for text, itog in said:
         emit(f"  своё: {text[:200]}   ← {' · '.join(itog[:5])}")
@@ -158,8 +132,6 @@ def main() -> int:
     if not rt.llm_gateway.active():
         emit("⚠ язык не поднят (LM Studio) — прогон без рта не показателен")
         return 1
-    bc = rt.substrate.belief_core
-
     emit.note("▸ setup: физика себя ⊕ мир Меори читаются ртом… ")
     t0 = time.perf_counter()
     with open(os.path.join(ROOT, "docs", "etalon", "self_physics.md"), encoding="utf-8") as f:
@@ -170,8 +142,7 @@ def main() -> int:
     rt.hear_out()                                                  # книга звучит своё время мира
     emit.note(f"{time.perf_counter() - t0:.0f}s\n")
     emit(f"# setup: физика себя {n_self} предложений ⊕ Меори {n_meori} — прочитаны ртом за "
-         f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.to_dict()['codes'])} слов, ядро держит "
-         f"{int(bc.live.sum())} узлов, целых {_chunks(bc)[0]}\n")
+         f"{time.perf_counter() - t0:.0f} с; ухо знает {len(rt.ear.to_dict()['codes'])} слов\n")
 
     # покой: мысль течёт сама (поток среды), осевшее озвучивается ртом. Итоги боёв — события `settled`, взятые той же
     #   подпиской, что у потока SSE: очередь без предела держит все, тогда как лента событий рантайма обрезана до ста
@@ -196,7 +167,7 @@ def main() -> int:
         emit(f"  осело: {' · '.join(str(x) for x in evt['itog'][:5])}")
     for t in rt.talk.turns[n_turns0:]:
         emit(f"  озвучено ({t.get('via', '')}): {str(t.get('text', ''))[:200]}")
-    _readout(emit, rt, bc)
+    _readout(emit, rt)
 
     n = len(THREAD)
     voiced_between = 0                                             # роадмап VI·23: ходов, после которых озвучен свой итог
@@ -204,31 +175,23 @@ def main() -> int:
         if msg is None:                                            # ночь
             emit.note(f"▸ [{i}/{n}] {tag}… ")
             t0 = time.perf_counter()
-            before = (int(bc.live.sum()), _chunks(bc)[0], len(rt.substrate.hippocampus))
             summary = rt.sleep(NIGHT_S)
-            after = (int(bc.live.sum()), _chunks(bc)[0], len(rt.substrate.hippocampus))
             emit.note(f"{time.perf_counter() - t0:.0f}s\n")
             emit(f"\n### [{i}/{n} · {time.perf_counter() - t0:.0f}s] [{tag}] НОЧЬ (`Runtime.sleep`, {NIGHT_S / 3600.0:.0f} ч)")
-            emit(f"  узлы {before[0]} → {after[0]} · целые {before[1]} → {after[1]} · эпизоды гиппокампа {before[2]} → "
-                 f"{after[2]} · давление сна {summary['pressure'][0]:.3f} → {summary['pressure'][1]:.3f}")
-            _readout(emit, rt, bc)
+            emit(f"  давление сна {summary['pressure']:.3f}")
+            _readout(emit, rt)
             continue
         emit.note(f"▸ [{i}/{n}] {tag}… ")
         t0 = time.perf_counter()
-        resp, _rid, lines = rt.chat(msg)
+        resp, lines = rt.chat(msg)
         dt = time.perf_counter() - t0
         emit.note(f"{dt:.0f}s\n")
         body = (resp or "").strip()
-        born = None
-        if "[возник вопрос]" in body:
-            body, born = [s.strip() for s in body.split("[возник вопрос]", 1)]
         emit(f"\n### [{i}/{n} · {dt:.0f}s] [{tag}] ты: {msg}")
         emit(f"BADDLE: {body}")
-        if born:
-            emit(f"↳[возник вопрос]: {born}")
         for ln in (lines or [])[:3]:
             emit(f"  всплыло: {str(ln).strip()[:200]}")
-        _readout(emit, rt, bc)
+        _readout(emit, rt)
         # между ходами идёт время мира — столько, сколько ход занял на стенке, как у сервера со стенными часами: пока
         #   рот отвечал, поле жило (мысль ходила, окно остывало, химия возвращалась); осевшее и озвученное за это время
         #   печатается, и следующий ход ждёт озвучивания
@@ -252,7 +215,7 @@ def main() -> int:
     emit(f"\nVI·23 между ходами озвучен ≥ 1 свой итог: после {voiced_between} из {sum(1 for _t, m in THREAD if m)} ходов")
     _quiet(emit, rt)
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
-         f"узлов {int(bc.live.sum())} · целых {_chunks(bc)[0]} · слов у уха {len(rt.ear.to_dict()['codes'])} · "
+         f"слов у уха {len(rt.ear.to_dict()['codes'])} · "
          f"стенограмма {os.path.relpath(OUT_PATH, ROOT)}")
     emit.close()
     return 0

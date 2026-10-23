@@ -10,13 +10,6 @@ function renderMarkdown(src) {
   return s;
 }
 
-function _tsEpoch(t) {
-  if (typeof t === 'number') return t;
-  if (!t) return 0;
-  const ms = Date.parse(String(t));
-  return isNaN(ms) ? 0 : ms / 1000;
-}
-
 function _age(ts) {
   const ds = Math.max(0, Date.now() / 1000 - ts);
   if (ds < 45) return 'только что';
@@ -32,9 +25,8 @@ async function loadChatThread() {
     const hist = await (await fetch('/api/chat-history?limit=50')).json();
     const items = [];
     for (const m of (hist.messages || [])) {
-      items.push({ role: m.role === 'user' ? 'user' : 'baddle', text: m.text || '', ts: _tsEpoch(m.ts),
-                   label: m.role === 'user' ? (m.via === 'voice' ? 'ты · голосом' : 'ты')
-                                            : (m.via === 'settled_thought' ? 'baddle · сам' : 'baddle') });
+      items.push({ role: m.role === 'user' ? 'user' : 'baddle', text: m.text || '', ts: m.ts,
+                   label: m.role === 'user' ? 'ты' : (m.via === 'settled_thought' ? 'baddle · сам' : 'baddle') });
     }
     items.sort((a, b) => a.ts - b.ts);
     if (!items.length) {

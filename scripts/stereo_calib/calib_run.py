@@ -85,7 +85,7 @@ print("saved rectify.npz")
 # working eye). A bad fit must NOT overwrite a working one.
 if good:
     live = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                        "process", "stereo_calib.npz")
+                        "world", "stereo_calib.npz")
     np.savez(live, KL=KL, DL=DL, KR=KR, DR=DR, R=R, T=T,
              imsize=np.array(imsize), swap_eyes=True, alpha=0.0)
     print(f"saved LIVE {live}")

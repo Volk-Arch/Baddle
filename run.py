@@ -1,18 +1,13 @@
 """Launcher for the Flask UI: `python run.py` from the repo root.
 
-Часы стенки стартуют сами: пока мира с кадрами нет, субстрат живёт временем стенки (`house/clocks.start_wall_clock`);
+Часы стенки стартуют сами: пока мира с кадрами нет, субстрат живёт временем стенки (`Runtime.start_wall_clock`);
 прогон руля, запись или камера держат часы своими кадрами.
 """
 
-import os
 import sys
 
-# Ensure repo root on sys.path (safety belt — works regardless of CWD)
-_HERE = os.path.dirname(os.path.abspath(__file__))
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
-
-from api.app import app, get_runtime  # noqa: E402
+from api._core import get_runtime
+from api.app import app
 
 
 if __name__ == "__main__":

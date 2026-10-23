@@ -73,8 +73,7 @@ class Muscle:
     `ALIKE` ⊕ ОДНО НАБЛЮДЕНИЕ постоянной тяги с врождённым ответом `innate`, неуверенное на свой размер; вес его тает, пока
     копятся пары (Körding & Wolpert 2004) — ответ определён всегда, без ворот «известно». Усиление звена — сумма весов его
     задержек; лаг — центр положительной части профиля звена вдоль его усиления; дисперсия усиления — остаток чувства (с
-    врождённым) × полоса вдоль постоянной тяги звена. Звенья сменились — выжившие держат свои веса (гетеросинаптическое
-    правило — Ito 2001), новые встают врождёнными."""
+    врождённым) × полоса вдоль постоянной тяги звена."""
     __slots__ = ("links", "_g0", "_L0", "_Z0", "_cmd", "_at", "_n", "_A", "_Z", "_YY", "gain", "lag", "var", "noise")
 
     def __init__(self, links, dims: int, innate: float) -> None:
@@ -139,19 +138,6 @@ class Muscle:
         den = (G * G).sum(axis=0) + self.var
         return np.divide(G.T @ np.asarray(want, dtype=float), den, out=np.zeros(den.shape), where=den > 0.0)
 
-    def relink(self, links) -> "Muscle":
-        """Другие звенья — другие волокна: выжившие держат свои суммы, новые — врождённые."""
-        new = Muscle(links, self._YY.shape[0], self._g0)
-        L = LAGS.size
-        pairs = [(i, self.links.index(k)) for i, k in enumerate(new.links) if k in self.links]
-        sn = np.r_[[j for i, _ in pairs for j in range(i * L, (i + 1) * L)], new._A.shape[0] - 1].astype(int)
-        so = np.r_[[j for _, i in pairs for j in range(i * L, (i + 1) * L)], self._A.shape[0] - 1].astype(int)
-        new._A[np.ix_(sn, sn)] = self._A[np.ix_(so, so)]
-        new._Z[sn] = self._Z[so]
-        new._YY, new._n, new._at = self._YY.copy(), self._n, self._at
-        new._read()
-        return new
-
     def to_dict(self, now) -> dict:
         """Через сон мышца несёт звенья, суммы и ВОЗРАСТ своей последней пары на часах звеньев `now` (часы тела: бодрствование
         старит, сон — нет); `now` None — часы, что сна не переживают (кадра мира): возраста нет. Хвост команд — рабочая память:
@@ -192,7 +178,6 @@ class Acts:
         self._dt = 0.0                   # шаг тонкого тика, с — быстрее ни одна петля тела не замыкается
         self.steer = 0.0                 # руль
         self.pedal = 0.0                 # педаль (газ +, тормоз −)
-        self._head = 0.0                 # голова на теле этого такта, рад (проприоцепция шеи)
         self._gear = 1.0                 # передача мира этого такта (`gear`)
         self._pace = 0.0                 # ход тела этого такта, 1/с (`Body.flow`)
         self._turn = 0.0                 # усталость поворота головы, мигов
@@ -302,7 +287,7 @@ class Acts:
         `InnerEye.magno`) и поле — средний ход клеток со сдвигом меньше σ кольца (однозначность несущей), каждая весом своего
         свидетельства: необъяснённое × свой ход в дисперсиях своего кольца — средний по силе ответа (пэрсьют пулит ход по силе
         сигнала: Lisberger & Ferrera 1997; надёжность — Ernst & Banks 2002), без бара: шумный фон не разбавляет ход вещи. →
-        (держимое, поле, их свидетельства хода — квадрат хода в дисперсиях своего чтения, клетки (dx, dy, w, x, y) или
+        (держимое, поле, их свидетельства хода — квадрат хода в дисперсиях своего чтения, клетки (dx, dy, w) или
         None)."""
         g, slip = float(fld.magno), np.asarray(fld.slip, dtype=float)
         held = slip / (dt * g) if g > 0.0 else np.zeros(2)
@@ -311,14 +296,14 @@ class Acts:
         mv = fld.moved(sight)
         if mv is None:
             return held, np.zeros(2), h, 0.0, None
-        dx, dy, w, cx, cy = mv
+        dx, dy, w = mv
         w = w * (np.hypot(dx, dy) < sig[:, None]) * (dx * dx + dy * dy) / (sig * sig)[:, None]
         tot = float(w.sum())
         if not tot > 0.0:
             return held, np.zeros(2), h, 0.0, None
         side = np.array([(dx * w).sum(), (dy * w).sum()]) / tot / dt
         var = float((w * w * (sig * sig)[:, None]).sum()) / tot ** 2 / dt ** 2
-        return held, side, h, float(side @ side) / var, (dx, dy, w, cx, cy)
+        return held, side, h, float(side @ side) / var, (dx, dy, w)
 
     def _feel(self, sight, fld, pull: dict, pain: bool, dt: float, t: float) -> None:
         """Мои тяги → ход того, что движется: мышца чувства — копиями всех моих тяг (удар пары не даёт). Свидетели хода
@@ -328,7 +313,7 @@ class Acts:
         f = (wh * held + ws * side) / (wh + ws) if wh + ws > 0.0 else held
         names = tuple(sorted(pull))
         if self._muscles["moved"].links != names:
-            self._muscles["moved"] = self._muscles["moved"].relink(names)
+            self._muscles["moved"] = Muscle(names, 2, INNATE["moved"])    # другие звенья — другие волокна: врождённая
         m = self._muscles["moved"]
         x = np.array([float(pull[k]) for k in names])
         m.feel(x, f, t, pain)
@@ -390,8 +375,6 @@ class Acts:
         from vision.eye import cell_dirs
         cx, cy = cell_dirs(np.asarray(sight.ecc, dtype=float), np.asarray(sight.alpha, dtype=float), sight.gaze)
         C = view_at(sight, np.stack([cx.ravel(), cy.ravel()], axis=1), None, None, (1, 1))
-        if C is None:
-            return None
         rest = np.prod([1.0 - self._drive(C, k) for k in self._form], axis=0)
         return (1.0 - rest).reshape(cx.shape) * np.asarray(sight.seen, dtype=float)
 
@@ -422,7 +405,6 @@ class Acts:
         тела до каналов этого такта (`Body.odometry`). Страх — условный ответ: мембрана LGMD держит набегание самый долгий лаг,
         приметы своего хода копятся следом пригодности (`Eligible`); удар — всё, что в следе, «больно»; истаявшее на ходу —
         «не больно» в той доле, которую не объяснил свой тормоз. → темп своего акта, 0…1 — исходу пути (`Cone.outcome`)."""
-        self._head = float(law["neck"]) if "neck" in law else 0.0
         self._gear, self._pace = gear(law), float(pace)
         self._dt, t = float(dt), float(clock) + float(dt)
         loom, flow = self._of(reading, "loom"), self._of(reading, "flow")
@@ -449,7 +431,7 @@ class Acts:
         ведёт; наклон взгляда дали не меняет. → кривизна, 1/высота глаза; None — глаз не смотрел."""
         if eye is None:
             return None
-        held = self._head if "neck" in law else self._head + float(eye[0])
+        held = float(law["neck"]) if "neck" in law else float(eye[0])
         return 2.0 * self._gear * math.sin(held) / float(hor)
 
     def arc(self, felt) -> float:

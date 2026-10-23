@@ -71,12 +71,10 @@ def api_config():
             settings["name"] = name[:40]
         rt.configure(settings)                  # приводит и ограничивает сам: здесь уже разобрано
         rt.persist_runtime_config()
-    from speech import mouth as piper_voice
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
         "model": rt.llm_gateway.config.model,
         "max_tokens": int(rt.llm_gateway.config.max_tokens),
-        "voice": piper_voice.voice_name() if piper_voice.available() else "",
         "name": str(rt.substrate.name),
     })

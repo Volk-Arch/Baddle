@@ -1,32 +1,83 @@
-"""Сохранение и загрузка бандла (всё прожитое организма); примитивы — `bundle_io`."""
+"""Сохранение и загрузка бандла (всё прожитое организма): пути, версия, файл настроек рта, атомарная запись."""
 from __future__ import annotations
 
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 from house.substrate import Substrate
-from .bundle_io import (
-    BUNDLE_VERSION,
-    default_data_path,
-    dumps_bundle,
-    _load_runtime_config_file,
-    _save_runtime_config_file,
-)
 from house.swallow import swallowed
+
+# override: BADDLE_DATA_PATH or Runtime(data_path=)
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_DEFAULT_DATA_PATH = _REPO_ROOT / "data" / "v2" / "baddle.json"
+# LLM settings (app settings, not lived state): file > ENV > default; an explicit `llm_config` skips the file
+_RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
+BUNDLE_VERSION = "baddle-v10.8"   # другую версию загрузка отказывает вслух (вид — событие-ребёнок, связь — доля объяснения,
+#   вес впитанного, ставшая той же сборка — псевдоним; прежние версии — в git)
+
+
+def dumps_bundle(data: dict) -> str:
+    """Compact JSON, floats rounded in place to 6 decimals (below the substrate's resolution; decimals, not significant
+    digits, so a Unix timestamp keeps its integer part)."""
+    def _round(obj):
+        items = obj.items() if isinstance(obj, dict) else enumerate(obj)
+        for k, v in items:
+            if isinstance(v, float):
+                obj[k] = round(float(v), 6)
+            elif isinstance(v, (dict, list)):
+                _round(v)
+        return obj
+
+    return json.dumps(_round(data), ensure_ascii=False, separators=(",", ":"))
+
+
+def _load_runtime_config_file() -> dict | None:
+    """Config dict, or None if missing, corrupt or not a dict."""
+    if not _RUNTIME_CONFIG_PATH.exists():
+        return None
+    try:
+        with _RUNTIME_CONFIG_PATH.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _save_runtime_config_file(data: dict) -> bool:
+    """Atomic write; False on failure."""
+    try:
+        _RUNTIME_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(data, ensure_ascii=False, indent=2)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8",
+            dir=_RUNTIME_CONFIG_PATH.parent, delete=False, suffix=".tmp",
+        ) as tmp:
+            tmp.write(payload)
+            tmp_path = tmp.name
+        os.replace(tmp_path, _RUNTIME_CONFIG_PATH)
+        return True
+    except Exception:
+        return False
+
+
+def default_data_path() -> Path:
+    env = os.environ.get("BADDLE_DATA_PATH", "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    return _DEFAULT_DATA_PATH
 
 
 class PersistenceMixin:
     def _bundle(self) -> dict:
         """Прожитое органов под замком ядра — каждый отдаёт своё; рабочее (бой, входы глаза, голоса) не переживает сна;
         ночь несёт массу пробуждения (давление сна — прирост над ней)."""
-        import time as _time
         with self._core:
             return {
                 "version": BUNDLE_VERSION,
-                "saved_at": _time.time(),
                 "soul": self.substrate.to_dict(),
                 "turns": list(self.talk.turns),
                 "hearing": self.ear.to_dict(),
@@ -50,12 +101,11 @@ class PersistenceMixin:
                 tmp.write(payload)
                 tmp_path = tmp.name
             os.replace(tmp_path, target)
-            self._last_save_ts = data["saved_at"]
+            self._last_save_ts = time.time()
             self._last_save_error = None
             if self.data_path is None:
                 self.data_path = target
-            return {"ok": True, "path": str(target), "bytes": len(payload.encode("utf-8")),
-                    "saved_at": data["saved_at"]}
+            return {"ok": True, "path": str(target), "bytes": len(payload.encode("utf-8"))}
         except Exception as e:
             self._last_save_error = str(e)
             return {"ok": False, "error": str(e), "path": str(target)}
@@ -64,8 +114,6 @@ class PersistenceMixin:
         """Связка → новая жизнь дома: прожитое органов собирается целиком (отказ на середине прежнюю жизнь не трогает) и
         занимает дом разом под замком ядра; рабочее (бой, входы глаза, голоса) — заново, дом бодрствует, сутки — те же,
         что у мира дома; ключи мира гаснут, сердце бьётся заново."""
-        import time as _time
-
         from body.acts import Acts
         from body.path import Cone
         from body.vestibular import Vestibular
@@ -86,7 +134,7 @@ class PersistenceMixin:
         ear = Ear()
         ear.load(data["hearing"])
         place = PlaceFloor(self)
-        notes = place.wake(data["places"])
+        place.wake(data["places"])
         path = Cone()
         path.wake(data["witness"], data["meaning"])
         acts = Acts()
@@ -104,9 +152,7 @@ class PersistenceMixin:
             night.wake(data["night"])
             self.night, self._pressure = night, 0.0
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
-        self._last_load_note = notes
         self.data_path = source
-        self._last_load_ts = _time.time()
 
     def load(self, path: str | Path | None = None) -> dict[str, Any]:
         target = (Path(path).expanduser().resolve() if path is not None
@@ -115,7 +161,7 @@ class PersistenceMixin:
             return {"ok": False, "error": "file not found", "path": str(target)}
         try:
             self._load_from_file(target)
-            return {"ok": True, "path": str(target), "loaded_at": self._last_load_ts, "notes": list(self._last_load_note)}
+            return {"ok": True, "path": str(target)}
         except Exception as e:
             self._last_save_error = f"load failed: {e}"
             return {"ok": False, "error": str(e), "path": str(target)}
@@ -135,21 +181,32 @@ class PersistenceMixin:
         except Exception:
             bundles = []
         return {
-            "path": str(path), "exists": exists,
-            "bundles": bundles, "last_save_ts": self._last_save_ts,
+            "path": str(path), "exists": exists, "bundles": bundles,
             "last_save_age_seconds": (now - self._last_save_ts if self._last_save_ts else None),
-            "last_load_ts": self._last_load_ts, "last_error": self._last_save_error,
-            "auto_save_running": (self._save_thread is not None and self._save_thread.is_alive()),
-            "auto_save_interval_seconds": float(self.auto_save_interval_seconds),
+            "last_error": self._last_save_error,
         }
 
     def start_auto_save(self, interval_seconds: float = 300.0) -> None:
-        from house.clocks import start_auto_save
-        start_auto_save(self, interval_seconds=interval_seconds)
+        """Автосохранение — поток-демон: раз в `interval_seconds` (не чаще 10 с) пишет связку; повторный старт ничего не
+        меняет."""
+        import threading
+        if self._save_thread is not None and self._save_thread.is_alive():
+            return
+        self.auto_save_interval_seconds = float(max(10.0, interval_seconds))
+        self._save_stop_event = threading.Event()
+
+        def _loop() -> None:
+            self._save_stop_event.wait(timeout=self.auto_save_interval_seconds)
+            while not self._save_stop_event.is_set():
+                self.save()                            # не бросает: ошибку держит `persistence_status`
+                self._save_stop_event.wait(timeout=self.auto_save_interval_seconds)
+        self._save_thread = threading.Thread(target=_loop, daemon=True, name="baddle-auto-save")
+        self._save_thread.start()
 
     def stop_auto_save(self) -> None:
-        from house.clocks import stop_auto_save
-        stop_auto_save(self)
+        if self._save_stop_event is not None:
+            self._save_stop_event.set()
+        self._save_thread = None
 
     def configure(self, settings: dict) -> None:
         """Один сеттер рта (адрес, ключ, модель, длина ответа) и имени дома: всё данное сперва приводится к своему виду —

@@ -77,9 +77,9 @@ async function refreshSaveStatus() {
   try {
     const d = await (await fetch('/api/persistence')).json();
     renderSessions(d);
-    btn.classList.remove('is-saving', 'is-saved', 'is-error', 'is-dirty');
+    btn.classList.remove('is-error');
     if (d.last_error) { btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + d.last_error; return; }
-    if (d.last_save_age_seconds != null) { btn.classList.add('is-saved'); status.textContent = '✓'; btn.title = `Сохранено в этой сессии → ${d.path}`; }
+    if (d.last_save_age_seconds != null) { status.textContent = '✓'; btn.title = `Сохранено в этой сессии → ${d.path}`; }
     else if (d.exists) { status.textContent = '↻'; btn.title = `Файл существует, не сохранялся в этой сессии → ${d.path}`; }
     else { status.textContent = '—'; btn.title = `Не сохранено → ${d.path}`; }
   } catch (e) { btn.classList.add('is-error'); status.textContent = '⚠'; }
@@ -89,19 +89,16 @@ async function saveSoul() {
   const btn = document.getElementById('save-soul');
   const status = document.getElementById('save-status');
   if (!btn || !status) return;
-  btn.classList.remove('is-saved', 'is-error', 'is-dirty');
-  btn.classList.add('is-saving');
+  btn.classList.remove('is-error');
   status.textContent = '…';
   try {
     const d = await (await fetch('/api/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' })).json();
-    btn.classList.remove('is-saving');
     if (d.ok) {
-      btn.classList.add('is-saved');
       status.textContent = '✓';
       btn.title = `Сохранено: ${d.path}`;
       setTimeout(refreshSaveStatus, 2500);
     } else { btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + (d.error || 'unknown'); }
-  } catch (e) { btn.classList.remove('is-saving'); btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + e.message; }
+  } catch (e) { btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + e.message; }
 }
 
 // Сессии — переключение сохранённых бандлов на лету.

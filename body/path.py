@@ -17,8 +17,6 @@
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import numpy as np
 
 from body.self_motion import hands, lives
@@ -124,6 +122,19 @@ def path_of(stand, edges, now, hor, half, close, view) -> dict:
     out["opened"] = reach(np.where(on, along, hor), np.where(on, p[:, None], 0.0),
                           np.r_[np.zeros(len(stand)), np.ones(int(near.sum()))], hor)
     return out
+
+
+def reader(grid, step, q, mu) -> tuple:
+    """Читатель клеток записи шага поля (`cells_t`): своих буферов на устройстве нет — что стояло, приносят точки тела во
+    входах. → (строка, края)."""
+    import torch
+    out = cells_t(grid, grid.fine, q, mu, step.seen, step.disp, step.fuse, step.fz, step.flum, step.fseen, step.foe,
+                  step.magno, step.args, int(q.shape[0]))
+    row = torch.cat([torch.as_tensor(t).reshape(-1).double() for t in
+                     (out["fresh"], out["saw_ground"], out["stand"], out["points"], out["loom"], out["anyq"],
+                      out["scene"], out["flow_ss"], out["flow_n"], out["eyes_ss"], out["eyes_n"], out["D"],
+                      out["D_ok"], out["votes"])])
+    return row, out["lines"].float()
 
 
 class Eligible:
@@ -284,9 +295,6 @@ class Cone:
         """Смысл края; переживает сон."""
         return self._meaning.to_dict()
 
-    def meaning_from_dict(self, d: dict) -> None:
-        self._meaning.restore(d)
-
     def horizon(self) -> float:
         """ГОРИЗОНТ — докуда глаз видит землю, высот глаза: центр масс популяционной карты лог-дали линий (дальние голосуют
         громче — дальняя у точки схода открывает всё), тающей законом картины; врождённое — часть карты с рождения: один
@@ -321,15 +329,11 @@ class Cone:
     def wake(self, witness: "dict | None", meaning: dict) -> None:
         """Прожитое пути из связки: свидетели (на своей камере; None — не прожиты) и смысл края."""
         if witness is not None:
-            self.witness_from_dict(witness)
-        self.meaning_from_dict(meaning)
-
-    def witness_from_dict(self, d: dict) -> None:
-        w = lived(tuple(d["source"]), len(d["flow"][0]))
-        w["flow"].restore(d["flow"])
-        w["eyes"].restore(d["eyes"])
-        w["D"].restore(d["D"])
-        self._witness = w
+            w = lived(tuple(witness["source"]), len(witness["flow"][0]))
+            for k in ("flow", "eyes", "D"):
+                w[k].restore(witness[k])
+            self._witness = w
+        self._meaning.restore(meaning)
 
     def rider(self, pace: float, arc: float, law, odo, gaze, own):
         """Путь — седок записи шага поля: читает клетки тем же повтором на устройстве (`InnerEye.step`). `pace` — ход тела, 1/с;
@@ -344,7 +348,7 @@ class Cone:
             from vision.eye import default_eye
             eye = default_eye()
             foe = (float(own["ahead"]) - float(gaze[0]), -float(gaze[1]))
-            return self.reader(), self.cells_args(source, paired, step_s, pace, arc, law, self._stood(odo, law, foe, eye))
+            return reader, self.cells_args(source, paired, step_s, pace, arc, law, self._stood(odo, law, foe, eye))
         return plug
 
     def _stood(self, odo, law, foe, eye) -> np.ndarray:
@@ -369,22 +373,6 @@ class Cone:
         D = wit["D"].center()
         return np.r_[gear * float(pace) * float(step_s), max(float(step_s), 1e-9), 0.0 if D is None or not D > 0.0 else D,
                      body_half(law), 1.0 if paired else 0.0, arc, wit["flow"].of(), wit["eyes"].of(), stood.ravel()]
-
-    @staticmethod
-    def reader() -> SimpleNamespace:
-        """Читатель клеток записи шага (`cells_t`): своих буферов на устройстве нет — что стояло, приносят точки тела во входах.
-        → (fn,)."""
-        import torch as _torch
-
-        def fn(grid, step, q, mu):
-            out = cells_t(grid, grid.fine, q, mu, step.seen, step.disp, step.fuse, step.fz, step.flum, step.fseen, step.foe,
-                          step.magno, step.args, int(q.shape[0]))
-            row = _torch.cat([_torch.as_tensor(t).reshape(-1).double() for t in
-                              (out["fresh"], out["saw_ground"], out["stand"], out["points"], out["loom"], out["anyq"],
-                               out["scene"], out["flow_ss"], out["flow_n"], out["eyes_ss"], out["eyes_n"], out["D"],
-                               out["D_ok"], out["votes"])])
-            return row, out["lines"].float()
-        return SimpleNamespace(fn=fn)
 
     def _same_camera(self, source) -> bool:
         """Свидетели прожиты на камере источника `source` (`vision.eye.source_of`)."""

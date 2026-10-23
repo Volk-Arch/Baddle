@@ -457,7 +457,7 @@ def _import_gone(mod: str, wanted: list) -> str:
 # ══ мёртвые имена ═══════════════════════════════════════════════════════════════════════════════════════════════════
 
 SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "data",
-        "metadrive-src", "node_modules", ".claude", "Carla2", "scratchpad"}
+        "node_modules", ".claude", "Carla2", "scratchpad"}
 ENTRY_DECOS = {"route", "get", "post", "put", "delete", "patch", "websocket",
                "on_event", "fixture", "task", "command", "errorhandler", "before_request",
                "after_request", "teardown_request", "cli"}

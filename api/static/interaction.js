@@ -60,12 +60,7 @@ const srvState = { on: false, pollId: null, say: '' };
 // server-side session (esp. the substrate's own autonomous ride) never floods the browser in the
 // background. Igor 2026-07-12: the tab «захлёбывалось» because it streamed a ride nobody opened.
 function driveTabActive() {
-  // ⊗ ЗДЕСЬ СТОЯЛО ИМЯ СНЕСЁННОГО АКТА. Вождение и зрение сведены в один акт «глаз», и гейт,
-  //   сравнивавший с `'drive'`, стал ложным ВСЕГДА: прогон шёл, кадр отдавался (200, 136 КБ), а
-  //   тянущая петля не запускалась ни разу — картинки «что видит» не было при исправном тракте.
-  return (typeof currentTab !== 'undefined' && currentTab === 'drive'
-          && (typeof currentAct === 'undefined' || currentAct === 'eye')     // на чужом действии не тянем
-          && document.visibilityState === 'visible');
+  return (typeof currentTab !== 'undefined' && currentTab === 'drive' && document.visibilityState === 'visible');
 }
 async function startServerDrive(opts) {
   opts = opts || {};
@@ -294,9 +289,9 @@ function fb2ToParagraphs(xmlStr) {
   return paras;
 }
 
-// Markdown → paragraphs for self-ingest. Light strip: drop fence markers (keep the
+// Markdown → paragraphs (.md books). Light strip: drop fence markers (keep the
 // equations inside), peel heading / list / quote markers, inline code, link URLs —
-// the substrate ingests the PROSE of its own physics, not the markup.
+// the substrate ingests the PROSE, not the markup.
 function mdToParagraphs(raw) {
   return raw
     .replace(/^```.*$/gm, '')                    // code-fence markers (content kept)
@@ -322,14 +317,13 @@ function mdToParagraphs(raw) {
 }
 
 // Load a book file → parse → LIVE it through the wave straight away, in batches —
-// no textarea middleman. .fb2 = FictionBook XML; .txt = paragraphs split on blank
-// lines. source label = the filename (stem). Progress shown in #book-status.
-async function feedBookFile(file, opts = {}) {
+// no textarea middleman. .fb2 = FictionBook XML; .md = its prose (mdToParagraphs); .txt = paragraphs
+// split on blank lines. source label = the typed label, else the filename (stem). Progress shown in #book-status.
+async function feedBookFile(file) {
   const statusEl = document.getElementById('book-status');
   const sourceEl = document.getElementById('book-source');
   const stem = file.name.replace(/\.[^/.]+$/, '').trim() || 'book';
-  const source = opts.sourcePrefix ? opts.sourcePrefix + stem
-    : ((sourceEl?.value || '').trim() || stem);
+  const source = (sourceEl?.value || '').trim() || stem;
   if (statusEl) statusEl.textContent = `↓ читаю ${file.name}…`;
   let paras;
   try {
@@ -372,26 +366,8 @@ const bookFileInput = document.getElementById('book-file');
 if (bookFileBtn && bookFileInput) {
   bookFileBtn.addEventListener('click', () => bookFileInput.click());
   bookFileInput.addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (file) await feedBookFile(file);
-    bookFileInput.value = '';  // reset so the same file can be re-loaded
-  });
-}
-
-// Self-ingest — feed the substrate its OWN physics docs (.md); the source is prefixed `self:`.
-const selfIngestBtn = document.getElementById('self-ingest-btn');
-const selfIngestInput = document.getElementById('self-ingest-file');
-if (selfIngestBtn && selfIngestInput) {
-  selfIngestBtn.addEventListener('click', () => selfIngestInput.click());
-  selfIngestInput.addEventListener('change', async (e) => {
-    const files = Array.from(e.target.files || []);
-    const statusEl = document.getElementById('book-status');
-    for (let i = 0; i < files.length; i++) {
-      if (statusEl) statusEl.textContent = `🧠 self-ingest: ${files[i].name}…`;
-      await feedBookFile(files[i], {sourcePrefix: 'self:'});
-    }
-    if (statusEl && files.length) statusEl.textContent = '✓ self-ingest готово — прожито как self_physics';
-    selfIngestInput.value = '';  // reset so the same files can be re-loaded
+    for (const file of Array.from(e.target.files || [])) await feedBookFile(file);   // по очереди, книга за книгой
+    bookFileInput.value = '';  // reset so the same files can be re-loaded
   });
 }
 

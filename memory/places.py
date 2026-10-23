@@ -64,13 +64,12 @@ class PlaceFloor:
     def where(self) -> "str | None":
         """Где тело — клетка, которую прочёл последний вид (между видами её вход длится), пока она жива в среде; None —
         нигде."""
-        h = self._here
-        return h if h is not None and h in self.rt.substrate.belief_core else None
+        return None if self._here is None else self.rt.substrate.belief_core.now().key(self._here)
 
     def ahead(self) -> list:
         """Что ждётся за клеткой, где тело, — клетки, к которым ведёт её «что за чем», долями. → [(клетка, доля)]."""
         here = self.where()
-        return [] if here is None else self.rt.substrate.belief_core.after(here, PLACE)
+        return [] if here is None else self.rt.substrate.belief_core.now().after(here, PLACE)
 
     def next_layout(self) -> "np.ndarray | None":
         """Раскладка того, что ждётся впереди, — взгляду: суперпозиция раскладок следующих клеток долями их «что за чем»
@@ -99,8 +98,10 @@ class PlaceFloor:
     def moment(self, f, walked: float, surprise: float) -> "str | None":
         """Миг места на СВОИХ часах под замком ядра: вид раскладки `f` (`layout`) — раз на высоту глаза хода (`walked`, высот
         глаза); разрыв мира (`surprise` от `TORN`) — вид должен сразу. Вид проживает кора (знакомость — до учёбы) и читает
-        популяция клеток (`read`). Между видами вход клетки длится своей волной. → где тело (клетка | None)."""
+        популяция клеток (`read`) — вид входит в среду ключом клетки (`BeliefCore.input`; новая — без ключа). Между видами
+        вход клетки длится своей волной. → где тело (клетка | None)."""
         from house.laws import TORN
+        rt, bc = self.rt, self.rt.substrate.belief_core
         if self._walked is not None:
             self._since += max(0.0, float(walked) - self._walked)
         self._walked = float(walked)
@@ -112,21 +113,22 @@ class PlaceFloor:
             v = unit(f)
             x = self.cortex.code(v)
             self._fam = self.cortex.live(x)
-            here = self._here = self.read(v, x)[0]
-        if here is not None:
-            self.rt.sense([(here, None)])
+            here = self._here = self.read(v, x)
+        elif here is not None:
+            bc.input(PLACE, None, rt._clock, rt._clock + rt._frame_dt, onset=False, key=here)
         return here
 
-    def read(self, v, x) -> tuple:
+    def read(self, v, x) -> str:
         """ВИД МЕСТА (`v` — единичная раскладка, `x` — её код коры) читает популяция клеток их афферентами: ответ клетки —
         сходство вида с раскладкой, на которой она родилась; клетка, рождённая за τ среды (`TAU_S`), — где тело только что
         было, не отвечает. Узнана — клетка, ответившая сильнее всех, если её ответ выступает из ряда ответов прочих
         (`out_of_ordinary`) и держится её полем — не ниже нижнего хвоста прожитого сходства видов через шаг (поле клетки
         накрывает соседние виды; улица — континуум, клетки её мостят); не узнана — новая клетка: её волна — проекция кода
-        коры (общее улицы её не несёт), её захватывает новизна (Moncada & Viola 2007). Ночь снимает клетки в среде — их
-        ответа больше нет. → (клетка, где тело; узнана ли)."""
-        bc = self.rt.substrate.belief_core
-        self._views = {k: w for k, w in self._views.items() if k in bc}
+        коры (общее улицы её не несёт); клетка стоит с рождения — поле одним плато (BTSP — Bittner et al. 2017). Вид входит
+        в среду ключом клетки (`BeliefCore.input`; новая — без ключа, своей волной). → клетка,
+        где тело."""
+        rt, bc = self.rt, self.rt.substrate.belief_core
+        t0, t1 = rt._clock, rt._clock + rt._frame_dt
         if self._back[0] is not None:
             self._steps.add(float(self._back[0] @ v), float(self._seen))
         self._back, self._seen = (self._back[1], v), self._seen + 1
@@ -136,11 +138,10 @@ class PlaceFloor:
             s = np.stack([self._views[k] for k in old]) @ v
             j = int(np.argmax(s))
             if float(s[j]) > out_of_ordinary(np.delete(s, j)) and float(s[j]) >= self._steps.width():
-                return old[j], True
-        born = bc.recruit(PLACE, bc.project(x))
-        bc.capture(born)
+                return bc.input(PLACE, None, t0, t1, key=old[j])
+        born = bc.input(PLACE, bc.project(x), t0, t1)
         self._views[born], self._born[born] = v, now
-        return born, False
+        return born
 
     def where_am_i(self) -> "tuple | None":
         """«Где я» → (знакомость последнего вида ∈ [0, 1], ждётся ли за клеткой прожитое) или None — места нет. Ответ отдельный
@@ -150,18 +151,16 @@ class PlaceFloor:
         return self._fam, bool(self.ahead())
 
     def to_dict(self) -> dict:
-        """Кора места и раскладки клеток, живых в среде, — для связки."""
-        bc = self.rt.substrate.belief_core
+        """Кора места и раскладки его клеток — для связки."""
         return {"cortex": self.cortex.to_dict(), "steps": self._steps.to_list(),
-                "views": {k: np.round(v, 6).astype(float).tolist() for k, v in self._views.items() if k in bc}}
+                "views": {k: np.round(v, 6).astype(float).tolist() for k, v in self._views.items()}}
 
-    def wake(self, d: dict) -> list:
-        """Пробуждение от связки: тело просыпается нигде, клетки — старше всякого τ; раскладки другой ширины просыпаются
-        холодными (клетки в среде живут без ответа и ожидания взгляду). → заметки вслух."""
+    def wake(self, d: dict) -> None:
+        """Пробуждение от связки: тело просыпается нигде, клетки — старше всякого τ; раскладки другой ширины — отказ вслух
+        (молча загрузка прошла бы и упала позже, в `read`)."""
         self.cortex.restore(d["cortex"])
         self._steps.restore(d["steps"])
         views = {str(k): np.asarray(v, dtype=np.float32) for k, v in d["views"].items()}
         if any(v.size != self.layout_width() for v in views.values()):
-            return [f"place layouts of another width (now {self.layout_width()}) wake cold"]
+            raise ValueError(f"place layouts of another width (now {self.layout_width()})")
         self._views = views
-        return []

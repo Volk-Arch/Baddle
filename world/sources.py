@@ -4,17 +4,10 @@ magno sampler ∥ parvo worker), ReplayRun (a record), StereoCamRun (the physica
 """
 from __future__ import annotations
 
-from vision.optics import CAM
-from world.drive_ring import PLANES
 import numpy as np
 import threading
 import time
 from house.swallow import swallowed
-
-#: кадр камеры тела — 16:9, как у записей; ширина — `CAM`
-_FRAME_ASPECT = (16, 9)
-#: качество JPEG показа — не тракт
-_POV_JPEG_Q = 72
 
 
 # ── the POV JPEG path, encoded on request for the record and the camera runners ──
@@ -38,15 +31,15 @@ def fovea_on_frame(rt, shape) -> dict:
     return {"cx": round(float(u[0]), 3), "cy": round(float(v[0]), 3), "r": round(rad / min(h, w), 3)}
 
 
-def _pov_jpeg(rt, frame, planes: str = "RGB") -> "bytes | None":
-    """POV frame → JPEG with the fovea ring; None on failure."""
+def _pov_jpeg(rt, frame) -> "bytes | None":
+    """POV frame (RGB) → JPEG with the fovea ring; None on failure."""
     if frame is None:
         return None
     try:
         from world.drive_ring import _draw_pov
         fov = fovea_on_frame(rt, frame.shape)
         f = (float(fov["cx"]), float(fov["cy"]), float(fov["r"])) if fov else (0.0, 0.0, 0.0)
-        return _draw_pov(frame, f, quality=_POV_JPEG_Q, planes=planes)
+        return _draw_pov(frame, f)
     except Exception:
         return None
 
@@ -54,7 +47,6 @@ def _pov_jpeg(rt, frame, planes: str = "RGB") -> "bytes | None":
 class _RunBase:
     """Readout the runners share — /state, frame.jpg (one encode per new frame, on request)."""
     ring = None
-    planes = "RGB"
 
     def _init_readout(self, rt) -> None:
         self.rt = rt
@@ -63,7 +55,7 @@ class _RunBase:
         self.thread: "threading.Thread | None" = None
         self.frames = 0                            # ⊙окно: читает `lived_judge_probe`
         self.sim_time = 0.0
-        self.last_frame = None                     # POV, uint8 H×W×`planes`; у FreeRun нет — кадр кодирует хост
+        self.last_frame = None                     # POV, uint8 H×W×3, RGB; у FreeRun нет — кадр кодирует хост
         self._jpeg: tuple = (-1, None)             # (кадров на кодировании, JPEG)
         self.paired: "bool | None" = None          # None — глаз ещё не смотрел
         self.error: "str | None" = None
@@ -79,7 +71,7 @@ class _RunBase:
         n = self.frames
         frame = self.last_frame
         if self._jpeg[0] != n:
-            self._jpeg = (n, _pov_jpeg(self.rt, frame, self.planes))
+            self._jpeg = (n, _pov_jpeg(self.rt, frame))
         return self._jpeg[1]
 
     # ── one law for the record and camera loops ──
@@ -115,13 +107,11 @@ class _RunBase:
 class FreeRun(_RunBase):
     """Live drive. Magno (`_loop`): every frame's meta → body, wheel, `Runtime.live` — one clock for thought, body, eye.
     Parvo (`_parvo_loop`): whole perception on the next fresh pair. `waits` — the judge's world waits for the eye.
-    `spawn` · `carla_port` — None leaves the host's own (`carla_host.HOST_DEFAULTS`).
+    `spawn` · `carla_port` — None leaves the host's own (a lane at the origin · `carla_host.CARLA_PORT`).
     stop() ends the loops, the ring's stop flag ends the host; it also dies on a stale heartbeat."""
-    planes = PLANES
 
     def __init__(self, rt, duration_s: "float | None" = None, fps: float = 20.0, waits: bool = False,
-                 spawn: "int | None" = None, carla_port: "int | None" = None,
-                 w: int = CAM[0], h: int = CAM[0] * _FRAME_ASPECT[1] // _FRAME_ASPECT[0]):
+                 spawn: "int | None" = None, carla_port: "int | None" = None):
         self._init_readout(rt)
         self.duration_s = float(duration_s) if duration_s else None
         self._parvo_thread: "threading.Thread | None" = None
@@ -133,16 +123,13 @@ class FreeRun(_RunBase):
         import subprocess
         from multiprocessing import shared_memory
         from pathlib import Path
+        from world.carla_host import CAM_H_PX, CAM_W_PX
         from world.drive_ring import DriveRing
-        layout = DriveRing(None, w=w, h=h)
+        layout = DriveRing(None, w=CAM_W_PX, h=CAM_H_PX)
         name = f"baddle_drive_{secrets.token_hex(4)}"
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
-        self.ring = DriveRing(self.shm, w=w, h=h)
-        cfg = {"w": w, "h": h, "fps": float(fps), "waits": self.waits}
-        if spawn is not None:
-            cfg["spawn"] = spawn
-        if carla_port is not None:
-            cfg["carla_port"] = carla_port
+        self.ring = DriveRing(self.shm, w=CAM_W_PX, h=CAM_H_PX)
+        cfg = {"fps": float(fps), "waits": self.waits, "spawn": spawn, "carla_port": carla_port}
         # subprocess, not multiprocessing: a spawn child re-imports the Flask __main__
         root = Path(__file__).resolve().parent.parent
         pyexe = root / ".venv-carla10" / "Scripts" / "python.exe"
@@ -306,12 +293,13 @@ class FreeRun(_RunBase):
             swallowed()                                   # a straggler view — the block dies with the process
 
 
-def replay(rt, rec, i: int) -> dict:
+def replay(rt, rec, i: int, frame=None) -> dict:
     """Кадр записи `i` входит в дом, как живой тик: тонкий такт дверью (закон кадра, шаг мира записи), потом кадр глаза на том
-    же законе и шаге, потом часы мира. Касаний запись не несёт; руль говорит, мир ему не подчинён. → след кадра ⊕ мотор."""
+    же законе и шаге, потом часы мира; `frame` — левый кадр, уже прочитанный с диска (None — прочитать). Касаний запись не
+    несёт; руль говорит, мир ему не подчинён. → след кадра ⊕ мотор."""
     fk, dt = rec.feed_kwargs(i), rec.step(i)
     motor = rt.thin(fk["law"], False, dt)
-    tr = rt.see(rec.frame(i), fk["frame_right"], fk["law"], dt)
+    tr = rt.see(rec.frame(i) if frame is None else frame, fk["frame_right"], fk["law"], dt)
     rt.live(dt)
     return {**tr, "motor": motor}
 
@@ -320,7 +308,7 @@ class ReplayRun(_RunBase):
     """Запись как источник: кадр за кадром через дверь, как живой мир (`replay`: тонкий такт, глаз, часы на шаге мира
     записи); руль говорит, мир не подчинён; тело просыпается стоя — запись, начатая на ходу, есть мир, в котором тело
     проснуться верно не может (постоянного хода отолит не чувствует): источник — записи с покоя. Запись без правого кадра —
-    громкий отказ: без пары умирают дальность и сведение, а моно не выглядит сломанным."""
+    не запись (`Recording` требует пару): без пары умирают дальность и сведение, а моно не выглядит сломанным."""
 
     def __init__(self, rt, name: str, loop: bool = True, n: "int | None" = None):
         self._init_readout(rt)
@@ -328,10 +316,7 @@ class ReplayRun(_RunBase):
         self.name = str(name)
         self.rec = open_set(self.name, n)
         if self.rec is None:
-            raise FileNotFoundError(f"записи «{self.name}» нет в media/")
-        if not self.rec.has_right:
-            raise ValueError(f"запись «{self.name}» БЕЗ ПАРЫ — источником не является: "
-                             "вход глаза есть два кадра, без правого нет ни дальности, ни сведения")
+            raise FileNotFoundError(f"записи «{self.name}» нет в media/ (запись — пара кадров ⊕ позы ⊕ время мира)")
         self.loop = bool(loop)
         self.i = 0
 
@@ -345,10 +330,11 @@ class ReplayRun(_RunBase):
                     self.i = 0
                 t0 = time.perf_counter()
                 i = self.i
-                tr = replay(self.rt, rec, i)
+                frame = rec.frame(i)                        # левый кадр — с диска раз на тик
+                tr = replay(self.rt, rec, i, frame)
                 self.paired = bool(tr["paired"])
                 self.i += 1
-                self._tick_done(rec.frame(i), rec.step(i))
+                self._tick_done(frame, rec.step(i))
                 self.stop_event.wait(max(0.0, rec.step(i) - (time.perf_counter() - t0)))   # темп — шаг записи
         except Exception as e:
             self._fail(e)
@@ -359,14 +345,14 @@ class StereoCamRun(_RunBase):
     Закон — калибровка (`cam.law`): от поля — перевод пикселя в угол, вся дальность; нет камеры, пары или калибровки —
     громкий отказ, не умолчание."""
 
-    def __init__(self, rt, index: "int | None" = None, width: int = 2560, height: int = 720):
+    def __init__(self, rt, index: "int | None" = None):
         self._init_readout(rt)
         try:
             from world.stereo_camera import StereoCamera
         except ImportError as e:
             raise RuntimeError(f"стереокамера недоступна: нет opencv ({e})") from None
         try:
-            self.cam = StereoCamera(index=index, width=width, height=height)
+            self.cam = StereoCamera(index=index)
         except Exception as e:
             raise RuntimeError(f"стереокамеру не открыть ({type(e).__name__}: {e}) — "
                                "проверь, что камера подключена и не занята") from None

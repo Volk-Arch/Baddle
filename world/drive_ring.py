@@ -46,6 +46,8 @@ _CTRL_N = 16
 
 # ── ready JPEG (host → server) ───────────────────────────────────────────────
 _JPEG_CAP = 3 * 1024 * 1024        # кадр 3584×2016 q72 — до ~1.4 МБ; больший зритель теряет
+#: качество JPEG показа — не тракт
+_POV_JPEG_Q = 72
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
 S_SIM_TIME = 0                     # время мира кадра   (5, 7, 14, 15 свободны)
@@ -280,9 +282,10 @@ class DriveRing:
         self.ctrl[C_VIEW_WANTED] = time.time()
 
     # ── viewer: the host encodes while watched; the server paints the fovea only then ──
-    def view_wanted(self, within_s: float = 2.0) -> bool:
+    def view_wanted(self) -> bool:
+        """Смотрят ли: зритель спрашивал кадр в последние 2 с."""
         import time
-        return (time.time() - float(self.ctrl[C_VIEW_WANTED])) < within_s
+        return (time.time() - float(self.ctrl[C_VIEW_WANTED])) < 2.0
 
     def read_fovea(self) -> "tuple[float, float, float]":
         c = self.ctrl
@@ -313,7 +316,7 @@ class DriveRing:
 
 # ── the viewer painter (host side) ───────────────────────────────────────────
 
-def _draw_pov(frame, fovea, quality: int = 72, planes: str = "RGB") -> bytes:
+def _draw_pov(frame, fovea, planes: str = "RGB") -> bytes:
     """Frame → JPEG with the fovea ring; `fovea` = (cx, cy, r), frame fractions (r ≤ 0 — no ring)."""
     import io
     from PIL import Image, ImageDraw
@@ -325,7 +328,7 @@ def _draw_pov(frame, fovea, quality: int = 72, planes: str = "RGB") -> bytes:
         rp = r * min(img.width, img.height)
         d.ellipse([cxp - rp, cyp - rp, cxp + rp, cyp + rp], outline=(70, 224, 138), width=2)
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=quality)
+    img.save(buf, "JPEG", quality=_POV_JPEG_Q)
     return buf.getvalue()
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from memory.field import TAU_S
 
-SPARK, GOES, LED = 1, 2, 3
+GOES, LED = 2, 3
 
 
 class Thought:
@@ -28,7 +28,7 @@ class Thought:
             led = [k for k, c in keys if c == LED]
             if self._path and ((led and not goes) or float(t) - self._lit >= TAU_S):
                 out.append(self._settle(t))
-            keys = (goes if self._path else []) or led or ([k for k, _c in keys] if not self._path else [])
+            keys = goes if self._path else (led or [k for k, _c in keys])
             for k in keys:
                 if not self._path or self._path[-1] != k:
                     self._path.append(k)

@@ -2,9 +2,9 @@
 
 Жизнь (`carla_pair120_1002`, 40 кадров, сид `pin(12345)`): запись дверью, как живьём — тонкий такт ⊕ парво ⊕ часы; тонкий такт на каждом
 кадре, кадр пары — на первой половине (дверь тела ⊕ дверь света); чтение речи, её звучание и 6 с мысли; save. Отпечаток — выходы органов: след кадра, мотор,
-взгляд, шаг поля (неожиданность · саккада · ход держимого — обёрткой `Vision.see`), путь, вещь и место, что глаз и вид
-ведут (`driven`), ход; узлы, масса (`checks.mass`), тема, окно, осевшие бои мысли (события `settled`); связка без часов
-стены. Бары:
+взгляд, шаг поля (неожиданность · саккада · ход держимого — обёрткой `Vision.see`), путь, что рот скажет о вещи под
+взглядом (`looking_at`), место, ход; что дом держит (`held`), тема, осевшие бои мысли (события `settled`); связка без часов
+стены (пере-рег. 10-23: внутренности среды — узлы, масса, окно — не отпечаток). Бары:
   кадры парво тождественны · тонкий такт тождественен · мысль тождественна · связка тождественна
   (порядок хэшей — set/dict строк — не должен менять ни одного числа). Кадров, байт связки — печать.
   МЕТРЫ ×2 (пре-рег. 10-21): та же жизнь, все длины и ускорения закона источника удвоены (`METRE_KEYS`; ×2 в двоичной
@@ -62,9 +62,8 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
     """Ребёнок: прожить запись и записать отпечаток в `out`."""
     from checks import pin
     pin(12345)
-    from checks import mass, runtime
+    from checks import runtime
     from checks.organism import TEXT
-    from memory.field import THING
     from world.record import Recording
     from world.sources import replay
 
@@ -79,7 +78,7 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         tr = replay(rt, rec, i)
         r = rt.path.reading or {}
         frames.append({"tr": _r(tr), "eye": _r(rt.gaze.eye), "dir": _r(rt.gaze.held),
-                       "jump": _r(rt.gaze.jump), "thing": _r(rt.substrate.belief_core.driven(THING)),
+                       "jump": _r(rt.gaze.jump), "thing": _r(rt.thing.looking_at(rec.law_at(i))),
                        "world": _r({**watched, **{k: r[k] for k in WORLD_KEYS if k in r}}),
                        "place": _r(rt.place.where()),
                        "flow": _r(rt.body.flow)})
@@ -100,7 +99,6 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
                      "steer": _r(rt2.acts.steer)})
     import queue
     import speech.conversation as chat
-    bc = rt.substrate.belief_core
     heard = queue.Queue()
     rt.subscribe(heard)                                # мысль слышится снаружи — событиями, как её слышит интерфейс
     chat.read_into_field(rt, TEXT, "user_message")
@@ -112,13 +110,11 @@ def _fingerprint(out: str, n: int, ticks: int) -> None:
         e = heard.get()
         if e["kind"] == "settled":
             settled.append({k: e[k] for k in ("path", "at", "seconds", "itog")})
-    thought = {"nodes": int(bc.live.sum()), "mass": _r(mass(bc)), "theme": rt.theme(), "window": _r(bc.window()),
-               "settled": _r(settled)}
+    thought = {"held": _r(rt.held()), "theme": rt.theme(), "settled": _r(settled)}
     p = os.path.join(tempfile.mkdtemp(), "fp.json")
     rt.save(p)
     with open(p, encoding="utf-8") as f:
         b = json.load(f)
-    b.pop("saved_at", None)                            # часы стены — не жизнь
     for t in b.get("turns") or []:
         t.pop("ts", None)
     with open(out, "w", encoding="utf-8") as f:

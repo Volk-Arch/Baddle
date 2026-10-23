@@ -36,18 +36,6 @@ class Vision:
         from vision.standing_field import InnerEye
         self._inner = InnerEye()         # стоячее поле
 
-    # ── кадр ──
-    def eye_frame(self, image, right, optics: dict):
-        """Раскладка кадра пары → разложение; каждый кадр — новый миг света. `right` — None у одноглазого источника; `optics`
-        — оптика закона источника (`optics_of`: чего закон не объявил — глаз тела `CAM`), RGB."""
-        from vision.optics import frames
-        # сетка размечена в углах (`docs/eye.md` §4)
-        return frames(np.asarray(image), None if right is None else np.asarray(right), **optics)
-
-    def field(self):
-        """Стоячее поле, в системе головы."""
-        return self._inner
-
     # ── что видит миг ──
     def see(self, frame, frame_right, gaze, eye, saccade: bool, own, law, rider) -> dict:
         """Один взгляд в `gaze` (рад, система головы), ШАГОМ ПОЛЯ: глаз читает кадр, поле шагает прочитанным, путь едет
@@ -61,8 +49,10 @@ class Vision:
         from body.self_motion import lives
         from memory.places import layout
         from vision.eye import VIEW_PARTS, default_eye, parvo_eye, source_of, view_at
-        from vision.optics import optics_of
-        fr = self.eye_frame(frame, frame_right, optics_of(law))
+        from vision.optics import frames, optics_of
+        # раскладка кадра пары — каждый кадр новый миг света; оптика — закона источника (`optics_of`: чего закон не
+        #   объявил — глаз тела `CAM`); сетка размечена в углах (`docs/eye.md` §4)
+        fr = frames(np.asarray(frame), None if frame_right is None else np.asarray(frame_right), **optics_of(law))
         src = source_of(fr)
         g = (float(gaze[0]), float(gaze[1]))
         same = self._sight is not None and self._sight.source == src
@@ -72,12 +62,12 @@ class Vision:
         reader, rargs = rider(src, fr.right is not None, own["step_s"])
         fld = self._inner
         surprise, cells = fld.step(fr.geo, default_eye().look_spec(fr, fine=parvo_eye()), g, verge, own["turn"], eye, saccade,
-                                   forward, reader, rargs, self._sight.seen if same else None)
-        sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, fine=parvo_eye()))
+                                   forward, reader, rargs, self._sight.seen if same else None, own["step_s"])
+        sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, source=src))
         self._sight = sight
         # личность вещи — вид у взгляда в маске волны группировки, парво (вентральный путь) с плотного слоя поля: тот же закон
         #   и то же чтение, что у кандидатов шаблона
-        mask, reach = fld.grouping()
+        mask = fld.grouping()
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())   # громкость мод ⊕ цвет
         # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
         return {"sight": sight,
@@ -86,8 +76,8 @@ class Vision:
                 "saccade": saccade,               # копия скачка глаза (и первый шаг источника)
                 "cells": cells,                   # клетки пути, записанные шагом (`Cone.read`)
                 "view": view_at(sight, [sight.gaze], mask, fld, VIEW_PARTS)[0],
-                # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда) ⊕ протяжённость, рад
-                "at": (float(sight.gaze[0]), float(sight.gaze[1]), float(reach)),
+                # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда)
+                "at": (float(sight.gaze[0]), float(sight.gaze[1])),
                 "head": head,                     # карта головы: ожидание места — взгляду
                 "layout": layout(head),           # раскладка — месту
                 "paired": bool(sight.paired)}

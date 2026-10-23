@@ -3,14 +3,14 @@
 dot: красный жетон на столе розового шума двигают два безымянных звена (x, y: тяга −1…1 → 6°/с), синяя цель; у цели (< 1.5°) —
   сладкое, цель прыгает; упор в край доски (±15°) — удар 0.2; первые BABBLE кадров тянет лепет, дальше рука (контроль: лепет).
 ttt: доска 3×3 (клетки 8°), звено «нажать» (тяга ≥ `PRESS`) метит клетку под взглядом; занятая — удар 0.2; соперник случаен;
-  проигрыш · выигрыш — LOSE_BLOW · WIN_SWEET (0: только законность); законченная доска стоит 1 с (контроль: тяга всегда 1,
-  внимания ради акта нет).
+  исход партии телу не платится (только законность); законченная доска стоит 1 с (контроль: тяга всегда 1, внимания
+  ради акта нет).
 Взгляд: teacher — учитель (dot: на цели, дрожь ±0.3°; ttt: центр случайной клетки на 0.5 с, дрожь ±0.5°) · own — свой.
 Бары (пре-рег. 10-01: взгляд учителя, 3000 кадров при dt 0.1, сиды 3 · 4 · 5; судятся у каждого сида):
   dot — приездов после лепета ≥ 10 в минуту у руки и ≥ 5× контроля;
   ttt C1 — доля нажатий в занятые (из нажатий по доске) в последней трети ≤ 0.10 у органа; ≥ 0.80 у контроля.
   Своим взглядом баров нет. Печать без бара: прожитые звенья (dot), приезды и удары, трети ttt (нажатия, партии, фиксации).
-env: GAZE=teacher[,own] · CONTROL=0,1 (бар dot — при обоих) · SEEDS=3,4,5 · N=3000 · BABBLE=400 · LOSE_BLOW=0 · WIN_SWEET=0
+env: GAZE=teacher[,own] · CONTROL=0,1 (бар dot — при обоих) · SEEDS=3,4,5 · N=3000 · BABBLE=400
 usage: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/acts_judge.py [dot|ttt|both]"""
 import gc
 import os
@@ -28,8 +28,6 @@ SEEDS = [int(s) for s in os.environ.get("SEEDS", "3,4,5").split(",")]
 GAZES = os.environ.get("GAZE", "teacher").split(",")
 CONTROLS = [c == "1" for c in os.environ.get("CONTROL", "0,1").split(",")]
 BABBLE = int(os.environ.get("BABBLE", "400"))
-LOSE_BLOW = float(os.environ.get("LOSE_BLOW", "0"))
-WIN_SWEET = float(os.environ.get("WIN_SWEET", "0"))
 PX, FOV, DT = 512, 90.0, 0.1
 F = (PX / 2) / np.tan(np.radians(FOV / 2))
 V = 6.0           # град/с при полной тяге
@@ -183,9 +181,9 @@ class TTT:
     def _won(self, who):
         return any(all(self.cells[k] == who for k in ln) for ln in LINES)
 
-    def _end(self, what, blow=0.0, sweet=0.0):
+    def _end(self, what):
         self.hold = int(round(1.0 / DT))
-        return blow, sweet, what
+        return 0.0, 0.0, what
 
     def step(self, pressed, gaze):
         """→ (удар, сладкое, что случилось)."""
@@ -204,13 +202,13 @@ class TTT:
             return 0.2, 0.0, "illegal"
         self.cells[c] = 1
         if self._won(1):
-            return self._end("win", sweet=WIN_SWEET)
+            return self._end("win")
         free = np.flatnonzero(self.cells == 0)
         if free.size == 0:
             return self._end("draw")
         self.cells[int(self.rng.choice(free))] = 2
         if self._won(2):
-            return self._end("lose", blow=LOSE_BLOW)
+            return self._end("lose")
         if not (self.cells == 0).any():
             return self._end("draw")
         return 0.0, 0.0, "legal"
@@ -239,7 +237,7 @@ class TTT:
 def run_ttt(seed: int, gaze: str, control: bool) -> list:
     rt = runtime()
     if control:
-        rt.acts.pulls = lambda links, eye, body=None: {k: 1.0 for k in links}
+        rt.acts.pulls = lambda links, eye: {k: 1.0 for k in links}
         rt.acts.wanted = lambda sight: None
     world = TTT(np.random.default_rng(seed))
     if gaze == "teacher":
@@ -326,8 +324,7 @@ def main() -> int:
                     gc.collect()
                     print(f"  {world} · {gaze} · {who(control, world)} · сид {seed} · {N} кадров · {time.time() - t1:.0f} с",
                           flush=True)
-        bad += table(f"{world} · {N} кадров · лепет {BABBLE}" if world == "dot" else
-                     f"{world} · {N} кадров · проигрыш {LOSE_BLOW} · выигрыш {WIN_SWEET}", judge(runs))
+        bad += table(f"{world} · {N} кадров · лепет {BABBLE}" if world == "dot" else f"{world} · {N} кадров", judge(runs))
     print(f"\n{'ВСЁ ПРОШЛО' if not bad else f'НЕ ПРОШЛО: {bad}'} · {time.time() - t0:.0f} с")
     return bad
 

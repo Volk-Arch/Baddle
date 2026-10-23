@@ -12,9 +12,9 @@
 Круг 0: учитель называет 12 вещей из 24, пока глаз держит вещь. Ночь — навязанная (`Runtime.sleep`, `NIGHT_S`) — или нет.
 Круг 1: учителя нет.
 Бары (роадмап V · 10, пре-рег. 10-13): ⓐ на круге 1 рот называет своё в ≥ половине встреч с названными вещами · ⓑ ложных
-имён ≤ 1 % взглядов на неназванные · ⓒ ночь не прибавляет ложных ни на одном из трёх сидов. Печать: куда скатилась встреча
-круга 1 — вещь, которую глаз вёл (`BeliefCore.driven`), против круга 0 (своя · чужая · новая), где тело по органу места (клетка,
-рождённая на круге 0 в том же месте мира), сходство видов.
+имён ≤ 1 % взглядов на неназванные · ⓒ ночь не прибавляет ложных ни на одном из трёх сидов. Печать: сколько встреч круга 1 глаз ни на чём (`looking_at` без
+азимута), где тело по органу места (клетка, рождённая на круге 0 в том же месте мира), сходство видов. Всё — по выходам
+(пере-рег. 10-23: ключи среды — своя · чужая · новая вещь — не судятся).
 """
 from __future__ import annotations
 
@@ -78,22 +78,20 @@ def _life(seed: int, night: bool) -> dict:
     from checks import pin
     from house.laws import HALF_SATURATED
     from house.moment import memory
-    from memory.field import THING
     from memory.places import PlaceFloor
     pin()
     rt = runtime()
     rt._frame_dt = DT                                              # судья — глаз: кадр держит увиденное своё время
     rt.live(1.0)
-    bc = rt.substrate.belief_core
     world = World(seed, PlaceFloor.layout_width())
-    out = {"own": 0, "named_enc": 0, "foreign_enc": 0, "false": 0, "looks_unnamed": 0, "settled": {}, "place_ok": 0,
-           "visits": 0, "key0": {}}
+    out = {"own": 0, "named_enc": 0, "foreign_enc": 0, "false": 0, "looks_unnamed": 0, "blind": 0, "place_ok": 0,
+           "visits": 0}
     born_at: dict = {}                                             # клетка места → (место мира, круг), где родилась (истина судьи)
     now_lap = [0]
 
     def frame(view, at, saccade, p, event, walk=True):
         """Кадр судьи: тело прошло полвысоты глаза (стоит, пока учитель говорит), память мига (`house.moment.memory`), мир
-        живёт кадр — входы мига начались. → вещь, которую глаз ведёт."""
+        живёт кадр — входы мига начались."""
         rt.body.walked += 0.5 if walk else 0.0
         # переход между местами судьи — неожиданность из ряда вон, не разрыв (меньше `TORN`)
         memory(rt, {"view": np.zeros(D) if view is None else view, "at": (0.0, 0.0) if at is None else at,
@@ -103,13 +101,11 @@ def _life(seed: int, night: bool) -> dict:
         here = rt.place.where()
         if here is not None and here not in born_at:               # клетка, которой судья ещё не видел, — рождена здесь
             born_at[here] = (p, now_lap[0])
-        return bc.driven(THING)
 
     for lap in (0, 1):
         now_lap[0] = lap
         if lap == 1 and night:
             rt.sleep(NIGHT_S)
-        keys = {}
         for p in range(PLACES):
             frame(None, None, False, p, True)                      # граница места: событие мира
             for _ in range(TRANSIT_FRAMES - 1):
@@ -120,29 +116,23 @@ def _life(seed: int, night: bool) -> dict:
                 for i in idx:
                     th = world.things[i]
                     for f in range(FIX_FRAMES):
-                        key = frame(world.view(i, lap), th["at"], f == 0, p, False)
+                        frame(world.view(i, lap), th["at"], f == 0, p, False)
                         if lap == 0 and _round == 0 and f == FIX_FRAMES - 1 and "word" in th:
                             laid = chat.read_into_field(rt, th["word"], "user_message")
                             while rt._clock < laid["end"]:                 # учитель говорит, пока глаз держит вещь
-                                key = frame(world.view(i, lap), th["at"], False, p, False, walk=False)
+                                frame(world.view(i, lap), th["at"], False, p, False, walk=False)
                         if lap == 1:
-                            said[i].append(rt.thing.looking_at(rt.law)[0])
-                    keys[i] = key                                  # вещь, которую глаз вёл в конце фиксаций
+                            said[i].append(rt.thing.looking_at(rt.law))
             cur = rt.place.where()                                 # клетка, где тело по органу места в конце визита
             if lap == 1:
                 out["visits"] += 1                                 # тело в клетке, рождённой на круге 0 в том же месте мира
                 out["place_ok"] += int(cur is not None and cur in born_at and born_at[cur] == (p, 0))
             for i in idx:
-                key = keys[i]
                 if lap == 0:
-                    out["key0"][i] = key
                     continue
-                k0 = out["key0"][i]
-                where = ("нет" if key is None else "своя" if key == k0 else
-                         "новая" if key not in out["key0"].values() else "чужая")
-                out["settled"][where] = out["settled"].get(where, 0) + 1
+                out["blind"] += int(said[i][-1][1] is None)            # глаз ни на чём в конце фиксаций
                 word = world.things[i].get("word")
-                words = [s for s in said[i] if s]
+                words = [s for s, _az in said[i] if s]
                 if word is not None:
                     out["named_enc"] += 1
                     out["own"] += int(word in words)
@@ -179,11 +169,9 @@ def run(ctx) -> list:
             res[(s, n)] = _life(s, n)
             gc.collect()
     for (s, n), r in res.items():
-        st = r["settled"]
         bars.append(Bar(f"сид {s} {'с ночью' if n else 'без ночи'}",
                         f"своё {r['own']}/{r['named_enc']} встреч · чужое имя {r['foreign_enc']} · ложных {r['false']}/"
-                        f"{r['looks_unnamed']} взглядов · встречи круга 1: своя {st.get('своя', 0)}, чужая "
-                        f"{st.get('чужая', 0)}, новая {st.get('новая', 0)}, глаз ни на чём {st.get('нет', 0)} · место узнано "
+                        f"{r['looks_unnamed']} взглядов · встреч круга 1, где глаз ни на чём, {r['blind']} · место узнано "
                         f"{r['place_ok']}/{r['visits']}", "", None))
     own = all(r["own"] >= 0.5 * r["named_enc"] for r in res.values())
     false = all(r["false"] <= 0.01 * max(1, r["looks_unnamed"]) for r in res.values())

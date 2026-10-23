@@ -21,7 +21,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from checks import ROOT, Bar, pin, runtime, setup_path, table  # noqa: E402
 
 setup_path()
-os.environ.setdefault("BADDLE_AUTO_LOAD", "0")
 os.environ.setdefault("RT_SET", "carla_live2048")
 SUBS = ("layers", "field", "world", "album", "blindspot")
 SUB = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -33,7 +32,7 @@ import numpy as np  # noqa: E402
 from house.device import torch_device  # noqa: E402
 from house.laws import TORN  # noqa: E402
 from vision.eye import ORIENTS, _SIGMA_MIN, _ring_kernels  # noqa: E402
-from vision.optics import _channels, _octaves, focal  # noqa: E402
+from vision.optics import _octaves, focal  # noqa: E402
 from world.record import open_set  # noqa: E402
 
 
@@ -212,6 +211,17 @@ def agree(a, b) -> float:
     return num / den if den > 1e-12 else float("nan")
 
 
+def look(eye, fr, gaze):
+    """Взгляд класса `eye` на кадры `fr` (`Frames`) у `gaze` (рад) без сведения — тело взгляда мига (`Eye.look_spec`;
+    мелкие клетки — парво) прямо, вне записи; наружу снимает `Eye.sight_of`."""
+    from types import SimpleNamespace
+    from vision.eye import parvo_eye, source_of
+    torch, dev = torch_device()
+    g = (float(gaze[0]), float(gaze[1]))
+    out = eye.look_spec(fr, parvo_eye()).fn(torch.tensor((g[0], g[1], 0.0), dtype=torch.float64, device=dev))
+    return eye.sight_of(SimpleNamespace(out=out, fr=fr, g=g, v=0.0, source=source_of(fr)))
+
+
 def parallel(rec) -> None:
     if float(rec.law["toe"]):
         raise SystemExit(f"render {SUB} рисует параллельную камеру; запись с разворотом глаз — нет")
@@ -282,9 +292,9 @@ def layers() -> list:
     for _ in lived(rec, rt, range(at + 1)):                  # поле проживает запись до этого мига, как живьём
         pass
     frame = np.ascontiguousarray(np.asarray(rec.frame(at))[..., :3])
-    ie = rt.vision.field()
+    ie = rt.vision._inner
     eye, gaze = ie.eye, ie._g0
-    shape = _channels(frame, colour=False)[0].shape
+    shape = frame.shape[:2]
     fr = frames(frame, None, fov_deg=fov)
     torch, dev = torch_device()
     # крупные клетки читают камеру, как читает глаз, — отсчётами законом источника (`_map_plan`, `_map_read`)
@@ -333,6 +343,7 @@ def corr(a: np.ndarray, b: np.ndarray) -> float:
 
 def field() -> list:
     from PIL import Image, ImageDraw
+    from vision.optics import frames
     rec = open_set(os.environ["RT_SET"], _n())
     if rec is None:
         return no_record(os.environ["RT_SET"])
@@ -356,12 +367,12 @@ def field() -> list:
     for i, _fk, frame in lived(rec, rt, range(n)):
         if i % every:
             continue
-        ie = rt.vision.field()
+        ie = rt.vision._inner
         sight = rt.vision._sight                              # взгляд, которым поле шагнуло в этот миг
         if sight is None or ie.unexplained is None or i < 1:            # поле шагнуло хоть дважды
             continue
         eye = ie.eye
-        g = _channels(frame, colour=False)[0].cpu().numpy()
+        g = np.asarray(frame)[..., :3].astype(np.float32).mean(axis=-1)      # светлота — среднее R, G, B, как у глаза
         shape = g.shape
         gaze = ie._g0
         z = np.asarray(sight.z)
@@ -369,8 +380,8 @@ def field() -> list:
         eye_img = synth(eye, z, shape, fov, gaze)
         exp_img = synth(eye, P, shape, fov, gaze)
         mu_img = blobs(eye, ie.unexplained, shape, fov, gaze)
-        # ⓐ глаз смотрит на свой синтез: комплексная корреляция мод там, где видели оба
-        again = eye.look(eye_img, gaze=gaze, fov_deg=fov)
+        # ⓐ глаз смотрит на свой синтез (серое — тремя плоскостями): комплексная корреляция мод там, где видели оба
+        again = look(eye, frames(np.repeat(eye_img[..., None], 3, axis=2), None, fov_deg=fov), gaze)
         both = np.asarray(sight.seen, dtype=bool) & np.asarray(again.seen, dtype=bool)
         z2 = np.asarray(again.z)
         num = abs(complex((z2[both] * np.conj(z[both])).sum()))
@@ -462,7 +473,7 @@ def world() -> list:
     crescent, writer, saved = [], None, []
     for i, fk, frame in lived(rec, rt, range(rec.n)):
         law = fk["law"]
-        fld = rt.vision.field()
+        fld = rt.vision._inner
         if fld.lum is None or rt.gaze.eye is None:
             continue
         planes = law["planes"] if "planes" in law else "RGB"
@@ -679,11 +690,11 @@ def blindspot() -> list:
     t0 = time.time()
     for i, fk, frame in lived(rec, rt, range(start, start + n)):
         k = i - start
-        ie = rt.vision.field()
+        ie = rt.vision._inner
         if k < 1:                                           # поле шагнуло хоть дважды
             continue
         pre = rt.vision._sight                              # взгляд мига, которым поле шагнуло
-        truth = truth_eye.look(frames(frame, fk["frame_right"], fov_deg=fov, toe_deg=law["toe"]), gaze=ie._g0)
+        truth = look(truth_eye, frames(frame, fk["frame_right"], fov_deg=fov, toe_deg=law["toe"]), ie._g0)
         V, Z = ie.V.cpu().numpy(), np.asarray(truth.z)
         spot = hole & np.asarray(truth.seen, dtype=bool)
         seen = np.asarray(pre.seen, dtype=bool)

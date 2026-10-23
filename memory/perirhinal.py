@@ -8,7 +8,7 @@
 столько дал бы невиданный (делительная норма — Carandini & Heeger 2012; знакомость невиданного мала по абсолюту, судит
 отношение — 09-20); забывает интерференцией новых видов в своих весах фиксированного размера (Bogacz & Brown 2003), не часами
 масштабирования: повторное подавление периринальной коры держится сутками (Xiang & Brown 1998). Один закон — две коры: периринальная (вид вещи, `memory/things`) и парагиппокампальная (раскладка места,
-`memory/places`; Epstein 2008). Чтения: место (новизна — бдительность вербовки клетки), рот (знакомое / впервые); вещь
+`memory/places`; Epstein 2008). Знакомость читает один рот — знакомо ли место (`where_am_i`); вещь
 берёт у коры лишь код — её узнаёт среда."""
 from __future__ import annotations
 
@@ -33,41 +33,36 @@ class Familiarity:
         self._mean = None                  # прожитый средний вид (единичных) — против него код
         self._n = 0
 
-    def code(self, view, learn: bool = True):
-        """Вид → код: единичный вид против прожитого среднего видов ДО него, сжатого к нулю на шум своей выборки (James &
-        Stein 1961: у N единичных шум среднего 1/N — у первого вида среднего нет, код — вид как есть); `learn` — вид входит в
-        среднее (чтение кандидата взгляда — нет: чтение коры не меняет). Ширина — первого прожитого вида; прожитый вход другой
-        ширины — новая кора, прочтённый — как есть. → код (тензор)."""
+    def code(self, view):
+        """Вид → код (`_against`), и вид входит в прожитое среднее. Ширина — первого прожитого вида; вид другой ширины — новая
+        кора. → код (тензор)."""
         import torch
         from house.device import torch_device
         _t, dev = torch_device()
-        v = view.reshape(-1) if hasattr(view, "numel") else torch.as_tensor(np.asarray(view, dtype=np.float64))
-        v = v.to(dev).double()
+        v = torch.as_tensor(np.asarray(view, dtype=np.float64), device=dev).reshape(-1)
         v = v / torch.linalg.vector_norm(v).clamp_min(1e-12)
-        if learn and (self._mean is None or self._mean.numel() != v.numel()):
-            self._mean, self._n, self._gran, self._w = torch.zeros_like(v), 0, None, None
         if self._mean is None or self._mean.numel() != v.numel():
-            return v
-        m2 = float(self._mean.pow(2).sum())
-        shrink = stein(1.0 / self._n, m2) if self._n and m2 > 0.0 else 0.0
-        x = v - shrink * self._mean
-        if learn:
-            self._n += 1
-            self._mean += (v - self._mean) / self._n
+            self._mean, self._n, self._gran, self._w = torch.zeros_like(v), 0, None, None
+        x = self._against(v)
+        self._n += 1
+        self._mean += (v - self._mean) / self._n
         return x
 
     def codes(self, views):
-        """Виды строками → коды (без учёбы: чтение коры её не меняет), одним проходом — тот же закон, что `code`. → (k, D)."""
+        """Виды строками → коды без учёбы (чтение кандидатов взгляда коры не меняет), одним проходом — тот же закон, что
+        `code`; прожитого той же ширины нет — вид как есть. → (k, D)."""
         import torch
         from house.device import torch_device
         _t, dev = torch_device()
         V = torch.as_tensor(np.asarray(views, dtype=np.float64), device=dev).reshape(len(views), -1)
         V = V / torch.linalg.vector_norm(V, dim=1, keepdim=True).clamp_min(1e-12)
-        if self._mean is None or self._mean.numel() != V.shape[1]:
-            return V
+        return V if self._mean is None or self._mean.numel() != V.shape[1] else self._against(V)
+
+    def _against(self, v):
+        """Единичный вид (или виды строками) против прожитого среднего видов ДО него, сжатого к нулю на шум своей выборки
+        (James & Stein 1961: у N единичных шум среднего 1/N — у первого вида среднего нет, код — вид как есть)."""
         m2 = float(self._mean.pow(2).sum())
-        shrink = stein(1.0 / self._n, m2) if self._n and m2 > 0.0 else 0.0
-        return V - shrink * self._mean[None, :]
+        return v - (stein(1.0 / self._n, m2) if self._n and m2 > 0.0 else 0.0) * self._mean
 
     def live(self, x) -> float:
         """Код `x` прожит: сработавшие зернистые клетки — k сильнейших сумм своих входов; выход — их средний вес против среднего слоя; анти-Хебб гасит их веса

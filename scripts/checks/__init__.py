@@ -50,14 +50,6 @@ def runtime(seed: int = 42):
     return rt
 
 
-def mass(bc) -> float:
-    """Масса среды `bc` снаружи — то, что несёт связка: синапсы «что за чем» ⊕ со-удержание (пара — раз) ⊕ когерентная масса
-    сумм сборок (|сумма|/√n — полных предъявлений). Чтение прибора, не орган."""
-    import torch
-    return (float(bc.E.sum() + 0.5 * bc.A.sum())
-            + float(torch.linalg.vector_norm(bc.lex, dim=1).sum()) / float(bc.n) ** 0.5)
-
-
 def table(section: str, bars: list) -> int:
     """Печать секции таблицей → сколько баров не прошло."""
     w = max([len(b.name) for b in bars] + [10])
@@ -68,6 +60,19 @@ def table(section: str, bars: list) -> int:
         bad += b.ok is False
         print(f"  {mark} {b.name:<{w}}  {b.got}" + (f"   (бар {b.want})" if b.want else ""))
     return bad
+
+
+def content_words(text: str) -> set:
+    """Содержательные слова реплики — длиннее трёх букв, без знаков, строчными: память разговора (`record_judge talk`) и
+    правило эха (`echo`)."""
+    return {w.strip(".,!?»«").lower() for w in text.split() if len(w) > 3}
+
+
+def echo(prev: str, itog) -> bool:
+    """Эхо своей фразы: не меньше половины меток итога следующей (`itog`, строчными) — содержательные слова прошлой `prev`
+    (голос ⓔ `check thought`, Е2 `tsar_dialogue`)."""
+    words = content_words(prev)
+    return bool(itog) and 2 * sum(1 for x in itog if x in words) >= len(itog)
 
 
 def pin(seed: int | None = None) -> int:

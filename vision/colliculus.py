@@ -19,6 +19,11 @@ from house.laws import out_of_ordinary
 IOR_TAU_S = 1.0
 
 
+def _spot(eye) -> np.ndarray:
+    """Пятно клетки карты по кольцам, рад: шириной своей клетки, не уже фовеи."""
+    return np.maximum(float(eye.thf), np.diff(np.asarray(eye.edge, dtype=float)))
+
+
 def saccade_field(sight, field, mem=None) -> tuple:
     """→ (блуждание, разрыв), (RINGS, SPOKES). Блуждание — энергия формы у фовеи ⊕ остаток против памяти места (`mem`),
     долями средних по видимым клеткам. Разрыв — остаток поля сверх обычного этого шага (медиана ⊕ два робастных разброса),
@@ -75,7 +80,7 @@ class Gaze:
         self.held = None                 # держимая цель, рад, система головы (за орбитой — дальше глаза); None — не держит
         self.eye = None                  # рад, система головы; None — ещё не смотрел
         self.jump = 0.0                  # прыжок глаза на следующий миг, рад (дальше фовеи — саккада)
-        self.taken = 0.0                 # сколько держимого вида поле взяло: 1 − Π(1 − μ)
+        self.taken = 0.0                 # сколько вида под фовеей холст уже впитал
         self.u = None                    # мембрана поля карты (кольца × спицы), в обычном побуждении; None — в покое
         self.ior = None                  # слой торможения возврата на мелких клетках (кольца × спицы); None — пуст
         self._ior_at = None              # взгляд, на котором слой лежит, рад, система головы
@@ -111,7 +116,7 @@ class Gaze:
             from vision.eye import cell_dirs, default_eye, parent_cells, parvo_eye
             eye, pe = default_eye(), parvo_eye()
             x, y = (a.ravel() for a in cell_dirs(eye.ecc_of(), eye.alpha))
-            s = np.broadcast_to(np.maximum(float(eye.thf), np.diff(eye.edge))[:, None], (eye.rings, eye.spokes)).ravel()
+            s = np.broadcast_to(_spot(eye)[:, None], (eye.rings, eye.spokes)).ravel()
             K = np.exp(-((x[:, None] - x[None, :]) ** 2 + (y[:, None] - y[None, :]) ** 2) / (2.0 * s[:, None] * s[None, :]))
             self._map = (K, parent_cells(eye, pe).ravel())
         return self._map
@@ -191,7 +196,7 @@ class Gaze:
             self.u = None
             return
         ordinary = float((prio + broke)[a].mean())             # обычное побуждение поля — порог разряда
-        width = np.maximum(float(eye.thf), np.diff(np.asarray(sight.edge, dtype=float)))[:, None]   # пятно клетки
+        width = _spot(eye)[:, None]                            # пятно клетки
         top = float(prio.max())
         rest = top * path_rest(sight, reading, going, own["ahead"], width)
         if wanted is not None and float(wanted.max()) > 0.0:
@@ -202,15 +207,15 @@ class Gaze:
         cost = tension(cx, cy) - tension(g0[0], g0[1])          # цена хода — разность напряжений
         drive = prio + broke
         if zone is not None:
-            # взятое полем: 1 − Π(1 − μ) (`A = P + μE`); копия своего скачка гасит магно — свой скачок не берёт
-            self.taken = 1.0 - (1.0 - self.taken) * (1.0 - float(np.asarray(fld.unexplained)[zone].mean()))
+            # взятое — сколько вида под фовеей холст уже впитал (впитывание во времени, `InnerEye._surface`): новое держит
+            #   глаз ~τ, знакомое отпускает скорее; свой скачок не впитывается — магно гасит его копия
+            self.taken = 1.0 - float(fld.unabsorbed)
             drive = np.where(zone, prio * (1.0 - self.taken), drive)
         gain = np.ones_like(prio)
         can = a & (drive * free + rest > ordinary * (1.0 + cost))           # клетки, что могут разрядиться
         if template is not None and can.any():
             codes = view_at(sight, np.stack([cx[can], cy[can]], axis=1), None, fld, VIEW_PARTS)   # узнают с поля, как вещь
-            if codes is not None:
-                gain[can] = np.clip(np.asarray(template(codes), dtype=float), 0.0, 1.0)
+            gain[can] = np.clip(np.asarray(template(codes), dtype=float), 0.0, 1.0)
         x = np.where(a, (drive * gain * free + rest) / ordinary - cost - 1.0, -1.0)
         # поле после разряда: клетки накопления — в покое, клетки фиксации — у своего входа (фиксация тонична — Munoz &
         #   Wurtz 1993)

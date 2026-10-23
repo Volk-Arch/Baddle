@@ -12,19 +12,9 @@ from house.laws import MOMENT_S
 from house.substrate import Substrate
 from speech.language import LLMConfig, LLMGateway
 
-from .bundle import PersistenceMixin
-from .bundle_io import default_data_path
+from .bundle import PersistenceMixin, default_data_path
 from house.swallow import swallowed
 from memory.night import SLEEP_S
-
-
-def _default_llm_config() -> LLMConfig:
-    """LLM из окружения: BADDLE_LLM_{URL,KEY,MODEL}."""
-    return LLMConfig(
-        api_url=os.environ.get("BADDLE_LLM_URL", "http://localhost:1234"),
-        api_key=os.environ.get("BADDLE_LLM_API_KEY", ""),
-        model=os.environ.get("BADDLE_LLM_MODEL", ""),
-    )
 
 
 class Runtime(PersistenceMixin):
@@ -33,7 +23,6 @@ class Runtime(PersistenceMixin):
 
     def __init__(
         self,
-        llm_config: LLMConfig | None = None,
         data_path: str | Path | None = None,
         auto_load: bool = False,
     ):
@@ -53,7 +42,7 @@ class Runtime(PersistenceMixin):
         self._fed_at = float("-inf")                    # с мира, когда двери чувств кормили дом последний раз
         from hearing.ear import Ear
         self.ear = Ear()                                # слух: код и время звука слова; в фазы проецирует среда
-        self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
+        self.llm_gateway = LLMGateway(LLMConfig())
         # часы мира: держит источник кадров (`drive_run`) или стенка
         self._clock: float = 0.0
         self._night_at: float = self.MOMENT_S
@@ -64,14 +53,12 @@ class Runtime(PersistenceMixin):
         self._clock_stop: Optional[Any] = None
         self.voice_thread = None                       # внутренний голос — вне такта, один
         self._birth_organs()
-        if llm_config is None:
-            self._apply_runtime_config_file()          # сеттер рта берёт имя под замком ядра — после рождения органов
+        self._apply_runtime_config_file()              # сеттер рта берёт имя под замком ядра — после рождения органов
         self.data_path: Optional[Path] = (
             Path(data_path).expanduser().resolve() if data_path is not None
             else (default_data_path() if auto_load else None)
         )
         self._last_save_ts: Optional[float] = None
-        self._last_load_ts: Optional[float] = None
         self._last_save_error: Optional[str] = None
         self._save_thread: Optional[Any] = None
         self._save_stop_event: Optional[Any] = None
@@ -169,27 +156,21 @@ class Runtime(PersistenceMixin):
         with self._core:
             bc = self.substrate.belief_core
             for key, ph, a in felt:
-                bc.afferent(key, ph, self._clock, self._clock + float(dt), a)
-
-    def sense(self, items) -> None:
-        """Увиденное держит свою сборку в поле, пока длится кадр (`items` — (ключ, волна входа | None — своя волна узла));
-        под замком ядра."""
-        bc = self.substrate.belief_core
-        for key, ph in items:
-            bc.sound(key, ph, self._clock, self._clock + self._frame_dt)
+                bc.feel(key, ph, self._clock, self._clock + float(dt), a)
 
     def sleep(self, span_s: float = SLEEP_S) -> dict:
-        """НОЧЬ — консолидация без языка, под замком ядра: за ночь `span_s` с среда понижает синапсы (SHY — `BeliefCore._night`),
+        """НОЧЬ — консолидация без языка, под замком ядра: часы сна `span_s` проходят по лестнице сосудов синапсов
+        (`BeliefCore._age`: однократное стекает и выцветает, повторённое держится в глубине),
         быстрое отдыхает до покоя (`BeliefCore.wake_at`; вещи и места — сборки среды);
         проснулся — масса пробуждения нынешняя. Её зовут давление и сутки (`_night_moment`) или мир прибора — навязанная
-        ночь. → {pressure — давление сна до и после, nodes — живых сборок среды}."""
+        ночь. → {pressure — давление сна, с которым уснул}."""
         with self._core:
             bc = self.substrate.belief_core
-            p0 = self.night.pressure(bc.mass())
+            p0 = self.night.pressure(bc.now().mass())
             bc.wake_at(bc.lived_to, span_s)
-            self.night.woke(bc.mass())
+            self.night.woke(bc.now().mass())
             self._pressure = 0.0
-            return {"pressure": [p0, self.night.pressure(bc.mass())], "nodes": int(bc.live.sum())}
+            return {"pressure": p0}
 
     # ── время ──
 
@@ -225,16 +206,12 @@ class Runtime(PersistenceMixin):
         """Миг сна (под замком ядра): ночь или давление сна (`Night.moment`); давление делит приём потока мысли. Дверь кадра
         кормила дом в этот миг или речь ещё звучит — сна нет: бодрствование держит вход чувств (Moruzzi & Magoun 1949)."""
         held = self._clock - self._fed_at < self.MOMENT_S or self.talk.end() > self._clock
-        p = self.night.moment(self.substrate.belief_core.mass(), held, self.MOMENT_S)
+        p = self.night.moment(self.substrate.belief_core.now().mass(), held, self.MOMENT_S)
         if p is None:
             self.sleep()
-            self.emit("night", {"asleep": True, "at": float(self._clock)})
+            self.emit("night", {"at": float(self._clock)})
         else:
             self._pressure = p
-
-    def speaks_until(self, voice: str) -> float:
-        """С мира, когда смолкнет поставленное голосом `voice` (собеседник, книга, свой) — не раньше, чем сейчас."""
-        return max(float(self._clock), float(self.talk.voice_end(voice)))
 
     def hear_out(self, until: "float | None" = None) -> None:
         """Сказанное звучит до `until` (всё поставленное — без него): часы держит мир (стенка или прогон `drive_run`) — ждать,
@@ -253,69 +230,85 @@ class Runtime(PersistenceMixin):
         return wall or (self.drive_run is not None and self.drive_run.is_alive())
 
     def start_wall_clock(self) -> None:
-        from house.clocks import start_wall_clock
-        start_wall_clock(self)
+        """Часы, когда мира нет: поток-демон живёт время стены; мир с кадрами держит часы сам — у времени один источник."""
+        import threading
+        import time as _time
+        if self._clock_thread is not None and self._clock_thread.is_alive():
+            return
+        self._clock_stop = threading.Event()
+
+        def _loop() -> None:
+            last = _time.monotonic()
+            while not self._clock_stop.is_set():
+                now = _time.monotonic()
+                run = self.drive_run
+                wait = self.MOMENT_S                    # мир держит часы — стенка лишь смотрит, не кончился ли он
+                if run is None or not run.is_alive():
+                    try:
+                        wait = self.live(now - last)
+                    except Exception:
+                        swallowed()
+                last = now
+                self._clock_stop.wait(max(0.0, wait))
+        self._clock_thread = threading.Thread(target=_loop, daemon=True, name="baddle-wall-clock")
+        self._clock_thread.start()
 
     def stop_wall_clock(self) -> None:
-        from house.clocks import stop_wall_clock
-        stop_wall_clock(self)
+        if self._clock_stop is not None:
+            self._clock_stop.set()
+        self._clock_thread = None
 
     # ── мысль ──
 
     def _settled(self, settled: dict) -> None:
-        """Бой осел (`Thought.moment`): итог — меткам рта, событие наружу; бой, что продолжился (одинокое зажигание — не
-        мысль) и где есть чему звучать, — внутреннему голосу вне такта."""
-        from speech.inner_voice import said
-        out = {"itog": said(self.substrate.belief_core, settled["path"]), **settled}
-        self.emit("settled", out)
-        if len(settled["path"]) > 1 and out["itog"]:
-            self._voice(out["itog"])
-
-    def _voice(self, itog: list) -> None:
-        """Внутренний голос вне такта: рот — один моторный канал (`Talk.busy`): занят — молчит; свободен — акт берёт его до
-        конца своего звука (`Talk.take`)."""
+        """Бой осел (`Thought.moment`): итог — голоса его пути (`speech.language.voices`), событие наружу; бой, что
+        продолжился (одинокое зажигание — не мысль) и где есть чему звучать, — внутреннему голосу вне такта, если рот —
+        один моторный канал — свободен (`Talk.busy`): акт берёт его до конца своего звука (`Talk.take`)."""
         import threading
-        if self.talk.busy(self._clock):
-            return
-        act = object()
-        self.talk.take(act)
-        self.voice_thread = threading.Thread(target=self._say, args=(itog, act), daemon=True)
-        self.voice_thread.start()
+        out = {"itog": self.substrate.belief_core.now().voices(settled["path"]), **settled}
+        self.emit("settled", out)
+        if len(settled["path"]) > 1 and out["itog"] and not self.talk.busy(self._clock):
+            act = object()
+            self.talk.take(act)
+            self.voice_thread = threading.Thread(target=self._say, args=(out["itog"], act), daemon=True)
+            self.voice_thread.start()
 
     def _say(self, itog: list, act) -> None:
-        """Что прошёл бой → фраза рта (`inner_voice.phrase`) → лента и событие. В поле своё слово не входит, и ухо его не
-        учит: копия акта речи предсказывает его звук целиком, удивиться нечему (von Holst & Mittelstaedt 1950; Houde et al.
-        2002; Eliades & Wang 2008), акт длится своим синтезом (`mouth.act_s`). Рот взял другой акт (круг разговора, сон),
-        пока шёл вызов, — своя фраза отпадает (`Talk.said`); упавший вызов рот отпускает."""
-        from speech.inner_voice import phrase
+        """Что прошёл бой → фраза рта (`speech.language.phrase`) → лента и событие. В поле своё слово не входит, и ухо его
+        не учит: копия акта речи предсказывает его звук целиком, удивиться нечему (von Holst & Mittelstaedt 1950; Houde et
+        al. 2002; Eliades & Wang 2008), акт длится своим синтезом (`mouth.act_s`). Рот взял другой акт (круг разговора), пока
+        шёл вызов, — своя фраза отпадает (`Talk.said`); упавший вызов рот отпускает."""
+        from speech.language import phrase
         from speech.mouth import act_s
         T = 0.0
         try:
-            text = phrase(itog, self.llm_gateway, self.held() if self.llm_gateway.active() else None)
+            gist = ", ".join(itog)
+            text = phrase(self.llm_gateway, gist, self.held()) if self.llm_gateway.active() else gist
             T = act_s(text)
         finally:
             with self._core:
                 spoke = self.talk.said(act, self._clock + T)
         if not spoke:
             return
-        mid = self.talk.record("baddle", text[:300], via="settled_thought")
-        self.emit("thought", {"text": text[:400], "itog": itog, "node_id": int(mid)})
+        self.talk.record("baddle", text, via="settled_thought")
+        self.emit("thought", {"text": text, "itog": itog})
 
     def theme(self, k: int = 64) -> list:
-        """О чём мысль — чтение среды (`speech.conversation.field_theme`)."""
-        from speech.conversation import field_theme
+        """О чём мысль — ЗВЕЗДА держимого (`BeliefCore.star`: держимое потоком слово весом своей роли — соседи по
+        со-удержанию внутри целого знают друг друга), до `k` голосов рта по убыванию веса; служебное выдаёт себя формой
+        соседства (и учит среду слабее своим коротким звуком), не списком и не баром."""
         with self._core:
-            return field_theme(self.substrate.belief_core, k)
+            return self.substrate.belief_core.now().theme(k)
 
     def held(self) -> dict:
         """Что дом держит сейчас — рту (`LLMGateway.chat`), под замком ядра: только присутствующее в среде, не рассказ о
-        состоянии (`docs/principles.md`, «не нарративом в промпте»): тема — звезда держимого (`field_theme`); тело — его
+        состоянии (`docs/principles.md`, «не нарративом в промпте»): тема — звезда держимого (`theme`); тело — его
         сборки, что среда держит, адресом своего чувства (`тело:бок` → «бок»); место — знакомость вида, градуированно;
         вещь — имя ведомой глазом и её азимут от тела."""
         with self._core:
-            bc = self.substrate.belief_core
-            return {"name": self.substrate.name, "theme": [str(w) for w in self.theme()],
-                    "body": [str(k).split(":", 1)[1] for k in bc.held_keys() if str(k).startswith("тело:")],
+            now = self.substrate.belief_core.now()
+            return {"name": self.substrate.name, "theme": now.theme(),
+                    "body": [str(k).split(":", 1)[1] for k, _x in now.held() if str(k).startswith("тело:")],
                     "where": self.place.where_am_i(),
                     "looking": self.thing.looking_at(self.law)}
 
@@ -326,8 +319,8 @@ class Runtime(PersistenceMixin):
 
     # ── разговор ──
 
-    def chat(self, text: str) -> tuple[str, int, list[str]]:
-        """→ (ответ, индекс ответа в ленте, строки резонанса)."""
+    def chat(self, text: str) -> tuple[str, list[str]]:
+        """→ (ответ, строки резонанса)."""
         from speech.conversation import execute
         return execute(self, text)
 

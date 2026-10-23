@@ -49,15 +49,13 @@ def gear(law) -> float:
 
 
 class Head:
-    """Голова — проприоцепция шеи и часы кадра: куда повёрнута (`neck`, рад), смотрит ли назад (`back`; None — ещё не
-    смотрела), когда был кадр (`when`, с мира)."""
+    """Голова — проприоцепция шеи и часы кадра (`feel`): смотрит ли назад (`back`; None — ещё не смотрела); шея и часы
+    кадра держатся от прошлого шага — шаг чувствуется разностью."""
 
     def __init__(self) -> None:
-        self.when = 0.0                  # часы кадра, с
-        self._when_prev = None
+        self._when_prev = None           # часы прошлого кадра, с
         self._neck_prev = None           # шея прошлого шага, рад
         self.back = None                 # голова смотрит назад; None — ещё не смотрела
-        self.neck = 0.0                  # шея этого шага, рад
 
     def feel(self, took, law, pace: float) -> dict:
         """Своё движение за шаг, до движения глаза (VOR): взятое тела за шаг (`Body.take`: поворот, тангаж, время, когда) ⊕
@@ -68,9 +66,9 @@ class Head:
         atan2(ω·плечо, |ход|) знаком передачи (`pace` — ход тела, высот глаза/с): стоя — прямо, поворот на месте — вбок. →
         {step_s, turn, when, back, neck (None — шеи нет), ahead — рад, flip — обернулась или вернулась}."""
         neck = float(law["neck"]) if "neck" in law else None
-        self.when = float(took[3])
-        step_s = 0.0 if self._when_prev is None else max(0.0, self.when - self._when_prev)   # с
-        self._when_prev = self.when
+        when = float(took[3])
+        step_s = 0.0 if self._when_prev is None else max(0.0, when - self._when_prev)   # с
+        self._when_prev = when
         turn = took[:2]
         if neck is not None:
             # поле в системе головы: приор — поворот тела ⊕ шеи; путь тела шея не трогает
@@ -78,12 +76,13 @@ class Head:
             self._neck_prev = neck
         back = gear(law) < 0.0
         flip = self.back is not None and back != self.back
-        self.back, self.neck = back, 0.0 if neck is None else neck
+        self.back = back
         lever = float(law["pivot"]) / float(law["eye_h"]) if "pivot" in law else 0.0
         rate = float(took[0]) / float(took[2]) if float(took[2]) > 0.0 else 0.0
         side = gear(law) * math.atan2(rate * lever, abs(float(pace)))
-        return {"step_s": step_s, "turn": turn, "when": self.when, "back": back, "neck": neck,
-                "ahead": math.remainder(math.pi * back - self.neck + side, 2.0 * math.pi), "flip": flip}
+        ahead = math.pi * back - (0.0 if neck is None else neck) + side
+        return {"step_s": step_s, "turn": turn, "when": when, "back": back, "neck": neck,
+                "ahead": math.remainder(ahead, 2.0 * math.pi), "flip": flip}
 
 
 def _locked(law):

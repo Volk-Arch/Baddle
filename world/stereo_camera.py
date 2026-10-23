@@ -11,17 +11,17 @@ from house.swallow import swallowed
 #: высота глаза пары над полом, м — объявление установки, не калибровки; тело меряет путь в высотах глаза, в метры его
 #:   переводят только приборы судьи
 EYE_H_M = 1.2
+#: кадр устройства, пиксели — оба глаза бок о бок (RIGHT|LEFT), объявление установки
+_FRAME_W, _FRAME_H = 2560, 720
 
 
 class StereoCamera:
     """`read()` → (left_eye, right_eye) RGB, нативные; `law` — поле, база, высота глаза; None без калибровки."""
 
-    def __init__(self, index: "int | None" = None, width: int = 2560, height: int = 720,
-                 right_left: bool = True):
+    def __init__(self, index: "int | None" = None):
         import cv2
         self._cv2 = cv2
-        self.right_left = bool(right_left)
-        self.cap = self._open(index, int(width), int(height))
+        self.cap = self._open(index)
         self.law = self._law()
 
     @staticmethod
@@ -39,15 +39,15 @@ class StereoCamera:
                 "baseline": round(float(np.linalg.norm(d["T"])) / 1000.0, 4),
                 "eye_h": EYE_H_M}
 
-    def _open(self, index, width, height):
+    def _open(self, index):
         cv2 = self._cv2
         for idx in ([index] if index is not None else [0, 1, 2]):
             cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
             if not cap.isOpened():
                 continue
             # MJPEG — после размера, иначе молча остаётся YUY2 (`set` вернёт True); геометрия от формата не зависит
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, _FRAME_W)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, _FRAME_H)
             cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             for _ in range(6):
                 cap.read()                                 # warm up — a cold first frame is dark
@@ -63,8 +63,7 @@ class StereoCamera:
         if not ok or fr is None:
             return None, None
         w = fr.shape[1] // 2
-        a, b = fr[:, :w], fr[:, w:]
-        left, right = (b, a) if self.right_left else (a, b)  # RIGHT|LEFT → left eye is the right half
+        left, right = fr[:, w:], fr[:, :w]                   # RIGHT|LEFT → left eye is the right half
         return (np.ascontiguousarray(left[..., ::-1]),       # BGR → RGB, и ничего больше
                 np.ascontiguousarray(right[..., ::-1]))
 

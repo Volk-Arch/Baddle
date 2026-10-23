@@ -4,7 +4,7 @@ async function sendChat(text) {
     const r = await fetch('/api/chat', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text}) });
     const d = await r.json();
     if (d.error) { renderResponse('⚠ ' + d.error); return; }
-    renderResponse(d.response);
+    renderResponse();
     try { if (d.response) playSubstrateVoice(d.response); } catch (e) {}
   } catch (e) {
     renderResponse('⚠ ' + e.message);
@@ -16,9 +16,10 @@ function setResponsePending(userText) {
   if (slot) slot.textContent = `baddle думает на «${(userText || '').slice(0, 40)}»...`;
 }
 
-function renderResponse() {
+// Ответ уже в ленте (`/api/chat-history`): слот ожидания пустеет, а ошибка остаётся в нём — её видно пользователю.
+function renderResponse(error) {
   const slot = document.getElementById('response-meta-slot');
-  if (slot) slot.textContent = '';
+  if (slot) slot.textContent = error || '';
   if (typeof loadChatThread === 'function') loadChatThread();
 }
 

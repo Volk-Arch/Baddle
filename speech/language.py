@@ -1,7 +1,8 @@
 """LLM gateway — OpenAI-compatible /v1/chat/completions (LM Studio by default). System prompt = what is present in the
 medium (`Runtime.held`: theme, body assemblies, place familiarity, the named thing under the eye and its azimuth) and what
 memory brought up — readings, never narrated state; the mouth gathers only from it and says honestly when there is nothing.
-Sampling is the static config.
+Sampling is static. The recalled sentences (`recalled`) and the inner phrase (`phrase`) are readings for the mouth; voices of
+the medium come from its snapshot (`memory.readings.Now`).
 """
 
 from __future__ import annotations
@@ -13,11 +14,13 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
-from house.substrate import Substrate
+import numpy as np
 
-
+from house.swallow import swallowed
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+_TEMPERATURE = 0.7
+_TIMEOUT_S = 60.0
 
 
 def _strip_think(text: str) -> str:
@@ -30,52 +33,42 @@ class LLMConfig:
     api_url: str = "http://localhost:1234"
     api_key: str = ""
     model: str = ""
-    temperature: float = 0.7
     # generation ceiling, not context; a reasoning model spends it too; runtime_config.json / Settings override
     max_tokens: int = 8192
-    timeout_seconds: float = 60.0
-    # Qwen3 `/no_think` (others ignore it); not `reasoning_effort=none`: gemma moves the chain-of-thought into `content`
-    no_think: bool = True
 
 
-def _resonant_episodes(query_code, substrate: Substrate, exclude=()) -> "list[tuple[float, str]]":
-    """Что всплыло — целые предложений, выжившие под подсказкой (`BeliefCore.surfaced`; кроме `exclude` — целых этого
-    входа), у которых гиппокамп знает голос: сколько всплыло — столько и уверенность. → [(присутствие, целое)] по убыванию."""
-    if query_code is None:
-        return []
-    return [(v, k) for k, v in substrate.belief_core.surfaced(query_code, 1, exclude) if k in substrate.hippocampus]
-
-
-def _provenance_tag(voices) -> str:
-    """Откуда знаю — по голосам, что сказали эпизод (контекст кодирования — Johnson, Hashtroudi & Lindsay 1993): говорил
-    собеседник (`user_message`) · иначе — прочитанное."""
-    if "user_message" in voices:
-        return "мне это говорил собеседник"
-    return "я про это читал, но сам не переживал"
-
-
-def wave_resonance_lines(query_code, substrate: Substrate, exclude=()) -> list[str]:
-    """Всплывшие предложения → строки рта от первого лица метками членов по цепи; слово, отпущенное средой, не говорится."""
-    bc = substrate.belief_core
+def recalled(substrate, episodes) -> list[str]:
+    """Что всплыло: адрес — суперпозиция волн целых реплики (`episodes`): часть восстанавливает целое (Marr 1971); целые
+    предложений, выжившие под ним (`BeliefCore.surfaced`, кроме своих), у которых гиппокамп знает голос, — строками рта от
+    первого лица голосами частей; сколько всплыло — столько и уверенность. Целых нет — ничего."""
+    bc, hc = substrate.belief_core, substrate.hippocampus
+    now = bc.now()
+    waves = [np.exp(1j * now.phases(k)) for k in episodes if now.key(k) is not None]
     lines: list[str] = []
-    for _v, whole in _resonant_episodes(query_code, substrate, exclude):
-        text_str = " ".join(w for w in (bc.label(k) for k in bc.chunk_members(whole)) if w)
-        if not text_str:
+    for whole, _v in (bc.surfaced(np.sum(waves, axis=0), 1, episodes) if waves else []):
+        if whole not in hc:
             continue
-        # пометка происхождения — единственное, что о состоянии входит в рот словами: прочитанное не выдаётся за прожитое,
-        #   своя мысль — за слова собеседника; без скобок (скобки учат модель их печатать)
-        lines.append(f"  • {_provenance_tag(substrate.hippocampus.voices(whole))} — {text_str[:140]}")
+        text = " ".join(w for k in now.members(whole) for w in [now.voice(k)] if w)
+        if not text:
+            continue
+        # откуда знаю — по голосам, что сказали эпизод (Johnson, Hashtroudi & Lindsay 1993): единственное, что о состоянии
+        #   входит в рот словами — прочитанное не выдаётся за прожитое; без скобок (скобки учат модель их печатать)
+        said = "мне это говорил собеседник" if "user_message" in hc.voices(whole) else "я про это читал, но сам не переживал"
+        lines.append(f"  • {said} — {text[:140]}")
     return lines
 
 
-def voice(bc, key) -> "str | None":
-    """Голос сборки рту: слово — именем своей лексемы, что присутствует сейчас, иначе сказанным о нём; имя — его формой;
-    целое, вещь, место, тело — немы (None)."""
-    k = str(key)
-    if k.startswith("слово:"):
-        lex = bc.lexeme_of(k)
-        return bc.label(lex if lex is not None else k)
-    return bc.label(k) if k.startswith("имя:") else None
+def phrase(gateway, gist: str, held: dict) -> str:
+    """Что сошлось в бою (`gist`) → фраза рта от первого лица (`held` — что дом держит): рту — сборки боя, не пересказ пути;
+    язык не ответил — голоса как есть."""
+    prompt = (f"В тебе сейчас сошлось: {gist}. "
+              "Скажи это ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
+              "не объясняй, не перечисляй, без кавычек.")
+    try:
+        return gateway.chat(prompt, held).strip() or gist
+    except Exception:
+        swallowed()
+        return gist
 
 
 class LLMGateway:
@@ -96,12 +89,13 @@ class LLMGateway:
     def chat(self, user_message: str, held: dict, wave_lines=()) -> str:
         """System = one gathering instruction + what the house holds now (`held` — `Runtime.held`), first person — never
         narrated state or a «behave like» line; then the message alone: no verbatim thread of prior turns beside the field.
-        `wave_lines` — memory resonance already computed."""
+        `wave_lines` — memory resonance already computed (`recalled`)."""
         # lines carry no sim scores, so the LLM never echoes them; how much surfaces is the confidence
         wave_context = ("\n\nВсплыло в памяти:\n" + "\n".join(wave_lines)) if wave_lines else ""
         abstraction_context = ("\n\nМоя мысль сейчас в целом про это, и говорю я с этого уровня:\nо чём: "
                                + ", ".join(held["theme"]) if held["theme"] else "")
-        directive = "/no_think\n" if self.config.no_think else ""
+        # Qwen3 `/no_think` (others ignore it); not `reasoning_effort=none`: gemma moves the chain-of-thought into `content`
+        directive = "/no_think\n"
         # what the medium holds of me — readings, not phrases: body assemblies by the address of their sense, the graded
         #   familiarity of the place's view (`docs/eye.md` §13: the map's read, not sight), the named thing under the eye at
         #   its azimuth from the body; an unnamed thing is silent — nothing for the mouth to invent
@@ -135,7 +129,7 @@ class LLMGateway:
         payload = {
             "model": self.config.model,
             "messages": messages,
-            "temperature": self.config.temperature,
+            "temperature": _TEMPERATURE,
             "max_tokens": self.config.max_tokens,
         }
         headers = {"Content-Type": "application/json"}
@@ -149,7 +143,7 @@ class LLMGateway:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+            with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.URLError as e:
             raise RuntimeError(f"LLM API call failed: {e}") from e

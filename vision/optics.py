@@ -17,8 +17,6 @@ CAM = (3584, 120.0)        # ширина, пиксели ⊕ поле, град
 
 OCTAVES = 6
 
-AXIS = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)    # камера по оси головы
-
 
 def optics_of(law) -> dict:
     """Закон источника → оптика, одно чтение на весь дом: «fov_deg» (охват ширины кадра), «toe» (разворот наружу, град),
@@ -44,51 +42,48 @@ def eye_cams(toe_deg: float = 0.0) -> tuple:
 
 def _to_px(cam, f: float, w: int, h: int, tx, ty) -> tuple:
     """Направление головы (tx, ty; рад, тензоры) → (x, y) кадра дырочной камеры `cam` (`mount`; f — точки) ⊕ не изображает
-    ли ⊕ луч (x′, y′, z′, tg tx, tg ty). (x, y) = центр + f·(x′, −y′)/z′ (r = f·tg θ; z′ ≤ 0 — не изображает). Дальше
-    четверти оборота от оси головы направления нет ни у какой камеры."""
+    ли. Луч (x′, y′, z′) — оси камеры на (tg tx, tg ty, 1); (x, y) = центр + f·(x′, −y′)/z′ (r = f·tg θ; z′ ≤ 0 — не
+    изображает). Дальше четверти оборота от оси головы направления нет ни у какой камеры."""
     torch, _dev = torch_device()
     X, Y = torch.tan(tx), torch.tan(ty)
     xc, yc, zc = X * cam[0] + Y * cam[1] + cam[2], X * cam[3] + Y * cam[4] + cam[5], X * cam[6] + Y * cam[7] + cam[8]
     far = (tx.abs() >= 0.5 * np.pi) | (ty.abs() >= 0.5 * np.pi) | (zc <= 0.0)
     d = torch.clamp(zc, min=1e-6)
-    return w * 0.5 + f * xc / d, h * 0.5 - f * yc / d, far, (xc, yc, zc, X, Y)
+    return w * 0.5 + f * xc / d, h * 0.5 - f * yc / d, far
 
 
-def _channels(frame, colour: bool = True, planes: str = "RGB") -> tuple:
-    """Кадр → (яркость, оппонентность) на устройстве: сырой свет едет одной передачей; цвет с половины разрешения (парво
-    несёт тон, не край), у серого — None."""
+def _channels(frame, planes: str) -> tuple:
+    """Кадр одного глаза прямо, вне записи: сырой свет едет одной передачей, раскладывает `_decompose` → (октавы
+    яркости, октавы цвета или None — у серого и у кадра мельче октавы)."""
     torch, dev = torch_device()
     a = np.asarray(frame)
-    if a.ndim != 3 or a.shape[2] < 3:
-        return torch.as_tensor(np.asarray(a, dtype=np.float32), device=dev), None
-    f = torch.from_numpy(np.require(a, requirements=["C", "W"])).to(dev).to(torch.float32)
-    grey, opp = _light(f, planes)
-    if not colour or (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8:
+    grey, opp, some = _decompose(torch.from_numpy(np.require(a, requirements=["C", "W"])).to(dev), planes)
+    if (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8 or not bool(some):
         return grey, None
-    opp = opp()
-    return grey, (opp if bool((opp.abs() > 1e-6).any()) else None)
+    return grey, opp
 
 
-def _light(f, planes: str = "RGB") -> tuple:
-    """Плоскости (`planes` — порядок источника: «RGB» дома, «BGRA» у движка) → (яркость = среднее R, G, B; цвет по
-    требованию, с половины: модуль — насыщенность, аргумент — тон — цветовой круг цикличен, фаза ему родная)."""
+def _decompose(f, planes: str) -> tuple:
+    """РАЗЛОЖЕНИЕ КАДРА — одно тело прямо (`_channels`) и в записи (`_recorded`): плоскости на устройстве (`planes` —
+    порядок источника: «RGB» дома, «BGRA» у движка) → (октавы яркости = среднее R, G, B; октавы цвета с половины — парво
+    несёт тон, не край: модуль — насыщенность, аргумент — тон — цветовой круг цикличен, фаза ему родная; есть ли цвет —
+    тензором: в записи устройства его не спросить)."""
     torch, _dev = torch_device()
+    f = f.to(torch.float32)
     ri, gi, bi = (planes.index(c) for c in "RGB")
     grey = (f[..., ri] + f[..., gi] + f[..., bi]) / 3.0
-
-    def opp():
-        hp = _half(f)
-        rh, gh, bh = hp[..., ri], hp[..., gi], hp[..., bi]
-        return torch.complex(rh - gh, 0.5 * (rh + gh) - bh)
-    return grey, opp
+    hp = _half(f)
+    rh, gh, bh = hp[..., ri], hp[..., gi], hp[..., bi]
+    opp = torch.complex(rh - gh, 0.5 * (rh + gh) - bh)
+    return _octaves(grey), _octaves(opp), (opp.abs() > 1e-6).any()
 
 
 _RECORDED: dict = {}             # раскладка источника → записанное разложение кадра
 
 
 def _recorded(eyes, geo, planes: str = "RGB") -> "dict | None":
-    """Раскладка источника — графом устройства с первого кадра: копия uint8 в закреплённую память ⊕ один повтор (числа
-    `_channels`/`_octaves` до бита). `eyes` — [(глаз, кадр | None)], левый первым → {глаз: октавы, "opp"/"ropp", "any",
+    """Раскладка источника — графом устройства с первого кадра: копия uint8 в закреплённую память ⊕ один повтор (тело
+    `_decompose`, числа до бита). `eyes` — [(глаз, кадр | None)], левый первым → {глаз: октавы, "opp"/"ropp", "any",
     "flat"}; None — не CUDA, не uint8 трёх плоскостей или кадр мельче октавы (кадр раскладывается прямо). Записей ≤ 4,
     старейшая уходит. Копия кадра безопасна: прошлый уже доехал — его чтения тик забрал назад."""
     torch, dev = torch_device()
@@ -112,13 +107,10 @@ def _recorded(eyes, geo, planes: str = "RGB") -> "dict | None":
             np.copyto(rec["pins"][k].numpy(), x)
     if fresh:
         def decompose():
-            grey, opp = _light(rec["pins"]["left"].to(dev, non_blocking=True).to(torch.float32), planes)
-            opp = opp()
-            out = {"left": _octaves(grey), "opp": _octaves(opp), "any": (opp.abs() > 1e-6).any()}
-            for k in rec["pins"]:
-                if k != "left":
-                    g_k, o_k = _light(rec["pins"][k].to(dev, non_blocking=True).to(torch.float32), planes)
-                    out[k], out["ropp"] = _octaves(g_k), _octaves(o_k())
+            out = {}
+            out["left"], out["opp"], out["any"] = _decompose(rec["pins"]["left"].to(dev, non_blocking=True), planes)
+            if "right" in rec["pins"]:
+                out["right"], out["ropp"], _any = _decompose(rec["pins"]["right"].to(dev, non_blocking=True), planes)
             out["flat"] = {k: _flat(out[k]) for k in out if k != "any"}
             return out
         from house.device import capture
@@ -200,7 +192,7 @@ _GEOS: dict = {}                 # (оптика, кадр) → `_camgeo`
 
 
 def _camgeo(optics, shape) -> SimpleNamespace:
-    """Геометрия камер источника для `_to_px`, раз на источник → (f, cams, w, h, key)."""
+    """Геометрия камер источника для `_to_px`, раз на источник → (f, cams, w, h, key = (поле, разворот, h, w))."""
     key = (float(optics["fov_deg"]), float(optics["toe_deg"]), int(shape[0]), int(shape[1]))
     hit = _GEOS.get(key)
     if hit is None:
@@ -210,41 +202,37 @@ def _camgeo(optics, shape) -> SimpleNamespace:
 
 
 class Frames:
-    """Пирамиды обоих глаз (яркость, цвет с половины); `optics` — оптика числами (поле, разворот), ключ свидетелей и
-    записанных взглядов; `geo` — `_camgeo`; `cam_shape` — кадр камеры (острота источника)."""
+    """Пирамиды обоих глаз (яркость, цвет с половины); `geo` — `_camgeo`: оптика числами (поле, разворот) ⊕ кадр камеры
+    (острота источника) — ключ свидетелей (`vision.eye.source_of`) и записанных взглядов."""
 
-    __slots__ = ("grey", "opp", "right", "ropp", "fov", "optics", "geo", "cam_shape")
+    __slots__ = ("grey", "opp", "right", "ropp", "geo")
 
-    def __init__(self, grey, opp, right, optics, geo, cam_shape, ropp=None):
-        self.grey, self.opp, self.right, self.fov = grey, opp, right, float(optics["fov_deg"])
-        self.geo, self.cam_shape = geo, cam_shape
+    def __init__(self, grey, opp, right, geo, ropp=None):
+        self.grey, self.opp, self.right, self.geo = grey, opp, right, geo
         self.ropp = ropp
-        self.optics = (self.fov, round(float(optics["toe_deg"]), 4))
 
 
 def frames(left, right=None, fov_deg: float = CAM[1], toe_deg: float = 0.0, planes: str = "RGB") -> "Frames":
     """Кадры пары → `Frames`, раз на кадр: пирамида от взгляда не зависит, от него — только сетка; у записанной раскладки
     разложение живёт до следующего кадра той же раскладки. Оптика — как у `optics_of`, град; `planes` — порядок плоскостей."""
     eyes = [("left", np.asarray(left)), ("right", None if right is None else np.asarray(right))]
-    opt = {"fov_deg": float(fov_deg), "toe_deg": float(toe_deg)}
-    cam_shape = tuple(eyes[0][1].shape[:2])
-    geo = _camgeo(opt, cam_shape)
+    geo = _camgeo({"fov_deg": float(fov_deg), "toe_deg": float(toe_deg)}, eyes[0][1].shape[:2])
     rec = _recorded(eyes, geo, planes)
     if rec is not None:                                   # записана — один повтор на кадр
-        return Frames(rec["left"], rec["opp"] if bool(rec["any"]) else None, rec["right"] if "right" in rec else None,
-                      opt, geo, cam_shape, ropp=rec["ropp"] if "ropp" in rec and bool(rec["any"]) else None)
-    g, opp = _channels(eyes[0][1], planes=planes)
-    rg, ro = (None, None) if right is None else _channels(eyes[1][1], planes=planes)
-    return Frames(_octaves(g), None if opp is None else _octaves(opp), None if rg is None else _octaves(rg),
-                  opt, geo, cam_shape, ropp=None if ro is None or opp is None else _octaves(ro))
+        some = bool(rec["any"])
+        return Frames(rec["left"], rec["opp"] if some else None, rec["right"] if "right" in rec else None, geo,
+                      ropp=rec["ropp"] if "ropp" in rec and some else None)
+    g, opp = _channels(eyes[0][1], planes)
+    rg, ro = (None, None) if right is None else _channels(eyes[1][1], planes)
+    return Frames(g, opp, rg, geo, ropp=None if opp is None else ro)      # цвет правого — лишь при цвете левого
 
 
-def gaze_frac(rad, shape, fov_deg: float = CAM[1], cam=AXIS):
+def gaze_frac(rad, shape, fov_deg: float, cam):
     """Угол головы (рад) → доля кадра камеры `cam` законом `_to_px`; вне [0, 1] — поле другого глаза."""
     torch, _dev = torch_device()
     h, w = int(shape[0]), int(shape[1])
     tx, ty = (torch.as_tensor(np.asarray(v, dtype=np.float64)) for v in (rad[0], rad[1]))
-    x, y, _far, _ray = _to_px(cam, focal(fov_deg, w), w, h, tx, ty)
+    x, y, _far = _to_px(cam, focal(fov_deg, w), w, h, tx, ty)
     u, v = x.numpy() / w, y.numpy() / h
     return (float(u), float(v)) if u.ndim == 0 else (u, v)
 

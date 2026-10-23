@@ -1,6 +1,6 @@
 """Законы дома — один закон на вопрос, общий всем органам: постоянные, бар «из ряда вон» (над мигом и над прожитым —
-`Lived`), забывание тела (`forget`), смысл прочтённого (`Meaning`). Ночи-функции нет: синапсы среды масштабирует её закон
-зерна (`memory/field`)."""
+`Lived`), забывание тела (`forget`), смысл прочтённого (`Meaning`). Ночи среди них нет: сон — часы для синапсов среды
+(`BeliefCore._age`, лестница сосудов)."""
 from __future__ import annotations
 
 from collections import deque
@@ -137,15 +137,14 @@ class Meaning:
         """Веса (свободный член первым): врождённое ⊕ прожитое."""
         return self._w.copy()
 
-    def of(self, X, w=None) -> np.ndarray:
-        """Чтения (k, чтения) → ожидание боли (k,), 0…1; `w` — веса (иначе нынешние)."""
+    def of(self, X) -> np.ndarray:
+        """Чтения (k, чтения) → ожидание боли (k,), 0…1."""
         X = np.atleast_2d(np.asarray(X, dtype=float))
-        return np.clip(np.c_[np.ones(len(X)), X] @ (self._w if w is None else w), 0.0, 1.0)
+        return np.clip(np.c_[np.ones(len(X)), X] @ self._w, 0.0, 1.0)
 
-    def learn(self, X, hurt: bool, at: float, share: float = 1.0, w=None) -> None:
+    def learn(self, X, hurt: bool, at: float, share: float) -> None:
         """Исход (боль 1, прошло 0) в час тела `at` — одно событие на чтения `X` поровну; `share` — доля исхода, не
-        объяснённая другим; `w` — ожидание до события (веса, когда событие учит многое). Прежде урока прожитое забывается
-        (`forget`)."""
+        объяснённая другим. Прежде урока прожитое забывается (`forget`)."""
         X = np.asarray(X, dtype=float)
         if X.size == 0:
             return
@@ -154,7 +153,7 @@ class Meaning:
         self._at = float(at)
         self._w = self._w0 + keep * (self._w - self._w0)
         R = np.c_[np.ones(len(X)), X]
-        d = (1.0 if hurt else 0.0) - self.of(X, w)                          # ошибка — против ожидания до события
+        d = (1.0 if hurt else 0.0) - self.of(X)                             # ошибка — против ожидания до события
         self._w = self._w + (float(share) / len(X)) * ((np.abs(d) * d / np.einsum("ij,ij->i", R, R)) @ R)
 
     def to_dict(self) -> dict:

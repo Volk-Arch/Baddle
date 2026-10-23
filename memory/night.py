@@ -1,5 +1,6 @@
-"""Ночь — консолидация без языка: среда понижает синапсы (Tononi SHY — за день синапсы потенцируются, сон их понижает;
-`Runtime.sleep`, `BeliefCore._night`). Зовут её ДАВЛЕНИЕ СНА — прирост синаптической массы среды с пробуждения — и сутки тела
+"""Ночь — консолидация без языка: часы сна проходят по лестнице сосудов синапсов (за день синапсы потенцируются, сон их
+перераспределяет — однократное выцветает, повторённое держится: Tononi & Cirelli 2014; Benna & Fusi 2016; `Runtime.sleep`,
+`BeliefCore._age`). Зовут её ДАВЛЕНИЕ СНА — прирост синаптической массы среды с пробуждения — и сутки тела
 (двухпроцессная модель — Borbély 1982): в ночном окне — раз за окно, если масса выросла; удвоенная — в любой час. Сутки — фаза
 дома (24 ч — биологическая постоянная); её ставит свет мира (`entrain`: запись или мир прибора объявляет свой час), у дома без
 источника — часы стены."""
@@ -36,9 +37,7 @@ class Night:
 
     def in_night(self) -> bool:
         """Сутки тела стоят в ночном окне."""
-        hour = self.day_s / 3600.0
-        delta = min(abs(hour - REM_TARGET_HOUR), abs(hour - REM_TARGET_HOUR + 24.0), abs(hour - REM_TARGET_HOUR - 24.0))
-        return delta <= REM_TRIGGER_HOUR_WINDOW
+        return abs((self.day_s / 3600.0 - REM_TARGET_HOUR + 12.0) % 24.0 - 12.0) <= REM_TRIGGER_HOUR_WINDOW
 
     def pressure(self, mass: float) -> float:
         """Прирост массы над пробуждением, доля; 0 до первого пробуждения (первую ночь зовут сутки)."""
@@ -49,19 +48,15 @@ class Night:
         """Миг сна за `dt` с мира: синаптическая масса среды `mass`; `held` — двери кормят дом или речь ещё звучит: сна нет
         (Moruzzi & Magoun 1949; Saper, Scammell & Lu 2005). В ночном окне — раз за окно, если масса выросла с пробуждения;
         удвоенная — в любой час; сутки идут. → давление сна, доля; None — спать сейчас (сон будит: `woke`)."""
-        try:
-            p = self.pressure(mass)
-            if held:
-                return p
-            night = self.in_night()
-            if not night:
-                self._slept = False
-            if not (p >= 1.0 or (float(mass) > float(self.mass_waking) and night and not self._slept)):
-                return p
-            self._slept = night
-            return None
-        finally:
-            self.day_s = (self.day_s + float(dt)) % DAY_S
+        p, night = self.pressure(mass), self.in_night()
+        self.day_s = (self.day_s + float(dt)) % DAY_S
+        if held:
+            return p
+        self._slept &= night
+        if not (p >= 1.0 or (float(mass) > float(self.mass_waking) and night and not self._slept)):
+            return p
+        self._slept = night
+        return None
 
     def woke(self, mass: float) -> None:
         """Пробуждение: масса пробуждения — нынешняя, давление — ноль."""

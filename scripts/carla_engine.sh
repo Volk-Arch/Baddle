@@ -17,10 +17,9 @@ _running() { tasklist 2>/dev/null | grep -qi "CarlaUnreal"; }
 _port_open() { "$PYC" -c "import socket,sys; s=socket.socket(); s.settimeout(1.5); sys.exit(0 if s.connect_ex(('127.0.0.1',2000))==0 else 1)"; }
 _world_ready() { "$PYC" -c "import carla; c=carla.Client('127.0.0.1',2000); c.set_timeout(20.0); c.get_world().get_map().name" > /dev/null 2>&1; }
 
-engine_lock() {   # one chain owns the engine; a watchdog must not be running beside it
+engine_lock() {   # one chain owns the engine
   if ! mkdir "$ENGINE_LOCK" 2>/dev/null; then _elog "another chain holds $ENGINE_LOCK — refuse"; return 1; fi
   trap 'engine_down; rmdir "$ENGINE_LOCK" 2>/dev/null' EXIT
-  touch "$TEMP/baddle_carla_stop"            # a watchdog, if any, exits and does not restart what we kill
   return 0
 }
 

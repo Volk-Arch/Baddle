@@ -42,7 +42,7 @@ class Ear:
 
     # ── чтение ──
     def read(self, text: str) -> list:
-        """Текст абзаца → [(предложение, [слова])]; незнакомые слова ухо учит от рта, слово без кода выпадает."""
+        """Текст абзаца → [[слова предложения]]; незнакомые слова ухо учит от рта, слово без кода выпадает."""
         return self._known(self._sentences(text))
 
     def code(self, word: str):
@@ -66,15 +66,15 @@ class Ear:
         for raw in self._SENT_RE.split(text or ""):
             words = [w.lower() for w in self._WORD_RE.findall(raw)]
             if words:
-                sentences.append((" ".join(raw.split()), words))
+                sentences.append(words)
         return sentences
 
     def _known(self, sentences: list) -> list:
         """Незнакомое говорит рот; слово без кода выпадает."""
-        unknown = sorted({w for _, ws in sentences for w in ws if w not in self._codes})
+        unknown = sorted({w for ws in sentences for w in ws if w not in self._codes})
         if unknown:
             self._learn_from_mouth(unknown)
-        return [(s, [w for w in ws if w in self._codes]) for s, ws in sentences]
+        return [[w for w in ws if w in self._codes] for ws in sentences]
 
     # ── звук → код ──
     @staticmethod

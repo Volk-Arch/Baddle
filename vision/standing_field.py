@@ -15,7 +15,8 @@ import numpy as np
 
 from house.device import torch_device
 from house.laws import HALF_SATURATED, TWO_PI
-from vision.eye import _BAND_EDGES, ORIENTS, cell_dirs, cell_of, default_eye
+from memory.core import TAU_S
+from vision.eye import _BAND_EDGES, ORIENTS, beat_table, cell_of, default_eye
 
 #: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
 _LADDER = ((_BAND_EDGES[2], _BAND_EDGES[3]), (_BAND_EDGES[1], _BAND_EDGES[2]), (_BAND_EDGES[0], _BAND_EDGES[1]))
@@ -64,13 +65,22 @@ def _carried(tx, ty, d, eye) -> tuple:
     return qx - tx + eye[0], qy - ty + eye[1]
 
 
+def _trapezoid(s):
+    """Веса трапеций узлов `s` (по возрастанию): полусумма соседних шагов, у краёв — полшага."""
+    torch, _dev = torch_device()
+    w = torch.zeros_like(s)
+    w[1:-1] = 0.5 * (s[2:] - s[:-2])
+    w[0], w[-1] = 0.5 * (s[1] - s[0]), 0.5 * (s[-1] - s[-2])
+    return w
+
+
 class InnerEye:
     """Стоячее поле в системе головы: моды крупных клеток ⊕ набегание (`loom`) ⊕ плотный слой мелких; шаг — одна запись на кадр,
     наружу — лишь чтения."""
 
     __slots__ = ("eye", "V", "_ecc", "_alpha", "_width", "_theta", "_sig", "_fsig", "_c", "_rec",
                  "_mu0", "_e0", "_g0", "_rot", "_d0", "_foe", "_area", "_P0", "loom", "tex",
-                 "lum", "col", "zl0", "seen0", "slip", "magno", "travel", "look_out")
+                 "lum", "col", "zl0", "seen0", "slip", "magno", "travel", "look_out", "unabsorbed")
 
     def __init__(self):
         self.eye = default_eye()
@@ -101,23 +111,20 @@ class InnerEye:
         self._P0 = None  # что поле ждало
         self.slip = np.zeros(2)  # сдвиг под фовеей, рад; 0 — не судил
         self.magno = 0.0  # усиление магно последнего шага, 0…1: доля, в которой читались ход и вспышки
+        self.unabsorbed = 1.0  # невпитанная холстом доля вида под фовеей последнего шага (не шагало — всё)
         self.look_out = None            # взгляд мига, прочитанный в записи мига: строку снимает глаз (`Eye.sight_of`)
 
     def _take_sig(self, geo) -> None:
-        """σ колец источника `geo`, рад, раз на источник — каким глаз читает его камеру (`Eye.read_sigma`: факт источника ×
+        """σ колец источника `geo`, рад, раз на источник — каким глаз читает его камеру (`Eye._map_sig`: факт источника ×
         сетчатки, известный до первого взгляда): несущая клетки — `π/σ` её габора, не ширина кольца. Смена источника
         пересобирает геометрию и записи."""
         if self._c is not None and self._c.key == geo.key:
             return
         from vision.eye import parvo_eye
-        self._sig = self.eye.read_sigma(geo)
-        self._fsig = parvo_eye().read_sigma(geo)
+        self._sig = self.eye._map_sig(geo).host
+        self._fsig = parvo_eye()._map_sig(geo).host
         self._c, self._rec = None, {}
         self._dev().key = geo.key
-
-    def _k(self) -> np.ndarray:
-        """(RINGS,) несущая `π/σ`, рад⁻¹."""
-        return np.pi / np.maximum(self._sig, 1e-9)
 
     def _dev(self) -> SimpleNamespace:
         """Геометрия поля на устройстве, раз на σ: float32 — сбору, float64 — чтениям."""
@@ -129,7 +136,7 @@ class InnerEye:
         def t(a, dt):
             return torch.as_tensor(np.ascontiguousarray(a), dtype=dt, device=dev)
         f32, f64 = torch.float32, torch.float64
-        k = self._k()
+        k = np.pi / np.maximum(self._sig, 1e-9)                # несущая π/σ, рад⁻¹
         # мелкая сетка; родитель — крупная клетка её кольца и спицы (± полшага): набегание мелкой — набегание родителя
         fe = np.asarray(parvo_eye().ecc_of(), dtype=float)
         fa = np.asarray(parvo_eye().alpha, dtype=float)
@@ -143,7 +150,6 @@ class InnerEye:
         hr, hs = np.concatenate(hr), np.concatenate(hs)
         parent = parent_cells(self.eye, parvo_eye())
         fine = SimpleNamespace(ecc32=t(fe, f32), cos_al32=t(np.cos(fa), f32), sin_al32=t(np.sin(fa), f32),
-                               area32=t(parvo_eye().area(), f32),
                                rim=parvo_eye().ext,
                                cos_al64=t(np.cos(fa)[None, :], f64), sin_al64=t(np.sin(fa)[None, :], f64),
                                px64=t(fe[:, None] * np.cos(fa)[None, :], f64), py64=t(fe[:, None] * np.sin(fa)[None, :], f64),
@@ -156,9 +162,8 @@ class InnerEye:
                                hold=SimpleNamespace(px64=t(fe[hr] * np.cos(fa[hs]), f64), py64=t(fe[hr] * np.sin(fa[hs]), f64),
                                                     cos_al64=t(np.cos(fa[hs]), f64), sin_al64=t(np.sin(fa[hs]), f64)),
                                shape=(fe.size, fa.size))
-        th = np.arange(ORIENTS) * np.pi / ORIENTS
-        uu = np.linspace(-1.0, 1.0, _U_N)
-        fine.beat_t = torch.as_tensor(np.exp(-1j * np.pi * np.cos(th)[:, None] * uu[None, :]), dtype=torch.complex64, device=dev)
+        uu, beat = beat_table(_U_N)
+        fine.beat_t = torch.as_tensor(beat, dtype=torch.complex64, device=dev)
         fine.u64 = t(uu, f64)
         fine.s_grid32 = t(_S_GRID, f32)
         q = np.linspace(0.0, 1.0, _LAND_N + 1) ** 2
@@ -175,15 +180,11 @@ class InnerEye:
             pop=t(np.concatenate((-q[:0:-1], q)), f64), win={}, key=None, fine=fine)
         return self._c
 
-    def _geo_t(self, io) -> SimpleNamespace:
-        """Геометрия шага `io`: ход течёт от фокуса расширения (`io.args[2:4]`, система взгляда; Gibson 1950); клетка лежит
-        в карте головы у взгляда (`io.inp[:2]`), свой поворот глаза за шаг — `io.args[6:8]` → px, py, ux, uy, psi, fx, fy,
-        tx, ty, eye."""
-        return self._geo_cells(self._dev(), io)
-
     @staticmethod
     def _geo_cells(c, io) -> SimpleNamespace:
-        """`_geo_t` для сетки `c`."""
+        """Геометрия шага `io` на сетке `c`: ход течёт от фокуса расширения (`io.args[2:4]`, система взгляда; Gibson
+        1950); клетка лежит в карте головы у взгляда (`io.inp[:2]`), свой поворот глаза за шаг — `io.args[6:8]` → px,
+        py, ux, uy, psi, fx, fy, tx, ty, eye."""
         torch, _dev = torch_device()
         px, py = c.px64, c.py64
         foe = io.args[2:4]
@@ -197,10 +198,10 @@ class InnerEye:
         torch, _dev = torch_device()
         return geo.psi - torch.atan2(torch.sin(geo.psi), torch.cos(geo.psi) + q)
 
-    def _carry(self, F, d, geo, delta=None):
-        """`F` (число на клетку), перенесённое на сдвиг `d` ⊕ ход `delta` — средним соседей источника (несущей у числа нет)."""
+    def _carry(self, F, d, geo):
+        """`F` (число на клетку), перенесённое на сдвиг `d` — средним соседей источника (несущей у числа нет)."""
         c = self._dev()
-        ring, spoke, w, _dx, _dy = self._nb(*self._source(geo, d, delta), c.width64[:, None], c)
+        ring, spoke, w, _dx, _dy = self._nb(*self._source(geo, d, None), c.width64[:, None], c)
         return self._plain(F, ring, spoke, w)
 
     @staticmethod
@@ -227,25 +228,30 @@ class InnerEye:
         mu = torch.where(rn > 1e-9, torch.clamp(en / torch.clamp(rn, min=1e-12), 0.0, 1.0), torch.ones_like(rn))
         return torch.where(seen[..., None], P + mu[..., None] * E, P), mu, en, rn
 
-    def _surface(self, fine, d, geo, delta) -> None:
-        """Плотный слой: перенос сдвигом `d` (None — первый шаг) ⊕ уходом родителя от фокуса `delta` по мелкой сетке шага
-        `geo`, впитывание `fine`; светлота и цвет — в меру чистоты колбочек, периферия держит увиденное фовеей."""
+    def _surface(self, fine, d, geo, delta, share):
+        """ХОЛСТ — плотный слой: перенос сдвигом `d` ⊕ уходом родителя от фокуса `delta` по мелкой сетке шага `geo`;
+        фактура впитывает вид ВО ВРЕМЕНИ — долю `share` (1 − e^(−Δt/τ) прожитого, в мере магно: свой скачок не впитывается —
+        саккадическое подавление) у всякой видящей клетки: узнать вещь фовеей — пару секунд держать и впитывать (Игорь 10-22);
+        светлота и цвет — в меру чистоты колбочек, периферия держит увиденное фовеей. → невпитанная доля вида под фовеей до
+        этого шага (∈ [0, 1]; не видит — 1)."""
         torch, _dev = torch_device()
         fz, fseen, flum, fcol = fine
-        pt, pl, pc = self.tex, self.lum, self.col
-        if d is not None:
-            c = self._dev().fine
-            rings, spokes, w, _dx, _dy = self._nb(*self._source(geo, d, delta), c.width64[:, None], c)
-            pt = self._plain(self.tex, rings, spokes, w)
-            pl, pc = self._plain(self.lum, rings, spokes, w), self._plain(self.col, rings, spokes, w)
+        c = self._dev().fine
+        rings, spokes, w, _dx, _dy = self._nb(*self._source(geo, d, delta), c.width64[:, None], c)
+        pt = self._plain(self.tex, rings, spokes, w)
+        pl, pc = self._plain(self.lum, rings, spokes, w), self._plain(self.col, rings, spokes, w)
         seen = fseen.to(torch.float32)
-        self.tex.copy_(self._absorb(pt, fz.real * fz.real + fz.imag * fz.imag, fseen)[0])
+        e = fz.real * fz.real + fz.imag * fz.imag
+        tot = (e * seen[..., None]).sum()
+        left = torch.where(tot > 0.0, ((e - pt).abs() * seen[..., None]).sum() / tot.clamp_min(1e-12), torch.ones_like(tot))
+        self.tex.copy_(pt + (seen * share.float())[..., None] * (e - pt))
         pur = self._dev().fine.purity32[:, None]
         cl = seen * pur
         self.lum.copy_(pl + cl * (flum - pl))
         # цвет не читан — nan, не 0: серое — тоже прочтение и стирает цвет
         cs = cl * torch.isfinite(fcol.real).to(torch.float32)
         self.col.copy_(torch.where(cs > 0.0, pc + cs * (fcol - pc), pc))
+        return left.clamp(0.0, 1.0)
 
     def _slip_t(self, flum, fseen, d, io):
         """Стабилизатор: сдвиг куска мира под фовеей — минимум невязки светлоты фовеи против поля, перенесённого поворотом `d` без
@@ -348,9 +354,7 @@ class InnerEye:
         #   правдоподобие, усреднённое по всем ходам; поровну — незнание: ни одна клетка не накладывает вето на ход поля
         coarse = fc.s_grid32[::4]
         pc = votes(coarse)
-        wc = torch.zeros_like(coarse)
-        wc[1:-1] = 0.5 * (coarse[2:] - coarse[:-2])
-        wc[0], wc[-1] = 0.5 * (coarse[1] - coarse[0]), 0.5 * (coarse[-1] - coarse[-2])
+        wc = _trapezoid(coarse)
         moves = torch.logsumexp(pc + torch.log(wc)[:, None], dim=0) - torch.log(wc.sum())   # (элементы,)
 
         def field_l(per):
@@ -363,9 +367,7 @@ class InnerEye:
         Lf = field_l(votes(fc.s_grid32[idx]))
         sg, order = torch.sort(torch.cat((coarse, fc.s_grid32[idx])).double())
         L = g * torch.cat((Lc, Lf)).double()[order]                             # (узлы, 1 + 8)
-        sw = torch.zeros_like(sg)
-        sw[1:-1] = 0.5 * (sg[2:] - sg[:-2])
-        sw[0], sw[-1] = 0.5 * (sg[1] - sg[0]), 0.5 * (sg[-1] - sg[-2])
+        sw = _trapezoid(sg)
         p = torch.exp(L - L.max(dim=0, keepdim=True).values) * sw[:, None]
         p = p / torch.clamp(p.sum(dim=0, keepdim=True), min=1e-300)
         means = (p * sg[:, None]).sum(dim=0)
@@ -378,14 +380,13 @@ class InnerEye:
         self.seen0.copy_(io.flseen)
         return torch.stack((torch.where(some, m, nan), torch.where(some, var, nan)))
 
-    def grouping(self) -> tuple:
+    def grouping(self):
         """ВЕЩЬ ПОД ВЗГЛЯДОМ — ГРУППИРОВКА ВОЛНОЙ ОТ ФОВЕИ (метка растекается по связной поверхности — Roelfsema 2006; Jolicoeur,
         Ullman & Mackay 1986): по каждой спице мелкого слоя (√tex ⊕ цвет) волна идёт от фовеи наружу и проходит меж соседними
         кольцами долей 1 − край; край — скачок признаков, делённый на их сумму, сверх обычного скачков поля в мере ширины его
         бара (`out_of_ordinary`: граница сред, не краска; обычный скачок фактуры волну не гасит); фовея — целиком. Маска —
         Π(1 − край) от фовеи, мягкая: ни первого края, ни медианы спиц (⊗ сходство каждой клетки с фовеей, 10-08: вещь выходила
-        в фовею). → (маска (кольца × спицы) на устройстве, протяжённость, рад — радиус круга того же телесного угла: фовея
-        входит целиком, меньше фовеи не бывает)."""
+        в фовею). → маска (кольца × спицы) на устройстве: фовея входит целиком."""
         from house.laws import OUT_OF_ORDINARY
         torch, _dev = torch_device()
         f = self._dev().fine
@@ -397,8 +398,7 @@ class InnerEye:
         wide = (OUT_OF_ORDINARY * (jump - med).abs().median()).clamp_min(1e-12)
         edge = torch.clamp((jump - med - wide) / wide, 0.0, 1.0)
         through = torch.where((f.ecc32[1:] <= float(self.eye.thf))[:, None], torch.ones_like(edge), 1.0 - edge)
-        mask = torch.cat([torch.ones_like(through[:1]), torch.cumprod(through, dim=0)])
-        return mask, float(torch.sqrt((mask * f.area32[:, None]).sum() / float(np.pi)))
+        return torch.cat([torch.ones_like(through[:1]), torch.cumprod(through, dim=0)])
 
     def coarse_col(self) -> np.ndarray:
         """(RINGS, SPOKES) цвет поля по крупным клеткам (среднее мелких) — им карта головы различает места."""
@@ -584,14 +584,6 @@ class InnerEye:
         top = torch.minimum(torch.maximum(-b / (2.0 * torch.where(hump, a, -torch.ones_like(a))), x0), x2)
         return torch.where(knows, top, torch.full_like(top, float("nan")))
 
-    @staticmethod
-    def _readings(rot, surprise, delta, mu, ee, slip):
-        """Строка чтений наружу: поворот · неожиданность · ход · μ · остаток · сдвиг под фовеей (набегание наружу не едет — его
-        читает `reader` в той же записи)."""
-        torch, _dev = torch_device()
-        return torch.cat((rot, surprise.reshape(1), delta.reshape(-1), mu.double().reshape(-1), ee.double().reshape(-1),
-                          slip.double().reshape(-1)))
-
     def _step_t(self, io) -> tuple:
         """Шаг поля одной записью → (что поле ждало, строка чтений); `io.args`: приор (2) — копия своего поворота · фокус (2) —
         система взгляда · идёт ли тело · усиление магно `g` (0…1). Набегание едет со своим содержимым по копии; чтения хода —
@@ -600,7 +592,7 @@ class InnerEye:
         чьё набегание не знает держит прежнее `loom`; в чтении набегания у неё nan."""
         torch, _dev = torch_device()
         prior, g = io.args[:2], io.args[5]
-        geo = self._geo_t(io)
+        geo = self._geo_cells(self._dev(), io)
         loom = self._carry(self.loom, prior, geo)
         # поток не различает поворот и ход из фокуса вне поля (Adiv 1989): зрение о повороте по оси — долей 1 − ρ², ρ —
         #   косинус поля поворота по оси (ровного) с полем единичного хода от фокуса (sin ψ вдоль луча) по видимым клеткам
@@ -631,8 +623,11 @@ class InnerEye:
         fgeo = self._geo_cells(self._dev().fine, io)                         # мелкая сетка шага — одна на оба чтения
         fdelta = self._flow_of(q.reshape(-1)[self._dev().fine.parent], fgeo)  # уход родителя от фокуса
         travel = self._travel_t(io, rot, fgeo, fdelta, g)
-        self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, fgeo, fdelta)
-        row = torch.cat((self._readings(rot, surprise, delta, g * mu, g * ee, slip), travel))
+        left = self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, fgeo, fdelta, io.args[8] * g)
+        # строка чтений наружу: поворот · неожиданность · ход · μ · остаток · сдвиг под фовеей · свой ход · невпитанное
+        #   холстом под фовеей (набегание наружу не едет — его читает `reader` в той же записи)
+        row = torch.cat((rot, surprise.reshape(1), delta.reshape(-1), (g * mu).double().reshape(-1),
+                         (g * ee).double().reshape(-1), slip.double().reshape(-1), travel, left.double().reshape(1)))
         if cells is None:
             return P, row, None
         return P, torch.cat((row, cells[0])), cells[1]
@@ -643,7 +638,7 @@ class InnerEye:
         набегание и необъяснённое. → (строка, края)."""
         step = SimpleNamespace(seen=io.seen, disp=io.disp, fuse=io.fuse, fz=io.fz, flum=io.flum, fseen=io.fseen,
                                foe=io.args[2:4], magno=io.args[5], args=io.rargs)
-        return io.reader.fn(self._dev(), step, q, mu)
+        return io.reader(self._dev(), step, q, mu)
 
     def _recorded(self, reader, rargs, look, live) -> SimpleNamespace:
         """Запись мига (граф `house.device`) — взгляд (`look`, `Eye.look_spec`) и шаг поля подряд на устройстве, с соседом
@@ -663,8 +658,8 @@ class InnerEye:
             io = SimpleNamespace(win=w, reader=reader, look=look, hold=look.hold,
                                  rargs=torch.zeros(nr, dtype=torch.float64, device=dev),
                                  rhost=torch.zeros(nr, dtype=torch.float64, pin_memory=cuda),
-                                 args=torch.zeros(8, dtype=torch.float64, device=dev),
-                                 host=torch.zeros(8, dtype=torch.float64, pin_memory=cuda),
+                                 args=torch.zeros(9, dtype=torch.float64, device=dev),
+                                 host=torch.zeros(9, dtype=torch.float64, pin_memory=cuda),
                                  inp=torch.zeros(3, dtype=torch.float64, device=dev),
                                  ihost=torch.zeros(3, dtype=torch.float64, pin_memory=cuda), out=None, graph=None)
 
@@ -695,7 +690,8 @@ class InnerEye:
         io.look = look
         return io
 
-    def step(self, geo, look, gaze, verge: float, turn, eye, saccade: bool, forward, reader, rargs, live) -> tuple:
+    def step(self, geo, look, gaze, verge: float, turn, eye, saccade: bool, forward, reader, rargs, live,
+             step_s: float) -> tuple:
         """Шаг мира раз на кадр, ВЗГЛЯД — В НЁМ: глаз читает кадр источника `geo` взглядом `look` (`Eye.look_spec`) у
         `gaze` при сведении `verge` (рад), поле шагает прочитанным — ход мира остатком → перенос → толчок остатком; путь едет
         седоком (`reader`, его входы `rargs`). `turn` ⊕ `eye` — поворот головы и глаза за кадр, рад: копия своего поворота —
@@ -704,7 +700,8 @@ class InnerEye:
         шаг рождает поле). МАГНО ГАСИТ КОПИЯ СВОЕГО СКАЧКА — целиком, каков бы ни был размах (Burr, Morrone & Ross 1994;
         микросаккады тоже — Hafed & Krauzlis 2010): поле едет копией; плавный поворот головы и глаза клетка читает, пока её
         огибающая до и после перекрывается, — exp(−J²/4σ²) у крупнейших клеток окна (J — сдвиг по копии, σ — как глаз читает
-        источник); прошлого взгляда этого источника нет — сравнивать нечего, 0. Строку взгляда снимает глаз (`look_out` → `Eye.sight_of`). →
+        источник); прошлого взгляда этого источника нет — сравнивать нечего, 0. Холст впитывает прожитое шагом `step_s`, с,
+        в мере магно. Строку взгляда снимает глаз (`look_out` → `Eye.sight_of`). →
         (неожиданность шага; чтения соседа (строка, края) или None)."""
         torch, dev = torch_device()
         self._take_sig(geo)
@@ -734,7 +731,8 @@ class InnerEye:
         io = self._recorded(reader, rargs, look, live)
         io.ihost.numpy()[:] = (g[0], g[1], float(verge))
         io.inp.copy_(io.ihost, non_blocking=True)
-        io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going, magno, ex, ey)
+        io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going, magno, ex, ey,
+                              1.0 - float(np.exp(-float(step_s) / TAU_S)))
         io.args.copy_(io.host, non_blocking=True)
         if reader is not None:
             io.rhost.numpy()[:] = rargs
@@ -742,14 +740,15 @@ class InnerEye:
         from house.device import replay
         P, row, lines, self.look_out = replay(io)
         got = row.cpu().numpy()  # одна передача назад
-        base = 5 + 3 * cells + 2
+        base = 5 + 3 * cells + 3
         self._P0 = P
         self._rot = (float(got[0]) + ex, float(got[1]) + ey)  # свой поворот глаза вычтен
         self._d0 = got[3:3 + cells].reshape(shape)
         self._mu0 = got[3 + cells:3 + 2 * cells].reshape(shape)
         self._e0 = got[3 + 2 * cells:3 + 3 * cells].reshape(shape)
-        self.slip = got[3 + 3 * cells:base - 2]
-        self.travel = (float(got[base - 2]), float(got[base - 1]))
+        self.slip = got[3 + 3 * cells:base - 3]
+        self.travel = (float(got[base - 3]), float(got[base - 2]))
+        self.unabsorbed = float(got[base - 1])
         return float(got[2]), (None if lines is None else (got[base:], lines.cpu().numpy()))
 
     # ── чтения наружу ──
@@ -806,8 +805,8 @@ class InnerEye:
         return out
 
     def moved(self, sight) -> "tuple | None":
-        """Что сдвинулось само: МНК `flow` у каждой клетки против `_P0`, вес — необъяснённое в её биении → (dx, dy, вес, x, y),
-        (RINGS, SPOKES) каждое, ход — рад за шаг, место — система головы; None — шага нет."""
+        """Что сдвинулось само: МНК `flow` у каждой клетки против `_P0`, вес — необъяснённое в её биении → (dx, dy, вес),
+        (RINGS, SPOKES) каждое, ход — рад за шаг; None — шага нет."""
         torch, _dev = torch_device()
         if self._P0 is None or self._mu0 is None or sight.dev is None:
             return None
@@ -816,5 +815,4 @@ class InnerEye:
         dx = torch.where(ok, dx, torch.zeros_like(dx)).cpu().numpy()
         dy = torch.where(ok, dy, torch.zeros_like(dy)).cpu().numpy()
         w = np.asarray(self._mu0, dtype=float) * torch.abs(b).sum(-1).cpu().numpy() * np.asarray(sight.seen, dtype=float)
-        cx, cy = cell_dirs(self._ecc, self._alpha, self._g0)
-        return dx, dy, w, cx, cy
+        return dx, dy, w

@@ -16,7 +16,7 @@ def api_chat():
         return jsonify({"error": "empty text"}), 400
     rt = get_runtime()
     try:
-        response, _rid, _lines = rt.chat(text)
+        response, _lines = rt.chat(text)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
     return jsonify({"response": response})
@@ -28,7 +28,6 @@ def api_chat_history():
     limit = int(request.args.get("limit", 50))
     turns = rt.talk.turns
     start = max(0, len(turns) - limit)
-    msgs = [{"id": i, "role": "user" if t["role"] == "user" else "baddle", "text": str(t["text"]),
-             "ts": float(t["ts"]), "via": str(t["via"])}
-            for i, t in enumerate(turns[start:], start)]
+    msgs = [{"role": t["role"], "text": str(t["text"]), "ts": float(t["ts"]), "via": str(t["via"])}
+            for t in turns[start:]]
     return jsonify({"messages": msgs})

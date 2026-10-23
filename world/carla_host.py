@@ -22,8 +22,6 @@ import numpy as np
 from house.laws import MOMENT_S
 from house.swallow import swallowed
 
-EYE_H_M = 1.5                 # высота глаза, м — единица дальности, объявляет мир (ею снята media)
-
 #: Виды касаний — битами порознь, метки судьи (лог позы); телу — лишь счёт эпизодов столкновения.
 HIT_STATIC = 1; HIT_KERB = 2; HIT_VEHICLE = 4; HIT_PAINT = 8; HIT_WALKER = 16
 HIT_TOUCH = HIT_STATIC | HIT_VEHICLE | HIT_WALKER
@@ -38,6 +36,10 @@ G_MS2 = 9.81
 CARLA_FOV_DEG = 120.0
 #: Разворот глаз наружу, град (левый −, правый +); поле пары ±(поле/2 + toe) = ±75° (`vision.eye.FIELD_HALF_DEG`).
 CARLA_TOE_DEG = 15.0
+#: Кадр камеры, пиксели — 16:9, как у записей; ширина выбрана: фокус 1034.6 при поле 120° ≈ 1024 у 2048 на 90°
+#:   (`vision.optics.CAM`)
+CAM_W_PX = 3584
+CAM_H_PX = CAM_W_PX * 9 // 16
 
 #: Камера на кузове, м (x вперёд, z вверх от корня) — объявление хоста.
 CAM_X_M = 1.3
@@ -94,13 +96,12 @@ def _rot_euler(m: np.ndarray) -> tuple:
             math.degrees(math.atan2(-float(m[2, 1]), float(m[2, 2]))))
 
 
-#: Умолчания хоста одним словарём, дальше конфиг читается прямо; `w`·`h`, `fps`, `waits` кладёт `FreeRun`.
-HOST_DEFAULTS = {"carla_host": "127.0.0.1", "carla_port": 2000, "spawn": None, "waits": False}
+#: Где движок — объявление хоста; конфиг кладёт `FreeRun` (`fps`, `waits`, `spawn`, `carla_port`; порт None — этот).
+CARLA_HOST, CARLA_PORT = "127.0.0.1", 2000
 
 
 def host_main(shm_name: str, cfg: dict) -> None:
     import traceback
-    cfg = {**HOST_DEFAULTS, **cfg}
     from multiprocessing import shared_memory
 
     import carla
@@ -109,14 +110,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
     from types import SimpleNamespace
 
     shm = shared_memory.SharedMemory(name=shm_name)
-    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"])
+    ring = DriveRing(shm, w=CAM_W_PX, h=CAM_H_PX)
     # всё падающее — в `try`: `finally` обязан снять numpy-виды кольца (иначе `BufferError` прячет причину)
     client = world = original = tm = None
     actors = []
     stop_evt = None
     _pose_log = None
     try:
-        client = carla.Client(cfg["carla_host"], int(cfg["carla_port"]))
+        port = CARLA_PORT if cfg["carla_port"] is None else int(cfg["carla_port"])
+        client = carla.Client(CARLA_HOST, port)
         client.set_timeout(15.0)
         try:
             world = client.get_world()
@@ -124,7 +126,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # ошибка в системной кодировке прячет причину
             raise RuntimeError(
                 "CARLA НЕ ОТВЕЧАЕТ на "
-                f"{cfg['carla_host']}:{int(cfg['carla_port'])} "
+                f"{CARLA_HOST}:{port} "
                 f"({type(e).__name__}) — симулятор не запущен либо занят другим клиентом") from None
         original = world.get_settings()
         # лог позы — судье (истина мира, виды касаний, применённый акт, час публикации); тело его не видит
@@ -143,9 +145,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     a.destroy()
                 except Exception:
                     swallowed()
-        # the Charger; a Model 3 or any vehicle if absent
-        vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*model3*")
-               or bp.filter("vehicle.*"))[0]
+        # кузов тела — Charger (на нём выведены `CARLA_PIVOT_M` и `CARLA_OTOLITH_M`); нет его — громкий отказ, не чужой кузов
+        vbps = bp.filter("vehicle.dodge.charger")
+        if not vbps:
+            raise RuntimeError("в движке нет vehicle.dodge.charger — кузова тела нет; чужим кузовом он не подменяется")
+        vbp = vbps[0]
         vbp.set_attribute("role_name", "baddle_ego")
         cmap = world.get_map()
         spawns = cmap.get_spawn_points()
@@ -230,34 +234,31 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 print(f"[carla_host] другие на дороге: {_put} машин под TM", flush=True)
             except Exception as _e:
                 print(f"[carla_host] другие на дороге не встали: {_e}", flush=True)
-        W, H = int(cfg["w"]), int(cfg["h"])
         spectator = world.get_spectator()          # chase cam
 
         # угол и высота глаза из кадра не выводятся — их объявляет ставящий камеру; зрение сюда не импортировать (нет torch)
-        _CAM_FOV, _CAM_Z = CARLA_FOV_DEG, CAM_Z_M
-        _BASE = CARLA_BASELINE_M
-
         eyes: list = []
 
-        def cam(kind, w, h, x=CAM_X_M, z=_CAM_Z, yaw=0.0, y=0.0, fov=_CAM_FOV):
-            cb = bp.find(kind)
-            cb.set_attribute("image_size_x", str(w))
-            cb.set_attribute("image_size_y", str(h))
-            cb.set_attribute("fov", str(fov))
+        def cam(y, yaw):
+            """Глаз — камера на кузове: вбок `y`, м, разворот `yaw`, град."""
+            cb = bp.find("sensor.camera.rgb")
+            cb.set_attribute("image_size_x", str(CAM_W_PX))
+            cb.set_attribute("image_size_y", str(CAM_H_PX))
+            cb.set_attribute("fov", str(CARLA_FOV_DEG))
             # без размытия движения: умолчание движка смазывает кадр на всяком повороте шеи
             cb.set_attribute("motion_blur_intensity", "0.0")
             # rigid: no nod against the body
-            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, y=y, z=z),
+            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=CAM_X_M, y=y, z=CAM_Z_M),
                                                       carla.Rotation(yaw=yaw)), attach_to=ego,
                                   attachment_type=carla.AttachmentType.Rigid)
             actors.append(a)
-            eyes.append((a, float(y), float(z), float(yaw)))   # шея вертит вокруг левого
+            eyes.append((a, float(y), CAM_Z_M, float(yaw)))   # шея вертит вокруг левого
             q: "queue.Queue" = queue.Queue()
             a.listen(q.put)
             return q
 
-        q_rgb = cam("sensor.camera.rgb", W, H, yaw=-CARLA_TOE_DEG)
-        q_rgb_r = cam("sensor.camera.rgb", W, H, y=_BASE, yaw=CARLA_TOE_DEG)
+        q_rgb = cam(0.0, -CARLA_TOE_DEG)
+        q_rgb_r = cam(CARLA_BASELINE_M, CARLA_TOE_DEG)
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
         actors.append(col); col.listen(hits.put)
@@ -279,8 +280,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         #   полуширина; зад и перёд кузова от глаз, м; руки — на руле и педали, когда ведёт своя команда)
         _bb = ego.bounding_box
         rear_x = float(_bb.location.x) - float(_bb.extent.x)   # зад кузова, м от корня
-        ring.init_header({"fov_deg": _CAM_FOV,
-                          "eye_h": float(_CAM_Z) - (float(_bb.location.z) - float(_bb.extent.z)),
+        ring.init_header({"fov_deg": CARLA_FOV_DEG,
+                          "eye_h": CAM_Z_M - (float(_bb.location.z) - float(_bb.extent.z)),
                           "baseline": CARLA_BASELINE_M, "toe": CARLA_TOE_DEG, "pivot": CARLA_PIVOT_M,
                           "otolith": CARLA_OTOLITH_M,
                           "half": float(_bb.extent.y), "rear": CAM_X_M - rear_x,
@@ -311,7 +312,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # движок рисует прошлый тик (CARLA #9898) — кадр несёт мету прошлого тика
         _meta_prev, _sim_prev = None, 0.0
         head = Head()
-        back = False
         hb_grace = time.time() + 30.0
         last_hit_t = -9.0
         engaged, still_s = not _autopilot, 0.0          # своя нога ведёт с первого тика
@@ -369,7 +369,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             rgb = q_rgb.get(timeout=2.0)
             while rgb.frame < f_tick:                  # кадр тика — по его номеру; запоздавший кадр прогрева — мимо
                 rgb = q_rgb.get(timeout=2.0)
-            retina = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)     # `PLANES`
+            retina = np.frombuffer(rgb.raw_data, np.uint8).reshape(CAM_H_PX, CAM_W_PX, 4)     # `PLANES`
             kinds = 0
             contact = False
             while not hits.empty():
@@ -423,7 +423,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 _rr = q_rgb_r.get(timeout=2.0)
                 while _rr.frame < rgb.frame:
                     _rr = q_rgb_r.get(timeout=2.0)
-                _rt = np.frombuffer(_rr.raw_data, np.uint8).reshape(H, W, 4)
+                _rt = np.frombuffer(_rr.raw_data, np.uint8).reshape(CAM_H_PX, CAM_W_PX, 4)
                 ring.publish_pair(retina, _rt, ctr, _sim_shown)
                 pub = time.perf_counter()                    # час публикации — одни часы QPC с сервером (судье такта)
             except Exception:

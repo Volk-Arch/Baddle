@@ -46,15 +46,16 @@ ANAGRAMS = [("кот", "ток"), ("сон", "нос"), ("сок", "кос"), ("
 
 
 def _codes() -> list:
+    from memory.field import WORD
     _pin()
     rt = runtime()
     ear, bc = rt.ear, rt.substrate.belief_core
     sentences = ear.read(" ".join(CODE_WORDS))
-    words = [w for _s, ws in sentences for w in ws]
+    words = [w for ws in sentences for w in ws]
     codes = {w: _wave(rt, w) for w in words}
     codes = {w: c for w, c in codes.items() if c is not None}
-    first = {w: bc.hear(c, w) for w, c in codes.items()}
-    again = sum(1 for w, c in codes.items() if bc.hear(c, w) == first[w])
+    first = {w: bc.input(WORD, c, 0.0, 0.03, label=w) for w, c in codes.items()}
+    again = sum(1 for w, c in codes.items() if bc.input(WORD, c, 0.0, 0.03, label=w) == first[w])
     paths = len(set(first.values()))
     acc = min(paths, again) / max(1, len(codes))
     keys = list(codes)
@@ -91,8 +92,8 @@ MEORI_Q = ("почему у меори бывает большой отлив", 
 
 
 def _forms() -> list:
-    from speech.conversation import read_into_field, recall_cue
-    from speech.language import wave_resonance_lines
+    from speech.conversation import read_into_field
+    from speech.language import recalled
     from speech.mouth import say_words
     _pin()
     rt = runtime()
@@ -118,8 +119,7 @@ def _forms() -> list:
         laid = read_into_field(rt, q, "user_message")
         rt.hear_out(laid["end"])
         with rt._core:
-            cue = recall_cue(laid["episodes"], rt.substrate.belief_core)
-            lines = [] if cue is None else wave_resonance_lines(cue, rt.substrate, exclude=laid["episodes"])
+            lines = recalled(rt.substrate, laid["episodes"])
         hit = any("отлив" in str(ln).lower() for ln in lines)
         out.append(Bar(f"формы ⓒ: «{q}»", ("ДА: " if hit else "нет: ") + " | ".join(str(ln)[:70] for ln in lines),
                        "", None))

@@ -5,12 +5,10 @@
 """
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from house.device import torch_device
-from house.laws import BODY_WINDOW_S, HALF_SATURATED, TWO_PI, TWO_SIGMA, Lived
+from house.laws import BODY_WINDOW_S, HALF_SATURATED, TWO_PI, TWO_SIGMA, Lived, forget
 
 #: ГОЛОС ОСТАТКА (M-оценка Хьюбера, Huber 1964): дальше бара дома (в σ) остаток голосует своим краем, не величиной
 HUBER = TWO_SIGMA
@@ -30,7 +28,7 @@ def dist_cells() -> np.ndarray:
 
 class Precision:
     """ТОЧНОСТЬ СВИДЕТЕЛЯ по кольцам сетчатки (клетки кольца — одного размера) — среднеквадратичный остаток земли от узора в
-    единице канала: суммы квадратов и счёт клеток, что забывают законом тела (`BODY_WINDOW_S`, как суммы мышцы); ∞ — не
+    единице канала: суммы квадратов и счёт клеток, что забывают законом тела (`forget`, как суммы мышцы); ∞ — не
     прожита (свидетель молчит). Через сон — счёт и сам разброс (не квадраты: связка держит шесть знаков), без возраста: сон
     не старит."""
 
@@ -46,7 +44,7 @@ class Precision:
 
     def live(self, ss, n, at: float) -> None:
         """Шаг: сумма квадратов остатка `ss` и счёт клеток `n` по кольцам (`cells_t`) на часах тела `at`."""
-        a = 1.0 if self._at is None else math.exp(-max(0.0, float(at) - self._at) / BODY_WINDOW_S)
+        a = forget(self._at, at)
         self._at = float(at)
         self._n = a * self._n + np.nan_to_num(np.asarray(n, dtype=float))
         self._ss = a * self._ss + np.nan_to_num(np.asarray(ss, dtype=float))
@@ -226,8 +224,7 @@ def cells_t(c, fine, q, mu, seen, disp, fuse, fz, flum, fseen, foe, g, a, R: int
     am = c.area64[:, None] * moves
     scene = torch.where(am.sum() > 0.0, (am * torch.clamp(torch.nan_to_num(q), min=0.0)).sum() / torch.clamp(am.sum(), min=1e-12),
                         torch.full_like(G, float("nan"))) / step_s
-    eyes = torch.isfinite(ed) & torch.isfinite(sd)
-    saw_ground = (eyes & (ed <= sd)) | (~eyes & torch.isfinite(eq) & torch.isfinite(sq) & (eq <= sq))
+    saw_ground = (judged & (ed <= sd)) | (~judged & torch.isfinite(eq) & torch.isfinite(sq) & (eq <= sq))
     whole, lx, lb, lr = ground_lines(fz, flum, fseen, fine, fx, fy, stood)
     par = fine.parent
 

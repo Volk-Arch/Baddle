@@ -54,8 +54,7 @@ class Recording:
         self.dir = os.path.join(_ROOT, "media", name)
         self.name = name
         self.frames = _Frames(os.path.join(self.dir, "frames.npy"))
-        rp = os.path.join(self.dir, "frames_right.npy")
-        self._rights = _Frames(rp) if os.path.exists(rp) else None
+        self._rights = _Frames(os.path.join(self.dir, "frames_right.npy"))     # вход глаза — пара: без правого записи нет
         # `optics.npy`: поле, град · toe, град · сдвиг чувств, тиков
         op = os.path.join(self.dir, "optics.npy")
         self._optics = tuple(float(v) for v in np.load(op)) if os.path.exists(op) else PAIR_0919
@@ -70,25 +69,20 @@ class Recording:
             self.poses = self.poses[np.maximum(np.arange(len(self.poses)) - lag, 0)]
         # высота глаза — анатомия: медиана своего столбца, раз (покадровая — уклон и подвеска, их несут гироскоп и вертикаль)
         eh = self.poses[:, _POSE_EYE_H]
-        eh = eh[eh > 0.1]
-        self._eye_h = float(np.median(eh)) if eh.size else None
+        self._eye_h = float(np.median(eh[eh > 0.1]))
         self.t = np.load(os.path.join(self.dir, "times.npy"))
         self.n = min([len(self.frames), len(self.poses), len(self.t)] + ([int(n)] if n else []))
 
     # ── второй глаз ─────────────────────────────────────────────────────────────────────────────
-    @property
-    def has_right(self) -> bool:
-        return self._rights is not None
-
-    def right(self, i: int) -> "np.ndarray | None":
-        return None if self._rights is None else np.asarray(self._rights[int(i)])
+    def right(self, i: int) -> np.ndarray:
+        """Правый кадр как снят: uint8, прочитан с диска."""
+        return np.asarray(self._rights[int(i)])
 
     @property
     def law(self) -> dict:
-        """Закон источника: оптика записи ⊕ высота глаза записи (без столбца — объявление `carla_host`) ⊕ его объявления."""
-        from world.carla_host import CARLA_BASELINE_M, CARLA_OTOLITH_M, CARLA_PIVOT_M, EYE_H_M, G_MS2
-        law = {"fov_deg": self._optics[0], "toe": self._optics[1],
-               "eye_h": float(EYE_H_M) if self._eye_h is None else self._eye_h,
+        """Закон источника: оптика записи ⊕ высота глаза записи ⊕ объявления `carla_host`."""
+        from world.carla_host import CARLA_BASELINE_M, CARLA_OTOLITH_M, CARLA_PIVOT_M, G_MS2
+        law = {"fov_deg": self._optics[0], "toe": self._optics[1], "eye_h": self._eye_h,
                "baseline": float(CARLA_BASELINE_M), "gravity": float(G_MS2), "pivot": float(CARLA_PIVOT_M),
                "otolith": float(CARLA_OTOLITH_M)}
         if self._half is not None:
