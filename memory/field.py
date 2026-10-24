@@ -2,8 +2,8 @@
 СБОРКА (слово, имя, вещь, место, целое); её сумма — впитанное событиями, что оказались ею. Вход мира (`input`) — событие:
 тождество решает закон среды (L3: знакомость — доля, припомнилась — отклик над шансом ⊕ аттрактор достроился с контекстом),
 место приносит своё тождество ключом (клетка узнаёт вид своими афферентами). Новая сборка помечена и падает, пока её не
-захватит второй вход (Frey & Morris 1997); вид — всегда новое событие, сборка-ребёнок ближайшей известной; кончился вход и
-ведущая припомнилась — ребёнок вливается в неё, его ключ говорит её именем.
+захватит другой вход (Frey & Morris 1997); вид — всегда новое событие, сборка-ребёнок: пока он длится, ребёнок и известные
+соперничают за него в присутствии, и каждая впитывает вид долей времени, что держала его (L2, L9) — слияний нет.
 """
 from __future__ import annotations
 
@@ -17,13 +17,15 @@ from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, LADDER, NAME, OTHER, PLAC
                          grain_of)
 
 #: состояние строки — вещественные · комплексные (n) · матрицы строк
-_ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag", "last", "wt")
+_ROWS = ("x", "u", "h", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag", "last", "wt", "w")
 _WAVES = ("Z", "lex")
 _LINKS = ("E", "A", "C", "P")
 #: глубокие сосуды синапсов «раньше» и со-удержания (первый — сами E и A)
 _DEEP = ("Edeep", "Adeep")
+#: лестница самосвязи сборки — все сосуды (LADDER, строки); w — её чтение
+_BOND = "S"
 #: активность — гаснет при пробуждении; прочее — память
-_ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
+_ACTIVE = ("x", "u", "h", "f", "dep", "trace", "ctx", "ign", "pull")
 
 
 class BeliefCore(Core):
@@ -34,8 +36,8 @@ class BeliefCore(Core):
         self._key_at: list = []                                    # строка → ключ (None — свободна)
         self._free: list = []
         self._labels: dict[str, str] = {}
-        self._alias: dict[str, str] = {}                           # ключ влившейся сборки → ключ той, в которую влилась
         self.link: dict[str, tuple] = {}                           # сборка → (что её объясняет, доля)
+        self._held: dict = {}                                      # строка входа вида → время присутствия каждой строки за вход
         self._born = 0
         self._k = 0                                                # зёрен прожито
         self._src: list = []                                       # входы мира: [строка, начало, конец, волна | None]
@@ -53,18 +55,14 @@ class BeliefCore(Core):
         """ВХОД МИРА с `t0` до `t1` — одна запись органов (`wave` — фазы входа; None — волна сборки). НАЧАЛО входа (`onset`) —
         событие: ключ органа (`key`) — его тождество (место узнаёт вид раскладкой само; ключа ещё нет — сборка рождается под
         ним; новое место — `key` None); иначе тождество — законом среды (L3): слово — точным кодом, узнанное — та же сборка,
-        вид — всегда новое событие, сборка-ребёнок ближайшей известной. Начало вида кончает прежний вход вида: ведущая
-        припомнилась — прежний вливается в неё. Пока вход длится (не `onset`), он несёт вид, что предъявляет сейчас, и впитанное объясняется
-        снова каждый миг — узнают, подержав. `label` — сказанное о слове; `naming` — СОВМЕСТНОЕ ВНИМАНИЕ (Baldwin 1993; Yu &
+        вид — всегда новое событие, сборка-ребёнок ближайшей известной. Пока вход длится (не `onset`), он несёт вид, что
+        предъявляет сейчас; кто держит его в присутствии, тот и впитывает — узнают, подержав (L2, L9). `label` — сказанное о
+        слове; `naming` — СОВМЕСТНОЕ ВНИМАНИЕ (Baldwin 1993; Yu &
         Smith 2007): слово собеседника одним словом реплики, пока глаз ведёт вещь, ложится в её собственное имя. → сборка."""
         now = self._driving(area)
         if not onset and now is not None:
             k = now
-            if area == THING:
-                self._absorbed(k, False)
         else:
-            if area == THING and area in self._last and self._last[area] in self:
-                self._absorbed(self._last[area], True)
             if key is None and area != PLACE:
                 k = self._meet(area, wave, 0 if area == WORD else None, area != WORD)
             else:
@@ -132,30 +130,17 @@ class BeliefCore(Core):
         return Now(self)
 
     # ── законы входа ──
-    def _meet(self, area: int, phases, floor, live: bool) -> str:
-        """Начало входа объясняется (L3): припомнившийся точный код — та же сборка (захвачена); иначе — и всякий вид (`live`)
-        — новая, ребёнок ведущей своей долей. → сборка."""
-        lead, e, known = self.explain(area, phases, floor, live)
-        if lead is not None and known and not live:
+    def _meet(self, area: int, phases, floor, view: bool) -> str:
+        """Начало входа объясняется (L3): припомнившийся точный код — та же сборка (захвачена); иначе — и всякий вид (`view`)
+        — новая, ребёнок ведущей своей долей (знакомость из покоя; дальше связь ведёт время держания, L9). → сборка."""
+        lead, e, known = self.explain(area, phases, floor)
+        if lead is not None and known and not view:
             self.tag[self._r(lead)] = 0.0
             return lead
         key = self._recruit(_AREAS[area], phases)
         if lead is not None:
             self.link[key] = (lead, e)
         return key
-
-    def _absorbed(self, key, ended: bool) -> None:
-        """Впитанное сборкой `key` объясняется снова среди прочих (L3, в живую, без своего входа в контексте): связь «как
-        ведущая» и её доля; кончился вход и ведущая припомнилась — сборка вливается в неё (та же вещь)."""
-        k = self._key(key)
-        r = self._row[k]
-        cue = self.lex[r] if bool((self.lex[r].abs() > 0).any()) else self.Z[r]
-        lead, e, same = self.explain(int(self.area[r]), cue, None, True, (k,))
-        if lead is None:
-            return
-        self.link[k] = (lead, e)
-        if ended and same:
-            self._merge(r, self._r(lead))
 
     def _name(self, form: str, wave) -> None:
         """Совместное внимание: форма ложится в СОБСТВЕННОЕ имя вещи под глазом (имя, текущее по связи, — чтение рту, не
@@ -177,35 +162,6 @@ class BeliefCore(Core):
         self.C[r, m] += 1.0
         self.tag[r] = self.tag[m] = 0.0
         self._restructure()
-
-    def _merge(self, c: int, g: int) -> None:
-        """Сборка `c` вливается в `g`: сумма и вес — ей, синапсы — ей, держимое — большим из
-        двух, входы мира — ей; ключ `c` говорит её именем, объяснявшиеся `c` — объясняются ею."""
-        torch, _dev = torch_device()
-        kc, kg = self._key_at[c], self._key_at[g]
-        for M in (self.E, self.A, self.C):
-            M[g] += M[c]
-            M[:, g] += M[:, c]
-            M[g, g] = 0.0
-        for D in (self.Edeep, self.Adeep):
-            D[:, g] += D[:, c]
-            D[:, :, g] += D[:, :, c]
-            D[:, g, g] = 0.0
-        self.lex[g] += self.lex[c]
-        self.wt[g] += self.wt[c]
-        if float(self.wt[g]) > 0.0:
-            self.Z[g] = self.lex[g] / self.lex[g].abs().clamp_min(1e-12)
-        for name in _ACTIVE + ("last",):
-            t = getattr(self, name)
-            t[g] = torch.maximum(t[g], t[c])
-        self.tag[g] = 0.0
-        for s in self._src:
-            if s[0] == c:
-                s[0] = g
-        self.link = {k: ((kg if v[0] == kc else v[0]), v[1]) for k, v in self.link.items() if k != kc}
-        self._alias[kc] = kg
-        self._last = {a: (kg if k == kc else k) for a, k in self._last.items()}
-        self._release([c])
 
     def _sound(self, key: str, phases, t0: float, t1: float) -> None:
         """Вход мира сборки звучит с `t0` до `t1`: продолжение длит его и несёт вид, что он предъявляет сейчас; новый — новое
@@ -244,6 +200,7 @@ class BeliefCore(Core):
         new.update({name: torch.zeros((cap, self.n), dtype=torch.complex64, device=dev) for name in _WAVES})
         new.update({name: torch.zeros((cap, cap), dtype=torch.float32, device=dev) for name in _LINKS})
         new.update({name: torch.zeros((LADDER - 1, cap, cap), dtype=torch.float32, device=dev) for name in _DEEP})
+        new[_BOND] = torch.zeros((LADDER, cap), dtype=torch.float32, device=dev)
         new["area"] = torch.full((cap,), OTHER, dtype=torch.int64, device=dev)
         new["live"] = torch.zeros(cap, dtype=torch.bool, device=dev)
         for name, t in new.items():
@@ -253,6 +210,8 @@ class BeliefCore(Core):
                     t[:k, :k] = src
                 elif name in _DEEP:
                     t[:, :k, :k] = src
+                elif name == _BOND:
+                    t[:, :k] = src
                 else:
                     t[:k] = src
             setattr(self, name, t)
@@ -277,11 +236,7 @@ class BeliefCore(Core):
         return r
 
     def _key(self, key) -> str:
-        """Ключ сборки — влившаяся говорит именем той, в которую влилась."""
-        k = str(key)
-        while k in self._alias:
-            k = self._alias[k]
-        return k
+        return str(key)
 
     def _r(self, key) -> int:
         return self._row[self._key(key)]
@@ -306,6 +261,7 @@ class BeliefCore(Core):
         for name in _DEEP:
             getattr(self, name)[:, ix] = 0
             getattr(self, name)[:, :, ix] = 0
+        self.S[:, ix] = 0
         self.live[ix], self.area[ix] = False, OTHER
         gone = {}
         for r in rows:
@@ -319,7 +275,7 @@ class BeliefCore(Core):
             self.link = {k: (v if v[0] not in gone or gone[v[0]] is None else (gone[v[0]][0], v[1] * gone[v[0]][1]))
                          for k, v in self.link.items()}
         self.link = {k: v for k, v in self.link.items() if k in self._row and v[0] in self._row and v[0] != k}
-        self._alias = {k: v for k, v in self._alias.items() if self._key(v) in self._row}
+        self._held = {r: v for r, v in self._held.items() if r not in rows}
         self._last = {a: k for a, k in self._last.items() if k in self}
         self._restructure()
 
@@ -434,7 +390,6 @@ class BeliefCore(Core):
                "sums": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if np.any(lex[r])},
                "tagged": [key[r] for r in rows if tag[r] > 0],
                "labels": {k: v for k, v in self._labels.items() if k in self._row},
-               "aliases": dict(self._alias),
                "links": [[k, v[0], float(v[1])] for k, v in self.link.items()],
                "born": int(self._born)}
         for name, attr in self._MATS:
@@ -444,6 +399,8 @@ class BeliefCore(Core):
         for name, attr in self._VECS:
             v = getattr(self, attr).cpu().numpy()
             out[name] = {key[r]: (int(v[r]) if attr == "lvl" else float(v[r])) for r in rows if v[r] > 0}
+        S = self.S.cpu().numpy()
+        out["bond"] = {key[r]: np.round(S[:, r], 9).tolist() for r in rows if np.any(S[:, r])}
         out["deep"] = {}
         for attr in _DEEP:
             D = getattr(self, attr).cpu().numpy()
@@ -478,7 +435,9 @@ class BeliefCore(Core):
         for k in d["tagged"]:
             inst.tag[row[str(k)]] = 1.0
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
-        inst._alias = {str(k): str(v) for k, v in d["aliases"].items()}
+        for k, v in d["bond"].items():
+            inst.S[:, row[str(k)]] = torch.as_tensor(v, dtype=torch.float32, device=dev)
+        inst._bond()
         inst.link = {str(k): (str(lead), float(e)) for k, lead, e in d["links"]}
         inst._born = int(d["born"])
         inst._restructure()

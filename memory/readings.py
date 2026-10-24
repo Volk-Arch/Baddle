@@ -20,7 +20,7 @@ class Now:
 
     # ── держимое ──
     def key(self, key) -> "str | None":
-        """Живой ключ сборки (влившаяся — той, в которую влилась) | None — её нет."""
+        """Живой ключ сборки | None — её нет."""
         k = self.bc._key(key)
         return k if k in self.bc._row else None
 
