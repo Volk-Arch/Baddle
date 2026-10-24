@@ -17,15 +17,13 @@ from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, LADDER, NAME, OTHER, PLAC
                          grain_of)
 
 #: состояние строки — вещественные · комплексные (n) · матрицы строк
-_ROWS = ("x", "u", "h", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag", "last", "wt", "w")
+_ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag", "last", "wt")
 _WAVES = ("Z", "lex")
-_LINKS = ("E", "A", "C", "P")
-#: глубокие сосуды синапсов «раньше» и со-удержания (первый — сами E и A)
-_DEEP = ("Edeep", "Adeep")
-#: лестница самосвязи сборки — все сосуды (LADDER, строки); w — её чтение
-_BOND = "S"
+_LINKS = ("E", "A", "C", "K", "P", "Kc")
+#: глубокие сосуды синапсов «раньше», со-удержания и со-возбуждения (первый — сами E, A, K); Kc — связь в присутствии из K
+_DEEP = ("Edeep", "Adeep", "Kdeep")
 #: активность — гаснет при пробуждении; прочее — память
-_ACTIVE = ("x", "u", "h", "f", "dep", "trace", "ctx", "ign", "pull")
+_ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
 
 
 class BeliefCore(Core):
@@ -37,7 +35,6 @@ class BeliefCore(Core):
         self._free: list = []
         self._labels: dict[str, str] = {}
         self.link: dict[str, tuple] = {}                           # сборка → (что её объясняет, доля)
-        self._held: dict = {}                                      # строка входа вида → время присутствия каждой строки за вход
         self._born = 0
         self._k = 0                                                # зёрен прожито
         self._src: list = []                                       # входы мира: [строка, начало, конец, волна | None]
@@ -200,7 +197,6 @@ class BeliefCore(Core):
         new.update({name: torch.zeros((cap, self.n), dtype=torch.complex64, device=dev) for name in _WAVES})
         new.update({name: torch.zeros((cap, cap), dtype=torch.float32, device=dev) for name in _LINKS})
         new.update({name: torch.zeros((LADDER - 1, cap, cap), dtype=torch.float32, device=dev) for name in _DEEP})
-        new[_BOND] = torch.zeros((LADDER, cap), dtype=torch.float32, device=dev)
         new["area"] = torch.full((cap,), OTHER, dtype=torch.int64, device=dev)
         new["live"] = torch.zeros(cap, dtype=torch.bool, device=dev)
         for name, t in new.items():
@@ -210,8 +206,6 @@ class BeliefCore(Core):
                     t[:k, :k] = src
                 elif name in _DEEP:
                     t[:, :k, :k] = src
-                elif name == _BOND:
-                    t[:, :k] = src
                 else:
                     t[:k] = src
             setattr(self, name, t)
@@ -261,7 +255,6 @@ class BeliefCore(Core):
         for name in _DEEP:
             getattr(self, name)[:, ix] = 0
             getattr(self, name)[:, :, ix] = 0
-        self.S[:, ix] = 0
         self.live[ix], self.area[ix] = False, OTHER
         gone = {}
         for r in rows:
@@ -275,7 +268,6 @@ class BeliefCore(Core):
             self.link = {k: (v if v[0] not in gone or gone[v[0]] is None else (gone[v[0]][0], v[1] * gone[v[0]][1]))
                          for k, v in self.link.items()}
         self.link = {k: v for k, v in self.link.items() if k in self._row and v[0] in self._row and v[0] != k}
-        self._held = {r: v for r, v in self._held.items() if r not in rows}
         self._last = {a: k for a, k in self._last.items() if k in self}
         self._restructure()
 
@@ -378,7 +370,7 @@ class BeliefCore(Core):
         return self._k * GRAIN_S
 
     # ── связка ──
-    _MATS = (("edges", "E"), ("assoc", "A"), ("unfold", "C"))
+    _MATS = (("edges", "E"), ("assoc", "A"), ("unfold", "C"), ("coexcite", "K"))
     _VECS = (("floors", "lvl"), ("weights", "wt"), ("spans", "span"))
 
     def to_dict(self) -> dict:
@@ -395,17 +387,15 @@ class BeliefCore(Core):
         for name, attr in self._MATS:
             M = getattr(self, attr).cpu().numpy()
             out[name] = [[key[i], key[j], float(M[i, j])] for i, j in np.argwhere(M > 0)
-                         if i in keep and j in keep and (attr != "A" or i < j)]
+                         if i in keep and j in keep and (attr not in ("A", "K") or i <= j)]
         for name, attr in self._VECS:
             v = getattr(self, attr).cpu().numpy()
             out[name] = {key[r]: (int(v[r]) if attr == "lvl" else float(v[r])) for r in rows if v[r] > 0}
-        S = self.S.cpu().numpy()
-        out["bond"] = {key[r]: np.round(S[:, r], 9).tolist() for r in rows if np.any(S[:, r])}
         out["deep"] = {}
         for attr in _DEEP:
             D = getattr(self, attr).cpu().numpy()
             out["deep"][attr] = [[key[i], key[j], int(s), float(D[s, i, j])] for s, i, j in np.argwhere(D > 0)
-                                 if i in keep and j in keep and (attr != "Adeep" or i < j)]
+                                 if i in keep and j in keep and (attr not in ("Adeep", "Kdeep") or i <= j)]
         return out
 
     @classmethod
@@ -419,13 +409,13 @@ class BeliefCore(Core):
             M = getattr(inst, attr)
             for a, b, w in d[name]:
                 M[row[str(a)], row[str(b)]] = float(w)
-                if attr == "A":
+                if attr in ("A", "K"):
                     M[row[str(b)], row[str(a)]] = float(w)
         for attr in _DEEP:
             D = getattr(inst, attr)
             for a, b, s, w in d["deep"][attr]:
                 D[int(s), row[str(a)], row[str(b)]] = float(w)
-                if attr == "Adeep":
+                if attr in ("Adeep", "Kdeep"):
                     D[int(s), row[str(b)], row[str(a)]] = float(w)
         for name, attr in cls._VECS:
             for k, v in d[name].items():
@@ -435,8 +425,6 @@ class BeliefCore(Core):
         for k in d["tagged"]:
             inst.tag[row[str(k)]] = 1.0
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
-        for k, v in d["bond"].items():
-            inst.S[:, row[str(k)]] = torch.as_tensor(v, dtype=torch.float32, device=dev)
         inst._bond()
         inst.link = {str(k): (str(lead), float(e)) for k, lead, e in d["links"]}
         inst._born = int(d["born"])

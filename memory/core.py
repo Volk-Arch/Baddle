@@ -2,26 +2,31 @@
 прочее выведено»). Обоснования — `docs/wave-operations.ru.md`; состояние, записи органов и чтения — `memory/field.py`.
 
 СОБЫТИЕ — начало входа мира (взгляд, звучание слова, вид места, ключ целого). СБОРКА — строка поля: слово, имя, вещь, место,
-целое; её сумма — впитанное ею. Вид — всегда новое событие, сборка-ребёнок; пока он длится, его СОПЕРНИЧЕСТВО с известными
-идёт в самом присутствии поля (L2), и каждая присутствующая впитывает вид долей времени, которое держала его (L9): слияний
-нет, однократное — малая доля, повторённое копится; ребёнок, которого не захватил другой вход, падает.
+целое; её сумма — впитанное ею. Вид — всегда новое событие, сборка-ребёнок; его тождество — что он достроит сам из покоя
+(L3), а время его держания делит присутствие поля (L2): каждая, кого он объясняет, впитывает вид долей времени, которое
+держала его (L9) — слияний нет, однократное — малая доля, повторённое копится; ребёнок, которого не захватил другой вход,
+падает. ВЕЩЬ — СЕМЬЯ
+СЛЕДОВ: следы, что держали одни виды вместе, связывает со-возбуждение K (L9, L11) — встреча за встречей оно перерастает их
+перекрытие, и семья становится одним бассейном (сборки Хебба — Litwin-Kumar & Doiron 2014; прототип из примеров — Fontanari
+1990); родня вместе не держится и остаётся отдельной ямкой.
 ДВА ОТНОШЕНИЯ:
     раньше       E_ij — сборка i была контекстом, когда пришла j: порядок — направлением, смежность — силой (Kahana 1996;
                  Howard & Kahana 2002); интервала синапс не несёт — проведение короче зерна (Swadlow 1985)
-    объясняет    link — чьё присутствие за вход вида достроилось выше всех, кроме него самого, долей e — этим присутствием
-                 (выше ½ — припомнилась; сирот нет); C_fj — j часть целого f
+    объясняет    link — ведущая тождества вида из покоя (L3), долей e: 1 — припомнилась, иначе знакомость (сирот нет);
+                 C_fj — j часть целого f
 
 L1 волна      z = exp(iπ(1 + tanh(R·ê)))                                            R ~ N(0, 1) по сиду среды
-L2 присутствие b = Re⟨Z − ā, H⟩/n;  u ← u + ¼(b − f − h + w·a − G·a − u) ×12, мембрана несётся сквозь время;
-              a = [u > λ]·min(u, 1)  (LCA; G — перекрытия; новорождённая, не захваченная, не тормозит): w — самосвязь сборки
-              из воды её лестницы (L11; пишет время присутствия — рождение даёт w ≈ 0, держание — быстрый след, повтор и сон —
-              бассейн); h — быстрая адаптация держащей, h ← a за зерно:
-              держащая устаёт, подавленная всплывает — альтернатива перепроверяется ~15 раз в секунду (бинокулярное
-              соперничество: Laing & Chow 2002; Wilson 2003)
-L3 тождество  подсказка из покоя (точный код слова, ключ целого, всплывшее) — ведущая j* = argmax u; знакомость e = b_j*/b_сам(j*);
+L2 присутствие b = Re⟨Z − ā, H⟩/n;  u ← u + ¼(b − f + K̂·a − G·a − u) ×12, мембрана несётся сквозь время;
+              a = [u > λ]·min(u, 1)  (LCA; G — перекрытия; новорождённая, не захваченная, не тормозит): связь в присутствии —
+              выученное со-возбуждение минус перекрытие; K̂_ij = m_ij/(1 + Σ_j m_ij), m — вода лестницы K (L11): весь приём
+              сборки ниже единицы, диагональ — её самосвязь (рождение даёт ≈ 0, держание — быстрый след, повтор и сон —
+              бассейн); новорождённый ребёнок вида и известные держат вид вместе — альтернатива перепроверяется, не
+              гасится (⊗ быстрая адаптация держащей за зерно: чередования не дала, лишь вдвое срезала присутствие)
+L3 тождество  подсказка из покоя (точный код слова, ключ целого, всплывшее, вид) до неподвижной точки — ведущая j* = argmax u;
+              знакомость e = b_j*/b_сам(j*);
               припомнилась — отклик выше экстремума приманок N кодов (√(2 ln N)/√(2n), Gumbel 1958 — статистика, рукой) и
-              a_j* > ½. Вид тождества не решает — его делит присутствие во времени (L2, L9; Yonelinas 2002: знакомость —
-              градуированно, припоминание — доля держания)
+              a_j* > ½ (Yonelinas 2002: знакомость — градуированно, припоминание — бассейн достроился). Вид звучит своей
+              впитанной суммой, без самого ребёнка: держимое прежде не узнаёт; выжившие выше шанса — кого вид объясняет
 L4 подача     J = gate·(Pᵀ out⁻ + J0·(a − o⁺/x_min)⁺) — всякий синапс отдаёт через зерно (out⁻ — присутствие до зерна);
               out = x·ω(1 − κ)/Δ;  gate = (1 − x)(1 − r)·h·ω/(1 + давление сна)
               тело (a полов) тянет к СВОЕМУ уровню a·x_min — ошибка в своих единицах (Rao & Ballard 1999): долгая нагрузка
@@ -31,19 +36,23 @@ L5 поле       H′ = κH + g·Zᵀ(JΔ) + ξ√((1 − s)(1 − κ²)),  |H�
 L6 ресурс     r ← r + U·x(1 − r)·Δ/миг − r·Δ/τ_rec (депрессия);  f ← f·K^(Δ/миг) + (1 − K)·min(1, x + Cx)·Δ/миг (усталость)
 L7 следы      контекст c и членство m: событие ставит 1, тают окном своего этажа и этажа над ним, звучащее целое закрывает
 L8 рост       событие α = (1 − предсказание)·сила звука:  E₁ += c ⊗ α;  A₁ += звезда целого по m — в первый сосуд
-L9 сумма      S_j += x_j·z·Δ/τ,  wt_j += x_j·Δ/τ — вид, что вход предъявляет сейчас, впитывает КАЖДАЯ присутствующая его области
-              (инстар — Grossberg 1976; Földiák 1991), ребёнок вида — так же;  Z = ∠S на конце входа; впитавшая чужой
-              вход — захвачена (Frey & Morris 1997);  самосвязь: первый сосуд += x·Δ/τ (присутствие — со-активность своих)
+L9 сумма      S_j += x_j·z·Δ/τ,  wt_j += x_j·Δ/τ — вид, что вход предъявляет сейчас, впитывает КАЖДАЯ, кого он объясняет
+              (L3; инстар — Grossberg 1976; Földiák 1991), ребёнок вида — так же;  Z = ∠S на конце входа; впитавшая чужой
+              вид захвачена, если вид не припомнился: неузнанное — новый эпизод, узнанное обновляет свою вещь (метка и
+              захват — Frey & Morris 1997; по новизне — Lisman & Grace 2005);  со-возбуждение: K₁ += (x∘e)(x∘e)ᵀ·Δ/миг —
+              миг полного совместного держания — одна запись (фасилитация насыщается за сотни мс — Mongillo, Barak &
+              Tsodyks 2008; глубина — медленная лестница), e — кого вид объясняет (Хебб: держали одно вместе; место и
+              соседи по месту вида не объясняют — их не связывает)
 L10 зажигание порог пересечён не входом мира: подача ≥ 2σ — продолжает (через зажигания ≥ ½) или ведомо; иначе искра
 L11 синапс    ЛЕСТНИЦА СООБЩАЮЩИХСЯ СОСУДОВ (Benna & Fusi 2016): C_k du_k/dt = g_{k−1}(u_{k−1} − u_k) − g_k(u_k − u_{k+1}),
               u_{K+1} = 0;  C_k = 2^k,  g_k = 4^(−k)/τ₁ — ступень ×8 медленнее, забывание степенное (Wixted & Ebbesen 1991);
               видимый вес — первый сосуд; однократное стекает и выцветает, повторённое копится в глубине; сон — те же
-              часы для синапсов, и со-удержание, где воды меньше одной записи (ни разу не подкреплено), уходит; у каждой
-              сборки — своя лестница самосвязи, w = m/(1 + m), m = Σ C_k u_k: пишет её время присутствия, первый сосуд —
-              быстрый след на минуты, повторённое уходит в глубину
+              часы для синапсов, и со-удержание, где воды меньше одной записи (ни разу не подкреплено), уходит; со-возбуждение
+              K живёт на той же лестнице и сном не режется: первый сосуд — быстрый след на минуты, повторённое уходит в
+              глубину
 
-ВЗЯТО РУКАМИ (как HAND у goldlab — всё прочее выведено): τ = 1.5 с (фасилитация — Mongillo 2008) · зерно Δ = 30 мс (ухо;
-им же — время быстрой адаптации, полпериода чередования ~15 Гц) ·
+ВЗЯТО РУКАМИ (как HAND у goldlab — всё прочее выведено): τ = 1.5 с (фасилитация — Mongillo 2008) · зерно Δ = 30 мс (ухо) ·
+миг 0.2 с (дом; им же — запись со-возбуждения: миг полного совместного держания — одна запись) ·
 τ_rec = 0.8 с, U = ½ (депрессия — Tsodyks & Markram 1997) · мембрана 10 мс · n = 256 осцилляторов · λ = 2σ = 2/√(2n) (бар
 дома) · бассейн ½ · усталость K = 0.99 за миг 0.2 с (`FATIGUE_KEEP`, общий закон с телом) · лестница синапса: пять
 ступеней, первая — минута (посттетаническая потенциация — Zucker & Regehr 2002), ёмкость ×2 и проводимость ×¼ на ступень
@@ -132,20 +141,20 @@ class Core:
             self._ax = (m * stein(self.n / N, m.abs().pow(2).sum(1).clamp_min(1e-12))[:, None])[inv] * live[:, None]
         return self._ax
 
-    def _lca(self, b, G, lam, u, w, tag):
-        """LCA (Rozell et al. 2008): мембрана тянется к отклику ⊕ своей самосвязи за вычетом торможения выживших по их
-        перекрытию (Дейл); новорождённая, ещё не захваченная сборка (`tag`) не тормозит — у лабильного следа своих связей
-        торможения ещё нет (Vogels et al. 2011)."""
+    def _lca(self, b, G, lam, u, K, tag):
+        """LCA (Rozell et al. 2008): мембрана тянется к отклику ⊕ выученному со-возбуждению своей семьи (`K`, диагональ —
+        самосвязь) за вычетом торможения выживших по их перекрытию (Дейл); новорождённая, ещё не захваченная сборка (`tag`)
+        не тормозит — у лабильного следа своих связей торможения ещё нет (Vogels et al. 2011)."""
         torch, _dev = torch_device()
         a = torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u))
         for _ in range(_M_STEPS):
-            u = u + 0.25 * ((b + w * a - G @ (a * (1.0 - tag))) - u)
+            u = u + 0.25 * ((b + K @ a - G @ (a * (1.0 - tag))) - u)
             a = torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u))
         return u, a
 
     def _settle(self, rows, c):
-        """Подсказка `c` звучит популяции `rows` из покоя (точный код, ключ, всплывшее). → (выжившие, отклик, мембрана,
-        присутствие)."""
+        """Подсказка `c` звучит популяции `rows` из покоя (точный код, ключ, всплывшее, вид) до неподвижной точки аттрактора —
+        не дольше окна поля τ (дольше подсказка не держится). → (выжившие, отклик, мембрана, присутствие)."""
         torch, _dev = torch_device()
         Zc = self.Z[rows] - self._axes()[rows]
         b = (Zc.conj() @ c).real / self.n
@@ -156,40 +165,54 @@ class Core:
             return rows, b, b, b
         G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0)
         G.fill_diagonal_(0.0)
-        u, a = self._lca(b, G, lam, torch.zeros_like(b), self.w[rows], self.tag[rows])
-        return rows, b, u, a
+        bh, Gh = b.double().cpu().numpy(), G.double().cpu().numpy()      # малое выжившее — на хосте: шаг без синхронизации
+        Kh, th = self.Kc[rows][:, rows].double().cpu().numpy(), self.tag[rows].double().cpu().numpy()
+        u, a = np.zeros_like(bh), np.zeros_like(bh)
+        for _ in range(int(round(TAU_S / GRAIN_S)) * _M_STEPS):
+            u = u + 0.25 * ((bh + Kh @ a - Gh @ (a * (1.0 - th))) - u)
+            a1 = np.where(u > lam, np.minimum(u, 1.0), 0.0)
+            if np.abs(a1 - a).max() < self.x_min * GRAIN_S * 0.25:
+                a = a1
+                break
+            a = a1
+        return rows, b, torch.as_tensor(u, dtype=b.dtype, device=b.device), torch.as_tensor(a, dtype=b.dtype, device=b.device)
 
     def _presence(self, H):
         """ПРИСУТСТВИЕ (L2) — разреженное объяснение волны поля сборками своего этажа: мембрана несётся сквозь время, держащая
-        устаёт быстро (h) и медленно (f), самосвязь — из глубоких сосудов (w). Вход вида держит в поле свою волну — ребёнок
-        и известные соперничают за неё во времени."""
+        устаёт (f), семья возбуждает своих (K̂). Вход вида держит в поле свою волну — ребёнок и известные соперничают за неё
+        во времени."""
         torch, _dev = torch_device()
         geo = self._geo
         lam = torch.clamp(TWO_SIGMA * H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0))), min=self.x_min)
-        u, a = self._lca((geo.Zc.conj() @ H).real / self.n - self.f - self.h, geo.G, lam, self.u, self.w, self.tag)
+        u, a = self._lca((geo.Zc.conj() @ H).real / self.n - self.f, geo.G, lam, self.u, self.Kc, self.tag)
         self.u.copy_(u * geo.live)
         return a * geo.live
 
     # ── L3 тождество ──
-    def explain(self, area: int, cue, floor: "int | None" = None) -> tuple:
-        """ПОДСКАЗКА ИЗ ПОКОЯ (L3): ведущая — по мембране — объясняет её всегда («примерно знаю, что это») ЗНАКОМОСТЬЮ e —
-        долей отклика самой сборки (периринальная); ПРИПОМНИЛАСЬ — отклик выше экстремума приманок N кодов (Gumbel) и её
-        аттрактор (с самосвязью) достроился, a > ½; доля такой — 1. Точный код звучит из покоя (дверь кладёт слово раньше
-        звука). Только чтение. → (ведущая | None, доля, припомнилась ли)."""
-        pop = self.live & (self.area == area)
-        if floor is not None:
-            pop &= self.lvl == float(floor)
-        pop = pop.nonzero().flatten()
+    def _identify(self, pop, cue) -> tuple:
+        """L3 над популяцией `pop` (строки): ведущая — по мембране — объясняет подсказку всегда («примерно знаю, что это»)
+        ЗНАКОМОСТЬЮ e — долей отклика самой сборки (периринальная); ПРИПОМНИЛАСЬ — её отклик выше экстремума приманок N
+        кодов (Gumbel) и её аттрактор (с семьёй) достроился, a > ½; доля такой — 1. → (выжившие выше шанса, ведущая | None,
+        доля, припомнилась ли)."""
         rows, b, u, a = self._settle(pop, self._cue(cue))
         if rows.numel() == 0:
-            return None, 0.0, False
+            return rows, None, 0.0, False
         j = int(u.argmax())
         r = int(rows[j])
         mine = float(((self.Z[r] - self._axes()[r]).conj() @ self.Z[r]).real) / self.n
         e = min(1.0, max(0.0, float(b[j]) / max(mine, 1e-12)))
         chance = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(max(2, int(pop.numel())))))) / float(np.sqrt(2.0 * self.n))
         same = float(b[j]) > chance and float(a[j]) > HALF_SATURATED
-        return self._key_at[r], (1.0 if same else e), same
+        return rows[(a > 0.0) & (b > chance)], r, (1.0 if same else e), same
+
+    def explain(self, area: int, cue, floor: "int | None" = None) -> tuple:
+        """ПОДСКАЗКА ИЗ ПОКОЯ (L3; `_identify`): точный код звучит из покоя (дверь кладёт слово раньше звука). Только чтение.
+        → (ведущая | None, доля, припомнилась ли)."""
+        pop = self.live & (self.area == area)
+        if floor is not None:
+            pop &= self.lvl == float(floor)
+        _rows, r, e, same = self._identify(pop.nonzero().flatten(), cue)
+        return (None, 0.0, False) if r is None else (self._key_at[r], e, same)
 
     # ── запросы подсказкой (L2, только чтение) ──
     def surfaced(self, cue, floor: int, besides=()) -> list:
@@ -226,12 +249,12 @@ class Core:
         room = self.n * (1.0 - keep * keep)                              # подача одной полной сборки, |H|²/n = 1
         J0 = self.x_min * (1.0 - keep) / GRAIN_S                          # отдача сборки на полу — полунасыщение накачки
         rec = float(np.exp(-GRAIN_S / TAU_REC_S))
-        adapt = float(np.exp(-1.0))                                       # адаптация живёт одно зерно
         moments = GRAIN_S / MOMENT_S
         zeros = lambda *s, dt=torch.float32: torch.zeros(s, dtype=dt, device=dev)  # noqa: E731
         a = SimpleNamespace(free=zeros(cap), aff=zeros(cap), aff_at=(), p=zeros(dt=torch.float64), rand=zeros(
             self.n, dt=torch.float64), k=zeros(), out=None, graph=None)
-        b = SimpleNamespace(H=torch.zeros_like(self.H), alpha=zeros(cap), xs=zeros(cap), out=None, graph=None)
+        b = SimpleNamespace(H=torch.zeros_like(self.H), alpha=zeros(cap), xs=zeros(cap), expl=zeros(cap), out=None,
+                            graph=None)
 
         def before(io):                                                   # L4, L5
             x0, geo = self.x.clone(), self._geo
@@ -266,8 +289,8 @@ class Core:
             u0 = self.u.clone()                                           # предсказание — мембрана до прихода
             x = self._presence(io.H)
             self.x.copy_(x)
-            self.h.copy_(self.h * adapt + x * (1.0 - adapt))              # быстрая адаптация: держащая устаёт за зерно
-            self.S[0].add_(x * (GRAIN_S / TAU_S))                          # самосвязь — со-активность своих, первый сосуд
+            held = x * io.expl                                            # со-возбуждение: держали один вид вместе (Хебб)
+            self.K.add_(torch.outer(held, held) * moments)
             geo = self._geo
             spent = (x + geo.V @ x).clamp(max=1.0)
             self.f.copy_((self.f * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
@@ -293,17 +316,37 @@ class Core:
 
         a.body, b.body = before, after
         capture(a, before, (self.P, self.pull))
-        capture(b, after, (self.H, self.u, self.x, self.h, self.S, self.f, self.dep, self.E, self.A, self.trace, self.ctx,
+        capture(b, after, (self.H, self.u, self.x, self.K, self.f, self.dep, self.E, self.A, self.trace, self.ctx,
                            self.ign, self.last, b.xs))
         return a, b
 
     # ── L9 сумма ──
-    def _instar(self, on, xs, grains: int) -> None:
+    def _explained(self, on) -> dict:
+        """ТОЖДЕСТВО ВИДА ИЗ ПОКОЯ (L3) — что достроит вид сам: его впитанная сумма (пока пуста — то, что он предъявляет)
+        звучит своей популяции из покоя, без самого ребёнка (он объяснил бы свою подсказку целиком); держимое прежде не узнаёт.
+        Выжившие выше шанса и ребёнок — кого вид объясняет. → {строка входа: (маска, ведущая | None, доля, припомнилась
+        ли)}."""
+        torch, _dev = torch_device()
+        out = {}
+        for r, _k0, _k1, zin in on:
+            if zin is None or int(self.area[r]) == WORD:
+                continue
+            pop = self.live & (self.area == self.area[r])
+            pop[r] = False
+            cue = self.lex[r] if bool((self.lex[r].abs() > 0).any()) else zin
+            rows, lead, e, same = self._identify(pop.nonzero().flatten(), cue)
+            mask = torch.zeros_like(self.live)
+            mask[rows] = True
+            mask[r] = True
+            out[r] = (mask, lead, e, same)
+        return out
+
+    def _instar(self, on, xs, seen: dict) -> None:
         """L9 — сумма впитывает во времени: вид, что вход предъявляет сейчас, весом присутствия × Δ/τ. Вид (вход, что всегда
-        новое событие) впитывает КАЖДАЯ, кого он объясняет, — долей времени, что держала его; ведущая связи ребёнка — чьё
-        присутствие за вход достроилось выше всех, кроме него, её доля — это присутствие (аттрактор достроился — выше ½, как у
-        всякой подсказки, L3); впитавшая чужой вид захвачена.
-        Слово впитывает лишь свой звук. Волны — углы сумм на конце входа. Вход своей волной (место) суммы не копит."""
+        новое событие) впитывает КАЖДАЯ, кого он объясняет (`seen`: тождество из покоя), — долей времени, что держала его;
+        связь ребёнка — ведущая этого тождества и её доля; помеченная, впитавшая чужой вид, захвачена, лишь если вид не
+        припомнился (новизна). Слово впитывает лишь свой звук. Волны — углы сумм на конце входа. Вход своей волной (место)
+        суммы не копит."""
         torch, _dev = torch_device()
         ended = False
         for r, _k0, k1, zin in on:
@@ -314,27 +357,20 @@ class Core:
             if area == WORD:
                 w = torch.zeros_like(xs)
                 w[r] = xs[r]
-            else:                                                         # впитывает тот, кого вид объясняет: отклик над полом
-                ax = self._axes()
-                b = ((self.Z - ax).conj() @ (zin - ax[r])).real / self.n
-                lam = max(TWO_SIGMA / float(np.sqrt(2.0 * self.n)), self.x_min)
-                w = xs * (self.live & (self.area == area) & (b > lam)).to(xs.dtype)
+            else:
+                w = xs * seen[r][0].to(xs.dtype)
             w = w * (GRAIN_S / TAU_S)
             self.lex += w.to(self.lex.dtype)[:, None] * zin[None, :]
             self.wt += w
             if area == WORD:
                 continue
-            others = (w > 0.0) & self.live
-            others[r] = False
-            self.tag[others] = 0.0
-            peak = self._held[r] if r in self._held and self._held[r].shape == w.shape else torch.zeros_like(w)
-            peak = torch.maximum(peak, (w > 0.0).to(xs.dtype) * xs / max(1, grains))
-            self._held[r] = peak
-            rest = peak.clone()
-            rest[r] = 0.0
-            if float(rest.max()) > 0.0:
-                j = int(rest.argmax())
-                self.link[self._key_at[r]] = (self._key_at[j], min(1.0, float(rest[j])))
+            _mask, lead, e, same = seen[r]
+            if lead is not None:
+                self.link[self._key_at[r]] = (self._key_at[lead], e)
+            if not same:                                                  # вид не припомнился — эпизод: захват
+                others = (w > 0.0) & self.live
+                others[r] = False
+                self.tag[others] = 0.0
         if ended:
             has = self.live & (self.wt > 0.0)
             z = self.lex / self.lex.abs().clamp_min(1e-12)
@@ -384,6 +420,10 @@ class Core:
                 before.aff.copy_(torch.from_numpy(v))
                 before.aff_at = held
             before.free.copy_(free)
+            seen = self._explained(on)
+            after.expl.zero_()
+            for m, _lead, _e, _same in seen.values():
+                after.expl.copy_(torch.maximum(after.expl, m.to(after.expl.dtype)))
             after.xs.zero_()
             k_seg, lit = self._k, []
             for s in self._src:
@@ -402,13 +442,12 @@ class Core:
                 lit.append(replay(after).clone())
                 holds &= self.x > 0.0
             self._k = k_next
-            self._instar(on, after.xs, k_next - k_seg)
+            self._instar(on, after.xs, seen)
             codes = torch.stack(lit).cpu().numpy()                        # ключи — до того, как ушедшее уйдёт
             out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
                     for i, row in enumerate(codes)]
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]
-            self._held = {r: v for r, v in self._held.items() if any(s[0] == r for s in self._src)}
             self._aff = [s for s in self._aff if s[2] > self._k]
             if k_next in world:
                 self._sweep()
@@ -449,20 +488,19 @@ class Core:
         self.Adeep.mul_(kept[None])
 
     def _age(self, dt: float) -> None:
-        """Синапсы стареют за `dt` с: вес «раньше», со-удержания и самосвязи перетекает по лестнице сосудов (L11)."""
+        """Синапсы стареют за `dt` с: вес «раньше», со-удержания и со-возбуждения перетекает по лестнице сосудов (L11)."""
         torch, _dev = torch_device()
         phi = self._ladder(dt)
-        for M, deep in ((self.E, self.Edeep), (self.A, self.Adeep)):
+        for M, deep in ((self.E, self.Edeep), (self.A, self.Adeep), (self.K, self.Kdeep)):
             S = torch.tensordot(phi, torch.cat([M[None], deep]), dims=([1], [0]))
             M.copy_(S[0])
             deep.copy_(S[1:])
-        self.S.copy_(phi @ self.S)
         self._bond()
 
     def _bond(self) -> None:
-        """Самосвязь сборки — вода всей её лестницы: w = m/(1 + m), m = Σ C_k u_k (L11); первый сосуд — быстрый след
-        (минуты), глубина — повторённое."""
+        """Связь в присутствии из воды со-возбуждения (L2, L11): m = Σ C_k u_k по лестнице K; K̂_ij = m_ij/(1 + Σ_j m_ij) —
+        весь приём сборки ниже единицы (возбуждение семьи не разносит поле), диагональ — её самосвязь."""
         torch, _dev = torch_device()
-        C = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=self.S.dtype, device=self.S.device)
-        m = (C[:, None] * self.S).sum(0)
-        self.w.copy_(m / (1.0 + m))
+        C = torch.as_tensor(2.0 ** np.arange(1, LADDER), dtype=self.K.dtype, device=self.K.device)
+        m = self.K + torch.tensordot(C, self.Kdeep, dims=([0], [0]))
+        self.Kc.copy_(m / (1.0 + m.sum(1, keepdim=True)))
