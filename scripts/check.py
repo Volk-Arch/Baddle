@@ -19,7 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from checks import setup_path, table  # noqa: E402
 
-SECTIONS = ("organism", "determinism", "thought", "names", "ear", "static", "tracts")
+SECTIONS = ("organism", "determinism", "thought", "names", "vision", "ear", "static", "tracts")
 
 
 def main() -> int:
