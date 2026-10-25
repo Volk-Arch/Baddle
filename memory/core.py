@@ -18,9 +18,13 @@
 L1 волна      z = exp(iπ(1 + tanh(R·ê)))                                            R ~ N(0, 1) по сиду среды
 L2 присутствие b = Re⟨Z − ā, H⟩/n;  u ← u + ¼(b − f + K̂·a − G·a − u) ×12, мембрана несётся сквозь время;
               a = [u > λ]·min(u, 1)  (LCA; G — перекрытия; новорождённая, не захваченная, не тормозит): связь в присутствии —
-              выученное со-возбуждение минус перекрытие; K̂_ij = m_ij/(1 + Σ_j m_ij), m — вода лестницы K (L11): весь приём
-              сборки ниже единицы, диагональ — её самосвязь (рождение даёт ≈ 0, держание — быстрый след, повтор и сон —
-              бассейн); новорождённый ребёнок вида и известные держат вид вместе — альтернатива перепроверяется, не
+              выученное со-возбуждение минус перекрытие; K̂_ij = g_i·m_ij/(1 + Σ_j m_ij) по своей области, m — вода лестницы
+              K (L11): весь приём сборки не выше 1 − 2·шанс её популяции (достраивание одной требует b ≥ (1 − Σ K̂)/2 —
+              сила не достраивает того, что ниже экстремума приманок), диагональ — её самосвязь (рождение даёт ≈ 0, держание — быстрый след,
+              повтор и сон — бассейн); СИЛА — ПРИОР «ГДЕ БЫВАЛА»: g_i = cos(m_i, t) — вода i с клетками места против следа
+              клеток сейчас (временной контекст — Howard & Kahana 2002: клетки мостят улицу, их коды — новизна, «здесь»
+              несёт след); следа места нет — 1: в своём месте вещь достраивается своей силой, похожая в чужом — лишь
+              совпадением; соседей по месту ничто не возбуждает (вещь × контекст — Diana, Yonelinas & Ranganath 2007); новорождённый ребёнок вида и известные держат вид вместе — альтернатива перепроверяется, не
               гасится (⊗ быстрая адаптация держащей за зерно: чередования не дала, лишь вдвое срезала присутствие)
 L3 тождество  подсказка из покоя (точный код слова, ключ целого, всплывшее, вид) до неподвижной точки — ведущая j* = argmax u;
               знакомость e = b_j*/b_сам(j*);
@@ -41,8 +45,9 @@ L9 сумма      S_j += x_j·z·Δ/τ,  wt_j += x_j·Δ/τ — вид, что 
               вид захвачена, если вид не припомнился: неузнанное — новый эпизод, узнанное обновляет свою вещь (метка и
               захват — Frey & Morris 1997; по новизне — Lisman & Grace 2005);  со-возбуждение: K₁ += (x∘e)(x∘e)ᵀ·Δ/миг —
               миг полного совместного держания — одна запись (фасилитация насыщается за сотни мс — Mongillo, Barak &
-              Tsodyks 2008; глубина — медленная лестница), e — кого вид объясняет (Хебб: держали одно вместе; место и
-              соседи по месту вида не объясняют — их не связывает)
+              Tsodyks 2008; глубина — медленная лестница), e — кого вид объясняет (Хебб: держали одно вместе; соседи по
+              месту вида не объясняют — их не связывает); и с контекстом: K₁ += ((x∘e)(t∘p)ᵀ + (t∘p)(x∘e)ᵀ)·Δ/миг, t∘p —
+              след клеток места в тот же миг; своей самосвязи контекст не пишет
 L10 зажигание порог пересечён не входом мира: подача ≥ 2σ — продолжает (через зажигания ≥ ½) или ведомо; иначе искра
 L11 синапс    ЛЕСТНИЦА СООБЩАЮЩИХСЯ СОСУДОВ (Benna & Fusi 2016): C_k du_k/dt = g_{k−1}(u_{k−1} − u_k) − g_k(u_k − u_{k+1}),
               u_{K+1} = 0;  C_k = 2^k,  g_k = 4^(−k)/τ₁ — ступень ×8 медленнее, забывание степенное (Wixted & Ebbesen 1991);
@@ -166,7 +171,7 @@ class Core:
         G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0)
         G.fill_diagonal_(0.0)
         bh, Gh = b.double().cpu().numpy(), G.double().cpu().numpy()      # малое выжившее — на хосте: шаг без синхронизации
-        Kh, th = self.Kc[rows][:, rows].double().cpu().numpy(), self.tag[rows].double().cpu().numpy()
+        Kh, th = self.Kg[rows][:, rows].double().cpu().numpy(), self.tag[rows].double().cpu().numpy()
         u, a = np.zeros_like(bh), np.zeros_like(bh)
         for _ in range(int(round(TAU_S / GRAIN_S)) * _M_STEPS):
             u = u + 0.25 * ((bh + Kh @ a - Gh @ (a * (1.0 - th))) - u)
@@ -179,12 +184,12 @@ class Core:
 
     def _presence(self, H):
         """ПРИСУТСТВИЕ (L2) — разреженное объяснение волны поля сборками своего этажа: мембрана несётся сквозь время, держащая
-        устаёт (f), семья возбуждает своих (K̂). Вход вида держит в поле свою волну — ребёнок и известные соперничают за неё
-        во времени."""
+        устаёт (f), семья возбуждает своих (K̂, сила — в своём контексте). Вход вида держит в поле свою волну — ребёнок и
+        известные соперничают за неё во времени."""
         torch, _dev = torch_device()
         geo = self._geo
         lam = torch.clamp(TWO_SIGMA * H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0))), min=self.x_min)
-        u, a = self._lca((geo.Zc.conj() @ H).real / self.n - self.f, geo.G, lam, self.u, self.Kc, self.tag)
+        u, a = self._lca((geo.Zc.conj() @ H).real / self.n - self.f, geo.G, lam, self.u, self.Kg, self.tag)
         self.u.copy_(u * geo.live)
         return a * geo.live
 
@@ -289,8 +294,8 @@ class Core:
             u0 = self.u.clone()                                           # предсказание — мембрана до прихода
             x = self._presence(io.H)
             self.x.copy_(x)
-            held = x * io.expl                                            # со-возбуждение: держали один вид вместе (Хебб)
-            self.K.add_(torch.outer(held, held) * moments)
+            held, around = x * io.expl, self.trace * self._geo.place            # со-возбуждение: держали один вид вместе (Хебб)
+            self.K.add_((torch.outer(held, held) + torch.outer(held, around) + torch.outer(around, held)) * moments)
             geo = self._geo
             spent = (x + geo.V @ x).clamp(max=1.0)
             self.f.copy_((self.f * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
@@ -420,6 +425,7 @@ class Core:
                 before.aff.copy_(torch.from_numpy(v))
                 before.aff_at = held
             before.free.copy_(free)
+            self._gate()
             seen = self._explained(on)
             after.expl.zero_()
             for m, _lead, _e, _same in seen.values():
@@ -498,9 +504,33 @@ class Core:
         self._bond()
 
     def _bond(self) -> None:
-        """Связь в присутствии из воды со-возбуждения (L2, L11): m = Σ C_k u_k по лестнице K; K̂_ij = m_ij/(1 + Σ_j m_ij) —
-        весь приём сборки ниже единицы (возбуждение семьи не разносит поле), диагональ — её самосвязь."""
+        """Связь в присутствии из воды со-возбуждения (L2, L11): m = Σ C_k u_k по лестнице K; по своей области
+        K̂_ij = m_ij/(1 + Σ_j m_ij) — весь приём сборки ниже единицы (возбуждение семьи не разносит поле), диагональ — её
+        самосвязь; перекрёстная вода (с другими областями) — где сборка бывала."""
         torch, _dev = torch_device()
         C = torch.as_tensor(2.0 ** np.arange(1, LADDER), dtype=self.K.dtype, device=self.K.device)
         m = self.K + torch.tensordot(C, self.Kdeep, dims=([0], [0]))
-        self.Kc.copy_(m / (1.0 + m.sum(1, keepdim=True)))
+        own = (self.area[:, None] == self.area[None, :]).to(m.dtype)
+        mo = m * own
+        Kc = mo / (1.0 + mo.sum(1, keepdim=True))
+        pop = own @ self.live.to(m.dtype)                                 # популяция строки — её область
+        chance = torch.clamp(torch.sqrt(2.0 * torch.log(pop.clamp(min=2.0))), min=TWO_SIGMA) / float(np.sqrt(2.0 * self.n))
+        cap = (1.0 - 2.0 * chance).clamp(min=0.0)                          # сила не достраивает того, что ниже шанса
+        total = Kc.sum(1)
+        self.Kc.copy_(Kc * torch.where(total > cap, cap / total.clamp_min(1e-12), torch.ones_like(total))[:, None])
+        self.Km.copy_(m - mo)
+        self.Kg.copy_(self.Kc)
+
+    def _gate(self) -> None:
+        """СИЛА В СВОЁМ КОНТЕКСТЕ (L2): K̂ строки i — множителем g_i = cos(m_i, t): вода i с клетками места против следа клеток
+        сейчас (временной контекст — сходство контекстов без масштаба, Howard & Kahana 2002); следа места нет или воды с
+        местом нет — 1."""
+        torch, _dev = torch_device()
+        near = self.trace * self._geo.place
+        size = torch.linalg.vector_norm(self.Km, dim=1)
+        if not bool((near > 0.0).any()):
+            self.Kg.copy_(self.Kc)
+            return
+        g = torch.where(size > 0.0, (self.Km @ near) / (size * torch.linalg.vector_norm(near)).clamp_min(1e-12),
+                        torch.ones_like(size))
+        self.Kg.copy_(self.Kc * g.clamp(0.0, 1.0)[:, None])

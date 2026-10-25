@@ -19,8 +19,9 @@ from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, LADDER, NAME, OTHER, PLAC
 #: состояние строки — вещественные · комплексные (n) · матрицы строк
 _ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag", "last", "wt")
 _WAVES = ("Z", "lex")
-_LINKS = ("E", "A", "C", "K", "P", "Kc")
-#: глубокие сосуды синапсов «раньше», со-удержания и со-возбуждения (первый — сами E, A, K); Kc — связь в присутствии из K
+_LINKS = ("E", "A", "C", "K", "P", "Kc", "Km", "Kg")
+#: глубокие сосуды синапсов «раньше», со-удержания и со-возбуждения (первый — сами E, A, K); из воды K — связь в присутствии
+#:   своей области Kc, перекрёстная вода Km (где сборка бывала) и связь в нынешнем контексте Kg
 _DEEP = ("Edeep", "Adeep", "Kdeep")
 #: активность — гаснет при пробуждении; прочее — память
 _ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
@@ -306,6 +307,7 @@ class BeliefCore(Core):
         same.fill_diagonal_(0.0)
         own, above = self._windows()
         geo = dict(live=live, Zc=Zc, G=G, V=V, whole=whole, whole_n=whole.sum(0).clamp_min(1.0), same=same,
+                   place=live * (self.area == PLACE).to(live.dtype),
                    ckeep=torch.exp(-GRAIN_S / own), tkeep=torch.exp(-GRAIN_S / above))
         old = self._geo
         if old is None or any(getattr(old, k).shape != v.shape for k, v in geo.items()):
