@@ -410,6 +410,20 @@ class Names:
         B.append(Bar("   своё слово в стороне (в шаге учителя от якоря, вне линии)",
                      f"кадров {len(aside)} · {sum(rows[k][6] for k in aside):.1f} м", "", None))
 
+        def along_ray(k, X) -> bool:
+            """Глаз на луче называния X (в `NEAR_M` от линии, курс в `NEAR_RAD`), но дальше по нему, чем окно истины: та же
+            далёкая вещь дальше по линии взгляда — или уже другая; глубины у судьи нет (пере-рег. 10-27: печать, бар прежний)."""
+            A = anchors[X] if X in anchors else np.zeros((0, 5))
+            if not A.size:
+                return False
+            ux, uy = np.cos(A[:, 2]), np.sin(A[:, 2])
+            dx, dy = rows[k][2] - A[:, 0], rows[k][3] - A[:, 1]
+            db = np.abs((rows[k][4] - A[:, 2] + np.pi) % (2.0 * np.pi) - np.pi)
+            return bool(((np.abs(ux * dy - uy * dx) <= NEAR_M) & (dx * ux + dy * uy > NEAR_M) & (db <= NEAR_RAD)).any())
+        ray = [k for k in false if along_ray(k, rows[k][7])]
+        B.append(Bar("   из ложных — на луче называния дальше по нему (та же вещь? глубины у судьи нет)",
+                     f"кадров {len(ray)} · {sum(rows[k][6] for k in ray):.1f} м", "", None))
+
         def known(k) -> bool:
             r = rows[k]
             if not A0.size:
