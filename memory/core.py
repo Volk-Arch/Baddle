@@ -37,9 +37,13 @@ L3 тождество  подсказка из покоя (точный код �
               похожего дома текло по знакомости;
               ⊗ сверх экстремума — знакомость тогда не градуирована: своё на записи 18…24 м из 52…73);
               припомнилась — отклик выше экстремума приманок: m ⊕ √(2 ln N) разбросов тех же откликов (σ = 1.4826·MAD), не
-              ниже предела N случайных кодов √(2 ln N)/√(2n) (Gumbel 1958; Hampel 1974) — коды мира не случайны: похожий дом,
-              форма похожего слова отвечают выше случайного, — и
-              a_j* > ½ (Yonelinas 2002: знакомость — градуированно, припоминание — бассейн достроился). Вид звучит своей
+              ниже предела случайных кодов √(2 ln N)/√(2n) (Gumbel 1958; Hampel 1974); N — число НЕЗАВИСИМЫХ приманок,
+              (tr C)²/‖C‖² кодов популяции (коды мира не случайны: у слов ~16 из 178 — по числу строк экстремум перерастал и
+              точный код, 1.02 при b 0.98), — и
+              a_j* > ½ (Yonelinas 2002: знакомость — градуированно, припоминание — бассейн достроился), и КОНТЕКСТ ведущей
+              совпал, c_j* > ½ (вещь × контекст — Diana, Yonelinas & Ranganath 2007: c — то же сходство её воды с клетками
+              места со следом клеток сейчас, что и у силы; доля e — множителем c: похожее в чужом месте — лишь «похоже»;
+              у слова, у самого места и без следа места c = 1). Вид звучит своей
               впитанной суммой, без самого ребёнка: держимое прежде не узнаёт; выжившие выше шанса — кого вид объясняет
 L4 подача     J = gate·(Pᵀ out⁻ + J0·(a − o⁺/x_min)⁺) — всякий синапс отдаёт через зерно (out⁻ — присутствие до зерна);
               out = x·ω(1 − κ)/Δ;  gate = (1 − x)(1 − r)·h·ω/(1 + давление сна)
@@ -98,6 +102,15 @@ WORD, NAME, THING, CHUNK, BODY, PLACE, OTHER = range(7)
 def grain_of(t: float) -> int:
     """Час мира `t` → зерно, в котором он лежит."""
     return int(np.floor(float(t) / GRAIN_S + 1e-6))
+
+
+def _independent(Zc) -> float:
+    """Сколько независимых кодов в строках `Zc` (центрированные волны популяции): (tr C)²/‖C‖²_F, C — их перекрытия
+    (участие — participation ratio), через матрицу n×n."""
+    torch, _dev = torch_device()
+    M = Zc.conj().T @ Zc
+    tr = torch.diagonal(M).real.sum()
+    return float(tr * tr / (M.abs().pow(2).sum()).clamp_min(1e-30))
 
 
 def _row_median(S):
@@ -229,21 +242,23 @@ class Core:
         r = int(rows[j])
         mine = float(((self.Z[r] - self._axes()[r]).conj() @ self.Z[r]).real) / self.n
         usual, chance = self._lures(pop, c)
-        e = min(1.0, max(0.0, (float(b[j]) - usual) / max(mine - usual, 1e-12)))
-        same = float(b[j]) > chance and float(a[j]) > HALF_SATURATED
+        ctx = 1.0 if int(self.area[r]) == PLACE else float(self._context(rows[j:j + 1])[0])   # место — сам контекст
+        e = ctx * min(1.0, max(0.0, (float(b[j]) - usual) / max(mine - usual, 1e-12)))
+        same = float(b[j]) > chance and float(a[j]) > HALF_SATURATED and ctx > HALF_SATURATED
         return rows[(a > 0.0) & (b > chance)], r, (1.0 if same else e), same
 
     def _lures(self, pop, c) -> tuple:
         """ОТКЛИКИ ПРИМАНОК (L3): N откликов популяции `pop` на подсказку `c` — их медиана (обычный отклик: от неё мерится
         знакомость) и экстремум (Gumbel 1958: медиана ⊕ √(2 ln N) разбросов; разброс тот, что популяция даёт на самом деле,
         σ = 1.4826·MAD нормального — Hampel 1974; не ниже предела случайных кодов 1/√(2n)): у мира коды не случайны, и
-        отклик похожего — ещё не узнавание. → (медиана, экстремум)."""
-        N = int(pop.numel())
-        g = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(max(2, N)))))
+        отклик похожего — ещё не узнавание; приманок столько, сколько НЕЗАВИСИМЫХ кодов в популяции (`_independent`). →
+        (медиана, экстремум)."""
+        if int(pop.numel()) < 3:
+            return 0.0, max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(2.0)))) / float(np.sqrt(2.0 * self.n))
+        Zc = self.Z[pop] - self._axes()[pop]
+        g = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(max(2.0, _independent(Zc))))))
         bound = g / float(np.sqrt(2.0 * self.n))
-        if N < 3:
-            return 0.0, bound
-        b = ((self.Z[pop] - self._axes()[pop]).conj() @ c).real / self.n
+        b = (Zc.conj() @ c).real / self.n
         med = b.median()
         return float(med), max(bound, float(med + g * 1.4826 * (b - med).abs().median()))
 
@@ -550,9 +565,12 @@ class Core:
         own = (self.area[:, None] == self.area[None, :]).to(m.dtype)
         mo = m * own
         Kc = mo / (1.0 + mo.sum(1, keepdim=True))
-        pop = own @ self.live.to(m.dtype)                                 # популяция строки — её область
-        g = torch.clamp(torch.sqrt(2.0 * torch.log(pop.clamp(min=2.0))), min=TWO_SIGMA)
         Zc = (self.Z - self._axes()) * self.live.to(self.x.dtype)[:, None]
+        neff = torch.full_like(Kc[:, 0], 2.0)                              # независимых кодов в области строки (L3)
+        for ar in torch.unique(self.area[self.live]).tolist():
+            rows = self.live & (self.area == ar)
+            neff = torch.where(self.area == ar, torch.full_like(neff, max(2.0, _independent(Zc[rows]))), neff)
+        g = torch.clamp(torch.sqrt(2.0 * torch.log(neff)), min=TWO_SIGMA)
         mates = (own > 0.0) & self.live[:, None] & self.live[None, :]
         mates.fill_diagonal_(False)
         S = torch.where(mates, ((Zc.conj() @ Zc.T).real / self.n).to(m.dtype), torch.full_like(m, float("nan")))
@@ -565,16 +583,19 @@ class Core:
         self.Km.copy_(m - mo)
         self.Kg.copy_(self.Kc)
 
-    def _gate(self) -> None:
-        """СИЛА В СВОЁМ КОНТЕКСТЕ (L2): K̂ строки i — множителем g_i = cos(m_i, t): вода i с клетками места против следа клеток
-        сейчас (временной контекст — сходство контекстов без масштаба, Howard & Kahana 2002); следа места нет или воды с
-        местом нет — 1."""
+    def _context(self, rows):
+        """КОНТЕКСТ строк `rows` (L2, L3): c_i = cos(m_i, t) — вода i с клетками места против следа клеток сейчас
+        (временной контекст — сходство контекстов без масштаба, Howard & Kahana 2002); следа места нет или воды с местом нет —
+        1. → (k,) ∈ [0, 1]."""
         torch, _dev = torch_device()
-        near = self.trace * self._geo.place
-        size = torch.linalg.vector_norm(self.Km, dim=1)
+        near = self.trace * (self.live & (self.area == PLACE)).to(self.trace.dtype)     # след клеток места сейчас
+        Km = self.Km[rows]
+        size = torch.linalg.vector_norm(Km, dim=1)
         if not bool((near > 0.0).any()):
-            self.Kg.copy_(self.Kc)
-            return
-        g = torch.where(size > 0.0, (self.Km @ near) / (size * torch.linalg.vector_norm(near)).clamp_min(1e-12),
-                        torch.ones_like(size))
-        self.Kg.copy_(self.Kc * g.clamp(0.0, 1.0)[:, None])
+            return torch.ones_like(size)
+        return torch.where(size > 0.0, (Km @ near) / (size * torch.linalg.vector_norm(near)).clamp_min(1e-12),
+                           torch.ones_like(size)).clamp(0.0, 1.0)
+
+    def _gate(self) -> None:
+        """СИЛА В СВОЁМ КОНТЕКСТЕ (L2): K̂ строки i — множителем её контекста c_i (`_context`)."""
+        self.Kg.copy_(self.Kc * self._context(slice(None))[:, None])
