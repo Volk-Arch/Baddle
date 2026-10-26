@@ -15,20 +15,30 @@
     объясняет    link — ведущая тождества вида из покоя (L3), долей e: 1 — припомнилась, иначе знакомость (сирот нет);
                  C_fj — j часть целого f
 
-L1 волна      z = exp(iπ(1 + tanh(R·ê)))                                            R ~ N(0, 1) по сиду среды
+L1 волна      z = ∠(R̃·ê) — фаза осциллятора есть угол суперпозиции входа, пришедшего   R̃ ~ CN(0, 1) по сиду среды
+              по случайным весам с задержками: сходство кодов переходит в сходство фаз без насыщения (⊗ exp(iπ(1 + tanh(R·ê)))
+              до 10-26 — насыщение сводило крайние входы в одну фазу и сжимало сходство своего: на кодах вещей записи d′ 1.63
+              → 0.95 при n 256 и 1.04 при n 1024, суперпозиция — 1.52 при обоих; разводить похожее — органу чувства до
+              проекции, не полю)
 L2 присутствие b = Re⟨Z − ā, H⟩/n;  u ← u + ¼(b − f + K̂·a − G·a − u) ×12, мембрана несётся сквозь время;
               a = [u > λ]·min(u, 1)  (LCA; G — перекрытия; новорождённая, не захваченная, не тормозит): связь в присутствии —
               выученное со-возбуждение минус перекрытие; K̂_ij = g_i·m_ij/(1 + Σ_j m_ij) по своей области, m — вода лестницы
-              K (L11): весь приём сборки не выше 1 − 2·шанс её популяции (достраивание одной требует b ≥ (1 − Σ K̂)/2 —
-              сила не достраивает того, что ниже экстремума приманок), диагональ — её самосвязь (рождение даёт ≈ 0, держание — быстрый след,
+              K (L11): весь приём сборки не выше 1 − 2·шанс — экстремум откликов её популяции на ЕЁ код (медиана ⊕ √(2 ln N)
+              разбросов, как в L3; достраивание одной требует b ≥ (1 − Σ K̂)/2 — сила не достраивает того, что не выше
+              приманок: похожий дом отвечает выше случайного), диагональ — её самосвязь (рождение даёт ≈ 0, держание — быстрый след,
               повтор и сон — бассейн); СИЛА — ПРИОР «ГДЕ БЫВАЛА»: g_i = cos(m_i, t) — вода i с клетками места против следа
               клеток сейчас (временной контекст — Howard & Kahana 2002: клетки мостят улицу, их коды — новизна, «здесь»
               несёт след); следа места нет — 1: в своём месте вещь достраивается своей силой, похожая в чужом — лишь
               совпадением; соседей по месту ничто не возбуждает (вещь × контекст — Diana, Yonelinas & Ranganath 2007); новорождённый ребёнок вида и известные держат вид вместе — альтернатива перепроверяется, не
               гасится (⊗ быстрая адаптация держащей за зерно: чередования не дала, лишь вдвое срезала присутствие)
 L3 тождество  подсказка из покоя (точный код слова, ключ целого, всплывшее, вид) до неподвижной точки — ведущая j* = argmax u;
-              знакомость e = b_j*/b_сам(j*);
-              припомнилась — отклик выше экстремума приманок N кодов (√(2 ln N)/√(2n), Gumbel 1958 — статистика, рукой) и
+              знакомость e = (b_j* − m)/(b_сам(j*) − m), m — медиана откликов популяции на подсказку (обычный отклик: против
+              прожитого, как код периринальной; ⊗ b_j*/b_сам до 10-26 — при верной L1 обычное сходство мира шло в долю, и имя
+              похожего дома текло по знакомости;
+              ⊗ сверх экстремума — знакомость тогда не градуирована: своё на записи 18…24 м из 52…73);
+              припомнилась — отклик выше экстремума приманок: m ⊕ √(2 ln N) разбросов тех же откликов (σ = 1.4826·MAD), не
+              ниже предела N случайных кодов √(2 ln N)/√(2n) (Gumbel 1958; Hampel 1974) — коды мира не случайны: похожий дом,
+              форма похожего слова отвечают выше случайного, — и
               a_j* > ½ (Yonelinas 2002: знакомость — градуированно, припоминание — бассейн достроился). Вид звучит своей
               впитанной суммой, без самого ребёнка: держимое прежде не узнаёт; выжившие выше шанса — кого вид объясняет
 L4 подача     J = gate·(Pᵀ out⁻ + J0·(a − o⁺/x_min)⁺) — всякий синапс отдаёт через зерно (out⁻ — присутствие до зерна);
@@ -90,6 +100,14 @@ def grain_of(t: float) -> int:
     return int(np.floor(float(t) / GRAIN_S + 1e-6))
 
 
+def _row_median(S):
+    """Медиана каждой строки без nan (нижняя из двух средних) сортировкой — детерминированно; строка вся nan — nan."""
+    torch, _dev = torch_device()
+    n = (~torch.isnan(S)).sum(dim=1)
+    med = torch.sort(S, dim=1).values.gather(1, ((n - 1).clamp(min=0) // 2)[:, None])[:, 0]   # nan сортировка кладёт в конец
+    return torch.where(n > 0, med, torch.full_like(med, float("nan")))
+
+
 class Core:
     """Законы среды; состояние, записи и чтения — `memory/field.BeliefCore`."""
 
@@ -100,27 +118,31 @@ class Core:
                                device=dev)
 
     def prepare(self, size: int):
-        """Проекция входа ширины `size` по сиду среды (строить дорого — вне замка ядра)."""
+        """Проекция входа ширины `size` по сиду среды — комплексный вес (сила ⊕ задержка) каждого входа к каждому
+        осциллятору (строить дорого — вне замка ядра)."""
         key = (self.n, self._seed, int(size))
         if key not in _R:
-            R = np.random.default_rng(self._seed + 1).standard_normal((self.n, int(size))).astype(np.float32)
+            rng = np.random.default_rng(self._seed + 1)
+            shape = (self.n, int(size))
+            R = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(np.complex64)
             torch, dev = torch_device()
             _R[key] = torch.as_tensor(R, device=dev) if dev.type == "cuda" else R
         return _R[key]
 
     def project(self, e) -> np.ndarray:
-        """Вход → n фаз (случайная проекция в популяцию — Dasgupta, Stevens & Navlakha 2017)."""
+        """Вход → n фаз: фаза осциллятора — угол суперпозиции входа по случайным комплексным весам (случайная проекция в
+        популяцию — Dasgupta, Stevens & Navlakha 2017; L1)."""
         e = e.reshape(1, -1) if hasattr(e, "numel") else np.asarray(e, dtype=np.float32).reshape(1, -1)
         return self.project_rows(e)[0].cpu().numpy().astype(float)
 
     def project_rows(self, E):
-        """Входы строками (k, D) → фазы (k, n)."""
+        """Входы строками (k, D) → фазы (k, n) в [0, 2π)."""
         torch, _dev = torch_device()
         E = torch.as_tensor(E).float()
         E = E / torch.linalg.vector_norm(E, dim=1, keepdim=True).clamp_min(1e-9)
         R = self.prepare(E.shape[1])
         R = torch.as_tensor(R, device=E.device) if isinstance(R, np.ndarray) else R
-        return (torch.tanh(E.to(R.device) @ R.T) + 1.0) * float(np.pi)
+        return torch.remainder(torch.angle(E.to(R.device).to(R.dtype) @ R.T), TWO_PI)
 
     def _cue(self, cue):
         """Подсказка (волна или фазы) мощностью одной полной сборки, |c|²/n = 1."""
@@ -196,19 +218,34 @@ class Core:
     # ── L3 тождество ──
     def _identify(self, pop, cue) -> tuple:
         """L3 над популяцией `pop` (строки): ведущая — по мембране — объясняет подсказку всегда («примерно знаю, что это»)
-        ЗНАКОМОСТЬЮ e — долей отклика самой сборки (периринальная); ПРИПОМНИЛАСЬ — её отклик выше экстремума приманок N
-        кодов (Gumbel) и её аттрактор (с семьёй) достроился, a > ½; доля такой — 1. → (выжившие выше шанса, ведущая | None,
-        доля, припомнилась ли)."""
-        rows, b, u, a = self._settle(pop, self._cue(cue))
+        ЗНАКОМОСТЬЮ e — долей отклика самой сборки сверх обычного отклика популяции (периринальная); ПРИПОМНИЛАСЬ — её
+        отклик выше экстремума приманок (`_lures`) и её аттрактор (с семьёй) достроился, a > ½; доля такой — 1. → (выжившие
+        выше шанса, ведущая | None, доля, припомнилась ли)."""
+        c = self._cue(cue)
+        rows, b, u, a = self._settle(pop, c)
         if rows.numel() == 0:
             return rows, None, 0.0, False
         j = int(u.argmax())
         r = int(rows[j])
         mine = float(((self.Z[r] - self._axes()[r]).conj() @ self.Z[r]).real) / self.n
-        e = min(1.0, max(0.0, float(b[j]) / max(mine, 1e-12)))
-        chance = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(max(2, int(pop.numel())))))) / float(np.sqrt(2.0 * self.n))
+        usual, chance = self._lures(pop, c)
+        e = min(1.0, max(0.0, (float(b[j]) - usual) / max(mine - usual, 1e-12)))
         same = float(b[j]) > chance and float(a[j]) > HALF_SATURATED
         return rows[(a > 0.0) & (b > chance)], r, (1.0 if same else e), same
+
+    def _lures(self, pop, c) -> tuple:
+        """ОТКЛИКИ ПРИМАНОК (L3): N откликов популяции `pop` на подсказку `c` — их медиана (обычный отклик: от неё мерится
+        знакомость) и экстремум (Gumbel 1958: медиана ⊕ √(2 ln N) разбросов; разброс тот, что популяция даёт на самом деле,
+        σ = 1.4826·MAD нормального — Hampel 1974; не ниже предела случайных кодов 1/√(2n)): у мира коды не случайны, и
+        отклик похожего — ещё не узнавание. → (медиана, экстремум)."""
+        N = int(pop.numel())
+        g = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(max(2, N)))))
+        bound = g / float(np.sqrt(2.0 * self.n))
+        if N < 3:
+            return 0.0, bound
+        b = ((self.Z[pop] - self._axes()[pop]).conj() @ c).real / self.n
+        med = b.median()
+        return float(med), max(bound, float(med + g * 1.4826 * (b - med).abs().median()))
 
     def explain(self, area: int, cue, floor: "int | None" = None) -> tuple:
         """ПОДСКАЗКА ИЗ ПОКОЯ (L3; `_identify`): точный код звучит из покоя (дверь кладёт слово раньше звука). Только чтение.
@@ -514,8 +551,15 @@ class Core:
         mo = m * own
         Kc = mo / (1.0 + mo.sum(1, keepdim=True))
         pop = own @ self.live.to(m.dtype)                                 # популяция строки — её область
-        chance = torch.clamp(torch.sqrt(2.0 * torch.log(pop.clamp(min=2.0))), min=TWO_SIGMA) / float(np.sqrt(2.0 * self.n))
-        cap = (1.0 - 2.0 * chance).clamp(min=0.0)                          # сила не достраивает того, что ниже шанса
+        g = torch.clamp(torch.sqrt(2.0 * torch.log(pop.clamp(min=2.0))), min=TWO_SIGMA)
+        Zc = (self.Z - self._axes()) * self.live.to(self.x.dtype)[:, None]
+        mates = (own > 0.0) & self.live[:, None] & self.live[None, :]
+        mates.fill_diagonal_(False)
+        S = torch.where(mates, ((Zc.conj() @ Zc.T).real / self.n).to(m.dtype), torch.full_like(m, float("nan")))
+        med = _row_median(S)                                               # отклики популяции на код строки (L3)
+        spread = 1.4826 * _row_median((S - med[:, None]).abs())
+        chance = torch.maximum(g / float(np.sqrt(2.0 * self.n)), torch.nan_to_num(med + g * spread, nan=0.0))
+        cap = (1.0 - 2.0 * chance).clamp(min=0.0)                          # сила не достраивает того, что не выше приманок
         total = Kc.sum(1)
         self.Kc.copy_(Kc * torch.where(total > cap, cap / total.clamp_min(1e-12), torch.ones_like(total))[:, None])
         self.Km.copy_(m - mo)
