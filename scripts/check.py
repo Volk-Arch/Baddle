@@ -5,7 +5,8 @@ determinism — запись дважды в двух процессах с ра
 тишина, ёмкость, время не режется), ход мысли, тема, причина и следствие слова, мысль при пустом зрении · ear — слух от рта:
 волны слов, время их звука, словоформы · static — проводка, сигнатуры вызовов, мёртвые имена, пробы на снесённом · tracts —
 организм во всех трактах разом: проглоченное, умолчания, достигнутые строки.
-names — вещи и места в волнах без симулятора: куда скатывается встреча, называет ли рот своё (роадмап V · 10).
+names — вещи и места в волнах без симулятора: куда скатывается встреча, называет ли рот своё (роадмап V · 10) ·
+converge — сходится ли знание: шесть кругов мира имён с ночами, три особи — строение, согласие, ошибки по кругам.
 
 usage: python scripts/check.py [секция …]      (без аргументов — все; рот piper нужен thought и ear)
 """
@@ -19,7 +20,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from checks import setup_path, table  # noqa: E402
 
-SECTIONS = ("organism", "determinism", "thought", "names", "vision", "ear", "static", "tracts")
+SECTIONS = ("organism", "determinism", "thought", "names", "converge", "vision", "ear", "static", "tracts")
 
 
 def main() -> int:
