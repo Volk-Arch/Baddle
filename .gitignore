@@ -10,6 +10,7 @@ __pycache__/
 # checkins, patterns, plans, legacy state_graph/embeddings/archive,
 # roles/templates (copy of ship-defaults).
 data/
+goldlab/
 
 # Probe output beside the scripts — not source: the tsar run's live transcript, old g2p sound clips
 scripts/g2p_wavs/
