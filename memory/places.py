@@ -4,11 +4,17 @@
 3…10 · 10…20 · 20…40 · 40…80 м, `carla_live2048`) — дискретного места с границей в ней нет, клетки её мостят. Клетка
 отвечает виду СВОИМИ АФФЕРЕНТАМИ — раскладкой, на которой родилась (вход коры в гиппокамп прямо: Hartley et al. 2000;
 Bush et al. 2014), не фазой среды: 256 фаз съедают разницу соседей (раскладки клеток в 1.5 м расходятся на 0.02, шум
-проекции — 0.06; ведущий фазой среды верен в 75 % видов, раскладкой — в 96 %, `rejected.md`). Где тело — клетка, ответившая
-сильнее всех, если её ответ выступает из ряда ответов прочих (второй свидетель градуированного входа среды —
-`BeliefCore.recall`; Hampel 1974); клетка, рождённая за τ среды, — настоящее, не память (где тело только что было), и не
-отвечает, и ответ держится полем клетки — не ниже нижнего хвоста прожитого сходства видов через шаг; не узнана — новая
-клетка. «Где я» — клетка, которую прочёл последний вид; «что впереди» — куда ведёт «что за чем» клеток (предшествование
+проекции — 0.06; ведущий фазой среды верен в 75 % видов, раскладкой — в 96 %, `rejected.md`). Клетка дорожки
+НАПРАВЛЕННАЯ (McNaughton, Barnes & O'Keefe 1983; Muller et al. 1994): отвечает, лишь когда курс тела (интеграл своих
+каналов, `Body.heading`) — в полуширине настройки клеток направления головы от курса её рождения, cos Δ > ½ (Taube, Muller &
+Ranck 1990): похожая улица, пройденная поперёк или навстречу, — не она; курс живёт в системе тела — переякорения направления
+по виду (Knierim, Kudrimoti & McNaughton 1995) нет. Где тело — клетка своего курса, ответившая сильнее всех, если её ответ
+выступает из ряда ответов ВСЕХ прожитых мест (Hampel 1974; курс решает, кто отвечает, а не с кем сравнивать: ряд одного курса
+— одна улица, и лучшая из ряда не выступает) и держится полем клетки — не ниже нижнего хвоста прожитого сходства видов через
+шаг (⊗ 10-27, улица квартала настоящим глазом и запись: без курса противоположная сторона узнавалась за эту — 31 % узнаний
+дальше 20 м; пакет пути — якорь ⊕ его «что за чем» — запаздывал или обгонял тело: место записи 59…45 % при чужих 21…36 %;
+с курсом — запись 86 % · 4 %, улица 98 % в 3 м). Клетка, рождённая за τ среды, — настоящее, не память (где тело только что
+было), и не отвечает; не узнана — новая клетка. «Где я» — клетка, которую прочёл последний вид; «что впереди» — куда ведёт «что за чем» клеток (предшествование
 прожитого — Blum & Abbott 1996; Foster & Wilson 2007); вещь в месте — со-присутствие, поток, не ворота. Знакомость вида
 (парагиппокампальная кора, `memory/perirhinal`) — рту и «где я». Часы места — СВОИ: вид раз на высоту глаза хода
 (`Body.walked`; O'Keefe & Nadel 1978; Buzsáki 2002), стоя — нет; между видами вход клетки длится (тело всё ещё видит её
@@ -18,7 +24,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from house.laws import Lived, out_of_ordinary, unit
+from house.laws import HALF_SATURATED, Lived, out_of_ordinary, unit
 from memory.field import PLACE, TAU_S
 from memory.perirhinal import Familiarity
 
@@ -50,6 +56,7 @@ class PlaceFloor:
         self._walked = None                # высот глаза
         self._since = 0.0                  # ход от последнего вида, высот глаза
         self._here = None                  # клетка, которую прочёл последний вид, — где тело
+        self._course: dict = {}            # клетка → курс тела при её рождении, рад — клетка дорожки направленная
 
     @staticmethod
     def layout_width() -> int:
@@ -121,26 +128,27 @@ class PlaceFloor:
     def read(self, v, x) -> str:
         """ВИД МЕСТА (`v` — единичная раскладка, `x` — её код коры) читает популяция клеток их афферентами: ответ клетки —
         сходство вида с раскладкой, на которой она родилась; клетка, рождённая за τ среды (`TAU_S`), — где тело только что
-        было, не отвечает. Узнана — клетка, ответившая сильнее всех, если её ответ выступает из ряда ответов прочих
-        (`out_of_ordinary`) и держится её полем — не ниже нижнего хвоста прожитого сходства видов через шаг (поле клетки
-        накрывает соседние виды; улица — континуум, клетки её мостят); не узнана — новая клетка: её волна — проекция кода
-        коры (общее улицы её не несёт); клетка стоит с рождения — поле одним плато (BTSP — Bittner et al. 2017). Вид входит
-        в среду ключом клетки (`BeliefCore.input`; новая — без ключа, своей волной). → клетка,
-        где тело."""
+        было, не отвечает; отвечают лишь клетки своего курса (клетка дорожки направленная). Узнана клетка своего курса,
+        ответившая сильнее всех, если её ответ выступает из ряда ответов прочих прожитых мест (`out_of_ordinary`) и поле
+        её накрывает вид — ответ не ниже нижнего хвоста прожитого сходства видов через шаг (улица — континуум, клетки её
+        мостят). Новая клетка: её волна — проекция кода коры (общее улицы её не несёт); клетка стоит с рождения — поле одним плато
+        (BTSP — Bittner et al. 2017). Вид входит в среду ключом клетки (`BeliefCore.input`; новая — без ключа, своей
+        волной). → клетка, где тело."""
         rt, bc = self.rt, self.rt.substrate.belief_core
         t0, t1 = rt._clock, rt._clock + rt._frame_dt
         if self._back[0] is not None:
             self._steps.add(float(self._back[0] @ v), float(self._seen))
         self._back, self._seen = (self._back[1], v), self._seen + 1
-        now = bc.lived_to
+        now, course = bc.lived_to, self.rt.body.heading
         old = [k for k in self._views if k not in self._born or self._born[k] <= now - TAU_S]
         if len(old) > 1 and self._steps.lived:
             s = np.stack([self._views[k] for k in old]) @ v
-            j = int(np.argmax(s))
-            if float(s[j]) > out_of_ordinary(np.delete(s, j)) and float(s[j]) >= self._steps.width():
+            mine = np.array([np.cos(course - self._course[k]) > HALF_SATURATED for k in old])
+            j = int(np.argmax(np.where(mine, s, -np.inf)))
+            if mine[j] and float(s[j]) > out_of_ordinary(np.delete(s, j)) and float(s[j]) >= self._steps.width():
                 return bc.input(PLACE, None, t0, t1, key=old[j])
         born = bc.input(PLACE, bc.project(x), t0, t1)
-        self._views[born], self._born[born] = v, now
+        self._views[born], self._born[born], self._course[born] = v, now, course
         return born
 
     def where_am_i(self) -> "tuple | None":
@@ -153,7 +161,8 @@ class PlaceFloor:
     def to_dict(self) -> dict:
         """Кора места и раскладки его клеток — для связки."""
         return {"cortex": self.cortex.to_dict(), "steps": self._steps.to_list(),
-                "views": {k: np.round(v, 6).astype(float).tolist() for k, v in self._views.items()}}
+                "views": {k: np.round(v, 6).astype(float).tolist() for k, v in self._views.items()},
+                "courses": {k: float(c) for k, c in self._course.items()}}
 
     def wake(self, d: dict) -> None:
         """Пробуждение от связки: тело просыпается нигде, клетки — старше всякого τ; раскладки другой ширины — отказ вслух
@@ -164,3 +173,4 @@ class PlaceFloor:
         if any(v.size != self.layout_width() for v in views.values()):
             raise ValueError(f"place layouts of another width (now {self.layout_width()})")
         self._views = views
+        self._course = {str(k): float(c) for k, c in d["courses"].items()}

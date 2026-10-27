@@ -47,6 +47,11 @@ class Now:
         """Держит ли мысль сборку области (поток, не вход мира)."""
         return bool(self.bc._inside(area).numel())
 
+    def labile(self, key) -> bool:
+        """Сборка ещё лабильна — помечена и не захвачена (метка — Frey & Morris 1997); её нет — нет."""
+        k = self.key(key)
+        return k is not None and float(self.bc.tag[self.bc._row[k]]) > 0.0
+
     def mass(self) -> float:
         """Синаптическая масса — вода во всех сосудах «раньше» и со-удержания, Σ C_k·u_k (день наливает событиями, вытекает
         лишь глубокий конец)."""

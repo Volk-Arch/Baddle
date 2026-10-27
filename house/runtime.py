@@ -159,18 +159,21 @@ class Runtime(PersistenceMixin):
                 bc.feel(key, ph, self._clock, self._clock + float(dt), a)
 
     def sleep(self, span_s: float = SLEEP_S) -> dict:
-        """НОЧЬ — консолидация без языка, под замком ядра: часы сна `span_s` проходят по лестнице сосудов синапсов
-        (`BeliefCore._age`: однократное стекает и выцветает, повторённое держится в глубине),
+        """НОЧЬ — консолидация без языка, под замком ядра: гиппокамп проигрывает коре эпизоды дня (`Hippocampus.replay`,
+        L12: вещь рождается из повтора) во времени сна, не мира — часы мира стоят; часы сна `span_s` проходят по лестнице
+        сосудов синапсов (`BeliefCore._age`: однократное стекает и выцветает, повторённое держится в глубине),
         быстрое отдыхает до покоя (`BeliefCore.wake_at`; вещи и места — сборки среды);
         проснулся — масса пробуждения нынешняя. Её зовут давление и сутки (`_night_moment`) или мир прибора — навязанная
-        ночь. → {pressure — давление сна, с которым уснул}."""
+        ночь. → {pressure — давление сна, с которым уснул; replayed — эпизодов проиграно}."""
         with self._core:
             bc = self.substrate.belief_core
             p0 = self.night.pressure(bc.now().mass())
-            bc.wake_at(bc.lived_to, span_s)
+            t = bc.lived_to
+            n = self.substrate.hippocampus.replay(bc, span_s)
+            bc.wake_at(t, span_s)
             self.night.woke(bc.now().mass())
             self._pressure = 0.0
-            return {"pressure": p0}
+            return {"pressure": p0, "replayed": n}
 
     # ── время ──
 

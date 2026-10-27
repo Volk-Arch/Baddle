@@ -38,9 +38,11 @@ class BeliefCore(Core):
         self.link: dict[str, tuple] = {}                           # сборка → (что её объясняет, доля)
         self._born = 0
         self._k = 0                                                # зёрен прожито
-        self._src: list = []                                       # входы мира: [строка, начало, конец, волна | None]
+        self._src: list = []                                       # входы: [строка, начало, конец, волна | None, сон ли]
         self._aff: list = []                                       # входы тела: [строка, начало, конец, сила]
         self._last: dict = {}                                      # область → сборка последнего входа мира
+        self._new: set = set()                                     # дети, чей вид вещи кора днём не узнала (L12)
+        self.episodes: list = []                                   # эпизоды до коры: (волна, клетка места | None, сна, с)
         self._stale, self._ax, self._geo, self._law = True, None, None, None
         self.Z = None
         self._alloc_tensors(64)
@@ -49,14 +51,15 @@ class BeliefCore(Core):
 
     # ── запись: вход мира, тело, ключ мира ──
     def input(self, area: int, wave, t0: float, t1: float, onset: bool = True, key: "str | None" = None,
-              label: "str | None" = None, naming: bool = False) -> str:
+              label: "str | None" = None, naming: bool = False, replay: bool = False) -> str:
         """ВХОД МИРА с `t0` до `t1` — одна запись органов (`wave` — фазы входа; None — волна сборки). НАЧАЛО входа (`onset`) —
         событие: ключ органа (`key`) — его тождество (место узнаёт вид раскладкой само; ключа ещё нет — сборка рождается под
         ним; новое место — `key` None); иначе тождество — законом среды (L3): слово — точным кодом, узнанное — та же сборка,
         вид — всегда новое событие, сборка-ребёнок ближайшей известной. Пока вход длится (не `onset`), он несёт вид, что
         предъявляет сейчас; кто держит его в присутствии, тот и впитывает — узнают, подержав (L2, L9). `label` — сказанное о
         слове; `naming` — СОВМЕСТНОЕ ВНИМАНИЕ (Baldwin 1993; Yu &
-        Smith 2007): слово собеседника одним словом реплики, пока глаз ведёт вещь, ложится в её собственное имя. → сборка."""
+        Smith 2007): слово собеседника одним словом реплики, пока глаз ведёт вещь, ложится в её собственное имя; `replay` —
+        вход не от мира, а ночной проигрыш гиппокампа (`Hippocampus.replay`, L12). → сборка."""
         now = self._driving(area)
         if not onset and now is not None:
             k = now
@@ -77,7 +80,7 @@ class BeliefCore(Core):
             if naming:
                 self._name(k, wave)
             self._last[area] = k
-        self._sound(k, wave, t0, t1)
+        self._sound(k, wave, t0, t1, replay)
         return k
 
     def feel(self, key: str, wave, t0: float, t1: float, a: float) -> None:
@@ -107,7 +110,7 @@ class BeliefCore(Core):
         if not float(self.span[r]) > 0.0:
             self.span[r] = self.span[parts].sum()
         self._restructure()
-        self._input(r, ph, self._k, self._k + 1)
+        self._input(r, ph, self._k, self._k + 1, False)
         return key
 
     def wake_at(self, t: float, slept: float = 0.0) -> None:
@@ -149,6 +152,7 @@ class BeliefCore(Core):
         if thing is None:
             return
         self.tag[self._r(thing)] = 0.0
+        self._new.discard(thing)                                   # названная — вещь сразу, не эпизод
         own, share = now.name_after(thing)
         lex = own if share > HALF_SATURATED else now.lexeme_of(form)
         r = self._r(lex) if lex is not None else self._row[self._recruit("имя:", wave)]
@@ -161,9 +165,9 @@ class BeliefCore(Core):
         self.tag[r] = self.tag[m] = 0.0
         self._restructure()
 
-    def _sound(self, key: str, phases, t0: float, t1: float) -> None:
-        """Вход мира сборки звучит с `t0` до `t1`: продолжение длит его и несёт вид, что он предъявляет сейчас; новый — новое
-        событие; `phases` None — её волна."""
+    def _sound(self, key: str, phases, t0: float, t1: float, dream: bool) -> None:
+        """Вход сборки звучит с `t0` до `t1`: продолжение длит его и несёт вид, что он предъявляет сейчас; новый — новое
+        событие; `phases` None — её волна; `dream` — ночной проигрыш, не мир."""
         r = self._r(key)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
         k1 = max(k0 + 1, int(round(float(t1) / GRAIN_S)))
@@ -173,13 +177,13 @@ class BeliefCore(Core):
                 if phases is not None and s[3] is not None:
                     s[3] = self._z(phases)
                 return
-        self._input(r, phases, k0, k1)
+        self._input(r, phases, k0, k1, dream)
 
-    def _input(self, r: int, phases, k0: int, k1: int) -> None:
+    def _input(self, r: int, phases, k0: int, k1: int, dream: bool) -> None:
         if not float(self.span[r]) > 0.0:
             self.span[r] = (k1 - k0) * GRAIN_S
         self._src = [s for s in self._src if s[0] != r or s[2] >= self._k]
-        self._src.append([r, k0, k1, None if phases is None else self._z(phases)])
+        self._src.append([r, k0, k1, None if phases is None else self._z(phases), bool(dream)])
 
     def _driving(self, area: int) -> "str | None":
         """Вход мира области, что идёт сейчас или кончился, но держится; нет — None."""
@@ -241,11 +245,20 @@ class BeliefCore(Core):
 
     def _release(self, rows) -> None:
         """Строки уходят — с ними связи, метки и псевдонимы; кого ушедшая объясняла, того объясняет то, что объясняло её
-        (долей через неё) — сирот нет."""
+        (долей через неё) — сирот нет. Ребёнок, чей вид вещи кора днём не узнала, уходит ЭПИЗОДОМ гиппокампа (`episodes`, L12):
+        впитанная волна ⊕ клетка места, с которой он держался сильнее всех (со-возбуждение K)."""
         torch, dev = torch_device()
         rows = sorted(set(int(r) for r in rows))
         if not rows:
             return
+        place = (self.live & (self.area == PLACE)).to(self.K.dtype)
+        for r in rows:
+            if self._key_at[r] in self._new:
+                self._new.discard(self._key_at[r])
+                if int(self.area[r]) == THING and float(self.wt[r]) > 0.0:
+                    co = self.K[r] * place
+                    at = self._key_at[int(co.argmax())] if bool((co > 0.0).any()) else None
+                    self.episodes.append((np.angle(self.Z[r].cpu().numpy()).astype(float) % TWO_PI, at, 0.0))
         ix = torch.as_tensor(rows, device=dev)
         for name in _ROWS + _WAVES:
             getattr(self, name)[ix] = 0
@@ -307,6 +320,7 @@ class BeliefCore(Core):
         same.fill_diagonal_(0.0)
         own, above = self._windows()
         geo = dict(live=live, Zc=Zc, G=G, V=V, whole=whole, whole_n=whole.sum(0).clamp_min(1.0), same=same,
+                   drive=live * (1.0 - V.amax(1)),
                    place=live * (self.area == PLACE).to(live.dtype),
                    ckeep=torch.exp(-GRAIN_S / own), tkeep=torch.exp(-GRAIN_S / above))
         old = self._geo
@@ -385,7 +399,9 @@ class BeliefCore(Core):
                "tagged": [key[r] for r in rows if tag[r] > 0],
                "labels": {k: v for k, v in self._labels.items() if k in self._row},
                "links": [[k, v[0], float(v[1])] for k, v in self.link.items()],
-               "born": int(self._born)}
+               "born": int(self._born),
+               "new": sorted(k for k in self._new if k in self._row),
+               "episodes": [[np.round(ph, 6).tolist(), at, float(age)] for ph, at, age in self.episodes]}
         for name, attr in self._MATS:
             M = getattr(self, attr).cpu().numpy()
             out[name] = [[key[i], key[j], float(M[i, j])] for i, j in np.argwhere(M > 0)
@@ -430,5 +446,8 @@ class BeliefCore(Core):
         inst._bond()
         inst.link = {str(k): (str(lead), float(e)) for k, lead, e in d["links"]}
         inst._born = int(d["born"])
+        inst._new = {str(k) for k in d["new"]}
+        inst.episodes = [(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
+                         for ph, at, age in d["episodes"]]
         inst._restructure()
         return inst

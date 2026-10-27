@@ -1,12 +1,26 @@
-"""Гиппокамп — индекс прожитого (Teyler & DiScenna 1986): эпизод ЕСТЬ целое среды — предложение (`BeliefCore.wrap`): из чего
-сложено — его члены, адрес — его волна, припоминание — целые, что выжили под подсказкой (`BeliefCore.surfaced`); похожие не
-сливаются — тождество целого одно на дом (`recall`). Сам гиппокамп держит лишь ГОЛОС источника каждого эпизода — откуда знаю
-(контекст кодирования — Johnson, Hashtroudi & Lindsay 1993). Своей ночи нет: эпизод живёт, пока живо его целое."""
+"""Гиппокамп — индекс прожитого (Teyler & DiScenna 1986) и БЫСТРАЯ ПАМЯТЬ рядом с медленной корой (дополняющие системы —
+McClelland, McNaughton & O'Reilly 1995). Эпизод речи ЕСТЬ целое среды — предложение (`BeliefCore.wrap`): из чего сложено —
+его члены, адрес — его волна, припоминание — целые, что выжили под подсказкой (`BeliefCore.surfaced`); гиппокамп держит лишь
+ГОЛОС источника каждого — откуда знаю (контекст кодирования — Johnson, Hashtroudi & Lindsay 1993). Эпизод ВЕЩИ — неузнанный
+корой вид: днём он строения не рождает и падает из коры эпизодом (`BeliefCore.episodes`: волна ⊕ клетка места; L12); КАЖДУЮ
+НОЧЬ гиппокамп проигрывает свои эпизоды коре (реплей — Wilson & McNaughton 1994) ПО МЕСТАМ — эпизоды одной клетки подряд,
+клетки в порядке первой встречи (сборка места реактивирует встреченное в нём — Ólafsdóttir, Bush & Barry 2018), — эпизод
+за миг, тем же входом, что днём мир, с клеткой места рядом, — и кора учится строению со скоростью сна: вещь рождается из
+повтора, сегодняшнего или прежних ночей (повтор через дни лежит в одной клетке подряд). Темп — дня, не сжатый: окна следа —
+законы в секундах, и проигрыш эпизод за зерно размазывал контекст места по десяткам эпизодов (⊗ 10-27). Эпизод уходит, когда стал корой (его припомнили — впитан — или его
+след захвачен повтором) или когда прожил сном время однократной записи в последней ступени лестницы синапса (~3 сут)."""
 from __future__ import annotations
+
+from house.laws import MOMENT_S
+from memory.core import LADDER, TAU_PTP_S
+from memory.field import PLACE, THING
+
+#: сколько эпизод ждёт повтора, с сна — время последней ступени лестницы синапса (ступень ×8 медленнее; `memory.core`)
+KEEP_S = 8.0 ** (LADDER - 1) * TAU_PTP_S
 
 
 class Hippocampus:
-    """Голоса эпизодов одного дома: целое → голоса, что его сказали."""
+    """Голоса эпизодов одного дома: целое → голоса, что его сказали; ночной проигрыш эпизодов вещей."""
 
     def __init__(self):
         self._voices: dict = {}
@@ -22,6 +36,33 @@ class Hippocampus:
         k = str(whole)
         return self._voices[k] if k in self._voices else frozenset()
 
+    def replay(self, bc, slept: float) -> int:
+        """НОЧЬ длиной `slept` с: эпизоды (`bc.episodes`) проигрываются коре по местам — эпизоды одной клетки подряд, клетки
+        в порядке первой встречи, — эпизод за миг: вид входом вещи, клетка места, где тело его держало, рядом (её нет — один
+        вид); кора живёт их своим законом (`BeliefCore.live_to`; L12: эпизод, не узнанный строением коры, захватывает
+        лабильный след, что его впитал). Остаётся эпизод, что корой не стал (его не припомнили, его след не захвачен) и ещё
+        ждёт повтора (`KEEP_S`). Под замком ядра. → эпизодов проиграно."""
+        eps, bc.episodes = bc.episodes, []
+        first: dict = {}
+        for i, (_ph, at, _age) in enumerate(eps):
+            if at not in first:
+                first[at] = i
+        eps = sorted(eps, key=lambda e: first[e[1]])                 # по местам, внутри места — по порядку (sorted устойчив)
+        t, kids, known = bc.lived_to, [], []
+        for ph, at, _age in eps:
+            kids.append(bc.input(THING, ph, t, t + MOMENT_S, replay=True))
+            if at is not None and at in bc:
+                bc.input(PLACE, None, t, t + MOMENT_S, key=at, replay=True)
+            t += MOMENT_S
+            bc.live_to(t)
+            known.append(bc.now().explained(kids[-1])[1] >= 1.0)      # припомнилось — впитано корой
+        now = bc.now()
+        for (ph, at, age), kid, k in zip(eps, kids, known):
+            taken = now.key(kid) is not None and not now.labile(kid)     # след захвачен повтором — стал вещью
+            if not (k or taken) and age + slept < KEEP_S:
+                bc.episodes.append((ph, at, age + slept))
+        return len(eps)
+
     def __contains__(self, whole) -> bool:
         return str(whole) in self._voices
 
@@ -32,7 +73,7 @@ class Hippocampus:
         self._voices = {}
 
     def to_dict(self, alive) -> dict:
-        """Голоса эпизодов, чьи целые живы в среде `alive`."""
+        """Голоса эпизодов, чьи целые живы в среде `alive` (эпизоды вещей до ночи — в связке среды)."""
         return {"voices": {k: sorted(v) for k, v in self._voices.items() if k in alive}}
 
     @classmethod
