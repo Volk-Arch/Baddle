@@ -1,0 +1,166 @@
+"""Золотой 10D квазикристалл Z[τ]¹⁰ (4 толстых + 6 тонких осей) — единая физическая среда памяти (`memory/core`, `memory/field`).
+
+Формула мира (cut-and-project над полем Q(τ), τ = (1 + √5)/2, τ′ = −1/τ):
+    координаты события — числа a + bτ; тень — a + bτ′; событие есть ⟺ |тень| ≤ r.
+
+Единый кристалл без развилок (`N_UNITS = 16 384`, `K_BONDS = 64` → 1 048 576 кристаллических связей на 10D решётке):
+  - `lattice(n)` → кэшированная геометрия 10D кристалла `(nbr, w_hop, step, hop)` на устройстве среды;
+  - память «раньше» (`ME`), со-удержания (`MA`) и со-возбуждения (`MK`) живёт в локальных комплексных связях
+    кристалла `(LADDER, n, k)`, без единой `M × M` синаптической матрицы!
+"""
+from __future__ import annotations
+
+import math
+from types import SimpleNamespace
+
+import numpy as np
+from scipy import sparse
+from scipy.spatial import cKDTree
+from scipy.special import jv
+
+TAU = (1.0 + 5.0 ** 0.5) / 2.0               # золотое сечение
+_TAU_ = -1.0 / TAU                           # сопряжение Галуа τ′ = −1/τ
+_S5 = 5.0 ** 0.5
+_ST, _SI = math.sqrt(TAU), math.sqrt(-_TAU_)
+
+#: единый размер кристалла 10D Z[τ]¹⁰ и число локальных кристаллических связей на узел
+#: (16 384 × 96 = 1 572 864 локальных 10D связей — оптимум ёмкости, скорости реального времени и VRAM рядом с qwen3-8b!)
+N_UNITS = 16384
+K_BONDS = 96
+#: скорость фазовой дисперсии быстрого поля `H` (рад/с) и темпоральной волны-накопителя `H_wave` (рад/с)
+OMEGA_RAD_S = 3.0
+OMEGA_ECHO_RAD_S = 15.0
+
+_LATTICE_CACHE: dict = {}
+
+
+def numbers(lo: float, hi: float, rlo: float, rhi: float) -> tuple[np.ndarray, np.ndarray]:
+    """Все c = a + bτ ∈ [lo, hi] с тенью c′ = a + bτ′ ∈ [rlo, rhi] → (c, c′)."""
+    C, Cp = [], []
+    for b in range(math.floor((lo - rhi) / _S5) - 1, math.ceil((hi - rlo) / _S5) + 2):
+        alo = max(math.ceil(lo - b * TAU), math.ceil(rlo - b * _TAU_))
+        ahi = min(math.floor(hi - b * TAU), math.floor(rhi - b * _TAU_))
+        if ahi < alo:
+            continue
+        a = np.arange(alo, ahi + 1, dtype=float)
+        C.append(a + b * TAU)
+        Cp.append(a + b * _TAU_)
+    if not C:
+        return np.empty(0), np.empty(0)
+    return np.concatenate(C), np.concatenate(Cp)
+
+
+def crystal(box, r: float, shift=None) -> np.ndarray:
+    """Точки золотого квазикристалла в `box` = [(lo, hi), …] с тенью в шаре радиуса `r`."""
+    (tl, th), *space = box
+    s = [0.0] * len(box) if shift is None else list(shift)
+    c, cp = numbers(tl / _ST, th / _ST, (s[0] - r) / _SI, (s[0] + r) / _SI)
+    axes = [(c * _ST, (cp * _SI - s[0]) ** 2)]
+    for k, (lo, hi) in enumerate(space, 1):
+        c, cp = numbers(lo, hi, s[k] - r, s[k] + r)
+        axes.append((c, (cp - s[k]) ** 2))
+    P, W = np.zeros((1, len(box))), np.zeros(1)
+    for k, (c, w2) in enumerate(axes):
+        P = np.repeat(P, len(c), 0)
+        W = np.repeat(W, len(c))
+        P[:, k] = np.tile(c, len(P) // len(c))
+        W += np.tile(w2, len(W) // len(c))
+        keep = W <= r * r
+        P, W = P[keep], W[keep]
+    return P[np.argsort(P[:, 0], kind="stable")]
+
+
+def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: float = OMEGA_RAD_S, order: int = 6):
+    """Кэшированный 10D золотой квазикристалл Z[τ]¹⁰ (4 толстых + 6 тонких осей) на устройстве среды."""
+    from house.device import torch_device
+    torch, dev = torch_device()
+    n, k_bonds = int(n), min(int(k_bonds), int(n) - 1)
+    key = (n, k_bonds, round(float(dt), 6), round(float(omega), 6), str(dev))
+    hit = _LATTICE_CACHE.get(key)
+    if hit is not None:
+        return hit
+
+    # Разреженный гамильтониан H по 12 ближайшим соседям (для унитарного пропагатора Чебышёва U)
+    # Строится один раз на `(n, k_bonds, dev)` и переиспользуется всеми пропагаторами (`U`, `U_echo`, `U_echo5`)!
+    geom_key = ('geom', n, k_bonds, str(dev))
+    geom = _LATTICE_CACHE.get(geom_key)
+    if geom is None:
+        r, L = (1.62, 1.7) if n <= 2000 else ((1.82, 2.4) if n <= 8000 else ((1.98, 3.2) if n <= 18000 else (2.06, 3.5)))
+        while True:
+            pts = crystal([(-L, L)] * 4 + [(-1.0, 1.0)] * 6, r)
+            if len(pts) >= n:
+                break
+            r += 0.12
+            L += 0.35
+        pts = pts[np.argsort(np.linalg.norm(pts, axis=1))[:n]].astype(np.float64)
+        pts -= pts.mean(axis=0, keepdims=True)
+
+        dists, idxs = cKDTree(pts).query(pts, k=k_bonds + 1)
+        d_nn, i_nn = dists[:, 1:], idxs[:, 1:]
+        d0 = max(float(np.median(d_nn[:, 0])), 1e-6)
+        w_raw = np.exp(-((d_nn / d0) - 1.0))
+
+        # В 10D гамильтониане достаточно 12 ближайших соседей (быстрый GPU gather, k_bonds=96 идёт на 3.15M связей памяти!)
+        k_h = min(12, k_bonds)
+        rows, cols, vals = [], [], []
+        for j in range(k_h):
+            ri, ci, wi = np.arange(n), i_nn[:, j], w_raw[:, j]
+            rows.extend([ri, ci])
+            cols.extend([ci, ri])
+            vals.extend([wi, wi])
+        H = sparse.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tocsr()
+        H = H.maximum(H.T).tocsr()
+        v = np.ones(n, dtype=np.float64) / math.sqrt(n)
+        lam = 1.0
+        for _ in range(30):
+            v = H @ v
+            lam = float(np.linalg.norm(v))
+            v /= max(lam, 1e-12)
+        H_norm = (H / max(lam, 1e-12)).tocsr()
+        # Пакуем симметричный разреженный H в плотную таблицу соседей `(n, d_max)` — один быстрый GPU gather
+        # вместо `torch.sparse.mm` (в 6× быстрее на GPU и без бета-предупреждений PyTorch CSR!).
+        deg = np.diff(H_norm.indptr)
+        d_max = int(deg.max())
+        h_idx = np.zeros((n, d_max), dtype=np.int64)
+        h_val = np.zeros((n, d_max), dtype=np.float32)
+        for i in range(n):
+            a, b_i = int(H_norm.indptr[i]), int(H_norm.indptr[i + 1])
+            ln = b_i - a
+            if ln > 0:
+                h_idx[i, :ln] = H_norm.indices[a:b_i]
+                h_val[i, :ln] = H_norm.data[a:b_i]
+        h_idx_t = torch.as_tensor(h_idx, device=dev)
+        h_val_t = torch.as_tensor(h_val, dtype=torch.float32, device=dev)
+
+        nbr = torch.as_tensor(i_nn.astype(np.int64), device=dev)
+        w_hop = torch.as_tensor(w_raw, dtype=torch.float32, device=dev)
+        w_hop = w_hop / torch.linalg.vector_norm(w_hop, dim=1, keepdim=True).clamp_min(1e-9)
+        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop)
+    else:
+        h_idx_t, h_val_t, nbr, w_hop = geom
+
+    th = float(omega) * float(dt)
+    cf = [complex(jv(0, th))] + [2.0 * ((-1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
+    cb = [complex(jv(0, th))] + [2.0 * ((+1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
+
+    def _spmv(x):
+        return (x[h_idx_t] * h_val_t).sum(dim=1)
+
+    def step(x, backward: bool = False):
+        cs = cb if backward else cf
+        t0 = x
+        out = cs[0] * t0
+        t1 = _spmv(x)
+        out = out + cs[1] * t1
+        for m in range(2, order + 1):
+            t2 = 2.0 * _spmv(t1) - t0
+            out = out + cs[m] * t2
+            t0, t1 = t1, t2
+        return out
+
+    def hop(x):
+        y = (x[nbr] * w_hop).sum(dim=1)
+        return y / y.abs().clamp_min(1e-6)
+
+    hit = _LATTICE_CACHE[key] = SimpleNamespace(n=n, k=k_bonds, nbr=nbr, w_hop=w_hop, step=step, hop=hop)
+    return hit

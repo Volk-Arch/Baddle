@@ -48,7 +48,7 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     rt.body.see_pace(m["field"].travel, own["step_s"], law)            # свой ход поля держит уровень хода тела
     going = rt.acts.going(law, rt.body.flow)                           # темп своего акта; без отолитов тела нет — None
     rt.path.lie(arc, going, odo, law)                                  # путь по дуге, по которой тело идёт, ждёт исхода
-    memory(rt, m)                                                      # вид под глазом — вещам, раскладка — местам
+    memory(rt, m, frame=frame, law=law)                                # вид под глазом — вещам, раскладка — местам, V1 — образам
     pulls = rt.acts.moment(m, law, own["when"], float(dt), gaze)       # что сделал акт → тяги звеньев, что назвал закон
     with rt._core:
         template = rt.thing.template if rt.thing.minded() else None    # мысль вещи не держит — поле не смещено
@@ -57,12 +57,25 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     return {"paired": bool(m["paired"]), "pulls": pulls}
 
 
-def memory(rt, m: dict) -> None:
+def memory(rt, m: dict, frame=None, law=None) -> None:
     """Память мига `m` под замком ядра: вид под глазом звучит вещам (`ThingFloor.moment`; держимые вещи едут
     с миром ходом стоячего поля, саккада мига начинает новый вход), потом раскладка — местам на своих часах
-    (`PlaceFloor.moment`) — последней в среду входит самая крупная единица мига (место содержит вещь)."""
+    (`PlaceFloor.moment`) — последней в среду входит самая крупная единица мига (место содержит вещь).
+    Одновременно впекаем зрительный образ в обратную сетчатку V1 (`rt.imagery.imprint`)."""
     rt.thing.prepare(m["view"])                                        # проекторы строятся вне замка: под ним только читаются
     rt.place.prepare(m["layout"])
     with rt._core:
-        rt.thing.moment(m["view"], m["at"], m["saccade"], m["field"].shift_at)
-        rt.place.moment(m["layout"], rt.body.walked, m["surprise"])
+        k_th = rt.thing.moment(m["view"], m["at"], m["saccade"], m["field"].shift_at)
+        k_pl = rt.place.moment(m["layout"], rt.body.walked, m["surprise"])
+        if frame is not None:
+            bc = rt.substrate.belief_core
+            if k_th is not None and k_th in bc:
+                # Переводим направление взгляда `m["at"]` (рад) в нормированные координаты кадра [0, 1]
+                import math
+                fov = float(law["fov_deg"]) if law is not None and "fov_deg" in law else 90.0
+                hf = max(1e-3, math.tan(math.radians(fov) * 0.5))
+                cx = 0.5 + 0.5 * math.tan(float(m["at"][0])) / hf
+                cy = 0.5 - 0.5 * math.tan(float(m["at"][1])) / hf
+                rt.imagery.imprint(k_th, bc.Z[bc._row[k_th]], frame, cx_norm=cx, cy_norm=cy, full_frame=False)
+            if k_pl is not None and k_pl in bc:
+                rt.imagery.imprint(k_pl, bc.Z[bc._row[k_pl]], frame, full_frame=True)

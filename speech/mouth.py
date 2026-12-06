@@ -106,3 +106,63 @@ def say_words(words: list[str]) -> dict[str, np.ndarray]:
         return out
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def say_words_with_ipa(words: list[str]) -> tuple[dict[str, np.ndarray], dict[str, str]]:
+    """Одним процессом piper (--debug) → ({слово: волна на SR}, {слово: IPA-фонемы}).
+    Служит входным каналом уха: даёт и акустическую волну для улитки/кохлеи, и поток моторных фонем."""
+    import re
+    words = [str(w) for w in words if str(w).strip()]
+    if not words:
+        return {}, {}
+    out_dir = tempfile.mkdtemp(prefix="baddle_piper_wipa_")
+    try:
+        r = subprocess.run(
+            [_exe()] + _voice() + ["--debug", "--output_dir", out_dir],
+            input=("\n".join(words) + "\n").encode("utf-8"),
+            cwd=os.path.join(_dir(), "piper"),
+            capture_output=True, timeout=60 + 2 * len(words), check=True,
+        )
+        files = sorted(glob.glob(os.path.join(out_dir, "*.wav")))
+        if len(files) != len(words):
+            raise RuntimeError(f"рот разошёлся со словами: {len(files)} файлов на {len(words)} слов")
+        stderr = r.stderr.decode("utf-8", "replace")
+        ipas = [s.strip() for s in re.findall(r"Converting \d+ phoneme\(s\) to ids:\s*(.+)", stderr)]
+        wavs, ipa_map = {}, {}
+        for i, (w, f) in enumerate(zip(words, files)):
+            x = _spoken(f)
+            if x.size > 0:
+                wavs[w] = x
+            if i < len(ipas) and ipas[i]:
+                ipa_map[w] = ipas[i]
+        return wavs, ipa_map
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def synthesize_ipa(ipa_text: str) -> tuple[int, np.ndarray]:
+    """Прямой моторный выход рта (Способ 1): синтезирует речь НАПРЯМУЮ из потока IPA-фонем
+    (`phoneme_type="text"`), минуя текст и словарь eSpeak! → (SR, float32 mono)."""
+    import json
+    ipa_clean = str(ipa_text or "").strip()
+    if not ipa_clean or not available():
+        return SR, np.zeros(0, dtype=np.float32)
+    onnx = _model()
+    with open(onnx + ".json", encoding="utf-8") as f:
+        cfg = json.load(f)
+    cfg["phoneme_type"] = "text"
+    out_dir = tempfile.mkdtemp(prefix="baddle_piper_ipa_")
+    try:
+        cpath = os.path.join(out_dir, "raw_phonemes.json")
+        out = os.path.join(out_dir, "say.wav")
+        with open(cpath, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False)
+        subprocess.run(
+            [_exe(), "-m", onnx, "-c", cpath, "--noise_scale", NOISE, "--noise_w", NOISE, "-f", out],
+            input=(ipa_clean + "\n").encode("utf-8"),
+            cwd=os.path.join(_dir(), "piper"),
+            capture_output=True, timeout=60, check=True,
+        )
+        return SR, _spoken(out)
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)

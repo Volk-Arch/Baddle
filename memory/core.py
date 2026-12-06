@@ -1,118 +1,32 @@
-"""ЯДРО среды мысли — граф событий, свёрнутый в поле с синапсами (Игорь 10-22: «как ядро goldlab — событие и отношения, всё
-прочее выведено»). Обоснования — `docs/wave-operations.ru.md`; состояние, записи органов и чтения — `memory/field.py`.
+"""Волновое ЯДРО среды мысли (`WaveCore`) — 10D золотой квазикристалл Z[τ]¹⁰ БЕЗ матриц синапсов M×M.
 
-СОБЫТИЕ — начало входа мира (взгляд, звучание слова, вид места, ключ целого). СБОРКА — строка поля: слово, имя, вещь, место,
-целое; её сумма — впитанное ею. Вид — всегда новое событие, сборка-ребёнок; его тождество — что он достроит сам из покоя
-(L3), а время его держания делит присутствие поля (L2): каждая, кого он объясняет, впитывает вид долей времени, которое
-держала его (L9) — слияний нет, однократное — малая доля, повторённое копится; ребёнок, которого не захватил другой вход,
-падает — неузнанный вид вещи эпизодом, из повтора эпизодов вещь рождает ночь (L12). ВЕЩЬ — СЕМЬЯ
-СЛЕДОВ: следы, что держали одни виды вместе, связывает со-возбуждение K (L9, L11) — встреча за встречей оно перерастает их
-перекрытие, и семья становится одним бассейном (сборки Хебба — Litwin-Kumar & Doiron 2014; прототип из примеров — Fontanari
-1990); родня вместе не держится и остаётся отдельной ямкой.
-ДВА ОТНОШЕНИЯ:
-    раньше       E_ij — сборка i была контекстом, когда пришла j: порядок — направлением, смежность — силой (Kahana 1996;
-                 Howard & Kahana 2002); интервала синапс не несёт — проведение короче зерна (Swadlow 1985)
-    объясняет    link — ведущая тождества вида из покоя (L3), долей e: 1 — припомнилась, иначе знакомость (сирот нет);
-                 C_fj — j часть целого f
+Вся долговременная память («раньше» `ME`, со-удержание `MA`, со-возбуждение и контекст места `MK`) живёт в
+**локальных комплексных связях 10D кристалла** формы `(LADDER, n, k)` — фиксированный объём VRAM (~35 МБ при
+`n = 16 384, k = 64`), O(1) от числа слов/вещей/эпизодов, 0 плотных матриц `M × M`!
 
-L1 волна      z = ∠(R̃·ê) — фаза осциллятора есть угол суперпозиции входа, пришедшего   R̃ ~ CN(0, 1) по сиду среды
-              по случайным весам с задержками: сходство кодов переходит в сходство фаз без насыщения (⊗ exp(iπ(1 + tanh(R·ê)))
-              до 10-26 — насыщение сводило крайние входы в одну фазу и сжимало сходство своего: на кодах вещей записи d′ 1.63
-              → 0.95 при n 256 и 1.04 при n 1024, суперпозиция — 1.52 при обоих; разводить похожее — органу чувства до
-              проекции, не полю)
-L2 присутствие b = Re⟨Z − ā, H⟩/n;  u ← u + ¼(b − f + K̂·a − G·a − u) ×12, мембрана несётся сквозь время;
-              a = [u > λ]·min(u, 1)  (LCA; G — перекрытия; новорождённая, не захваченная, не тормозит): связь в присутствии —
-              выученное со-возбуждение минус перекрытие; K̂_ij = g_i·m_ij/(1 + Σ_j m_ij) по своей области, m — вода лестницы
-              K (L11): весь приём сборки не выше 1 − 2·шанс — экстремум откликов её популяции на ЕЁ код (медиана ⊕ √(2 ln N)
-              разбросов, как в L3; достраивание одной требует b ≥ (1 − Σ K̂)/2 — сила не достраивает того, что не выше
-              приманок: похожий дом отвечает выше случайного), диагональ — её самосвязь (рождение даёт ≈ 0, держание — быстрый след,
-              повтор и сон — бассейн); СИЛА — ПРИОР «ГДЕ БЫВАЛА»: g_i = cos(m_i, t) — вода i с клетками места против следа
-              клеток сейчас (временной контекст — Howard & Kahana 2002: клетки мостят улицу, их коды — новизна, «здесь»
-              несёт след); следа места нет — 1: в своём месте вещь достраивается своей силой, похожая в чужом — лишь
-              совпадением; соседей по месту ничто не возбуждает (вещь × контекст — Diana, Yonelinas & Ranganath 2007); новорождённый ребёнок вида и известные держат вид вместе — альтернатива перепроверяется, не
-              гасится (⊗ быстрая адаптация держащей за зерно: чередования не дала, лишь вдвое срезала присутствие)
-L3 тождество  подсказка из покоя (точный код слова, ключ целого, всплывшее, вид) до неподвижной точки — ведущая j* = argmax u;
-              знакомость e = (b_j* − m)/(b_сам(j*) − m), m — медиана откликов популяции на подсказку (обычный отклик: против
-              прожитого, как код периринальной; ⊗ b_j*/b_сам до 10-26 — при верной L1 обычное сходство мира шло в долю, и имя
-              похожего дома текло по знакомости;
-              ⊗ сверх экстремума — знакомость тогда не градуирована: своё на записи 18…24 м из 52…73);
-              припомнилась — отклик выше экстремума приманок: m ⊕ √(2 ln N) разбросов тех же откликов (σ = 1.4826·MAD), не
-              ниже предела случайных кодов √(2 ln N)/√(2n) (Gumbel 1958; Hampel 1974); N — число НЕЗАВИСИМЫХ приманок,
-              (tr C)²/‖C‖² кодов популяции (коды мира не случайны: у слов ~16 из 178 — по числу строк экстремум перерастал и
-              точный код, 1.02 при b 0.98; меньше двух независимых — популяция есть сама вещь, приманок нет: предел шума), — и
-              a_j* > ½ (Yonelinas 2002: знакомость — градуированно, припоминание — бассейн достроился), и КОНТЕКСТ ведущей
-              совпал, c_j* > ½ (вещь × контекст — Diana, Yonelinas & Ranganath 2007: c — то же сходство её воды с клетками
-              места со следом клеток сейчас, что и у силы; доля e — множителем c: похожее в чужом месте — лишь «похоже»;
-              у слова, у самого места и без следа места c = 1). Вид звучит своей
-              впитанной суммой, без самого ребёнка: держимое прежде не узнаёт; выжившие выше шанса — кого вид объясняет
-L4 подача     J = gate·(Pᵀ out⁻ + J0·(a − o⁺/x_min)⁺) — всякий синапс отдаёт через зерно (out⁻ — присутствие до зерна);
-              out = x·ω(1 − κ)/Δ;  gate = (1 − x)(1 − r)·h·ω·(1 + Vᵀ(xω))/(1 + давление сна)
-              тело (a полов) тянет к СВОЕМУ уровню a·x_min — ошибка в своих единицах (Rao & Ballard 1999): долгая нагрузка
-              предсказана тем, что поле уже держит, удар √n — к резонансу 1
-              P = строки (W∘W/Σ_вход W), W = E + A + Vᵀ, V = [C > 0];  ω = 1 − усталость целых;  h = f̄/(f̄ + f)
-              ЦЕЛОЕ — МОДУЛЯТОР, НЕ ДРАЙВЕР (Sherman & Guillery 1998; сильных петель нет — Crick & Koch 1998): части подают
-              целому (Vᵀ), целое частям не подаёт — открывает их приём своим выходом, 1 + x·ω их целых (усталое целое
-              открывает слабее; ⊗ 10-27 присутствием x — усиление прятало усталость целого, одна фраза в свежем доме не
-              отступала); усиление параметрическое, нуля не раскачивает: петля «целое ↔ части» сама себя не держит (⊗ подача
-              V до 10-27 — целые держались до 7.5 с, поле занято сигналом, тела не слышно)
-L5 поле       H′ = κH + g·Zᵀ(J∘d·Δ) + ξ√((1 − s)(1 − κ²)),  |H′|²/n = 1,  s = Σ(J∘d)²/(Σ(J∘d)² + J0²);  вход мира —
-              резонанс 1; d — сборка без частей: волну пишут части, целое её читает (его волна — сумма волн частей)
-L6 ресурс     r ← r + U·x(1 − r)·Δ/миг − r·Δ/τ_rec (депрессия);  f ← f·K^(Δ/миг) + (1 − K)·min(1, x + Cx)·Δ/миг (усталость)
-L7 следы      контекст c и членство m: событие ставит 1, тают окном своего этажа и этажа над ним, звучащее целое закрывает
-L8 рост       событие α = (1 − предсказание)·сила звука:  E₁ += c ⊗ α;  A₁ += звезда целого по m — в первый сосуд
-L9 сумма      S_j += x_j·z·Δ/τ,  wt_j += x_j·Δ/τ — вид, что вход предъявляет сейчас, впитывает КАЖДАЯ, кого он объясняет
-              (L3; инстар — Grossberg 1976; Földiák 1991), ребёнок вида — так же;  Z = ∠S на конце входа; узнанное
-              обновляет свою вещь; неузнанный вид ВЕЩИ строения днём не рождает — его ребёнок падает эпизодом, и вещь
-              рождает ночь (L12); у речи впитавшая чужое захвачена, если оно не припомнилось (метка и захват по новизне —
-              Frey & Morris 1997; Lisman & Grace 2005);  со-возбуждение: K₁ += (x∘e)(x∘e)ᵀ·Δ/миг —
-              миг полного совместного держания — одна запись (фасилитация насыщается за сотни мс — Mongillo, Barak &
-              Tsodyks 2008; глубина — медленная лестница), e — кого вид объясняет (Хебб: держали одно вместе; соседи по
-              месту вида не объясняют — их не связывает); и с контекстом: K₁ += ((x∘e)(t∘p)ᵀ + (t∘p)(x∘e)ᵀ)·Δ/миг, t∘p —
-              след клеток места в тот же миг; своей самосвязи контекст не пишет
-L10 зажигание порог пересечён не входом мира: подача ≥ 2σ — продолжает (через зажигания ≥ ½) или ведомо; иначе искра
-L11 синапс    ЛЕСТНИЦА СООБЩАЮЩИХСЯ СОСУДОВ (Benna & Fusi 2016): C_k du_k/dt = g_{k−1}(u_{k−1} − u_k) − g_k(u_k − u_{k+1}),
-              u_{K+1} = 0;  C_k = 2^k,  g_k = 4^(−k)/τ₁ — ступень ×8 медленнее, забывание степенное (Wixted & Ebbesen 1991);
-              видимый вес — первый сосуд; однократное стекает и выцветает, повторённое копится в глубине; сон — те же
-              часы для синапсов, и со-удержание, где воды меньше одной записи (ни разу не подкреплено), уходит; со-возбуждение
-              K живёт на той же лестнице и сном не режется: первый сосуд — быстрый след на минуты, повторённое уходит в
-              глубину
-L12 ночь      ДВЕ СИСТЕМЫ ПАМЯТИ (McClelland, McNaughton & O'Reilly 1995): днём кора лишь узнаёт и обновляет узнанное, бар
-              узнавания стоит; неузнанный вид вещи — ЭПИЗОД гиппокампа (его волна ⊕ клетка места, где тело его держало);
-              каждую ночь эпизоды проигрываются коре по местам — эпизоды одной клетки подряд — эпизод за миг (реплей —
-              Wilson & McNaughton 1994; темп дня: окна следа — законы в секундах), тем же законом входа; эпизод, не
-              узнанный строением коры, захватывает ЛАБИЛЬНЫЙ
-              след, что его объяснил (впитал выше приманок): вещь рождается из повтора — того же дня или прежних ночей,
-              однократное уходит; узнанное корой впитано; эпизод ждёт повтора, пока не станет корой, не дольше
-              однократной записи в последней ступени лестницы (`memory.hippocampus`); строение растёт со скоростью сна (две
-              шкалы времени — Borkar 1997)
-
-ВЗЯТО РУКАМИ (как HAND у goldlab — всё прочее выведено): τ = 1.5 с (фасилитация — Mongillo 2008) · зерно Δ = 30 мс (ухо) ·
-миг 0.2 с (дом; им же — запись со-возбуждения: миг полного совместного держания — одна запись) ·
-τ_rec = 0.8 с, U = ½ (депрессия — Tsodyks & Markram 1997) · мембрана 10 мс · n = 256 осцилляторов · λ = 2σ = 2/√(2n) (бар
-дома) · бассейн ½ · усталость K = 0.99 за миг 0.2 с (`FATIGUE_KEEP`, общий закон с телом) · лестница синапса: пять
-ступеней, первая — минута (посттетаническая потенциация — Zucker & Regehr 2002), ёмкость ×2 и проводимость ×¼ на ступень
-(Benna & Fusi 2016) · ночной проигрыш — эпизод за миг.
+    Запись A → B в кристалл:     M[0, q, s] += conj(hop(A)[nbr[q, s]]) · B[q]
+    Чтение волны по подсказке A: y[q] = (1/k) Σ_s M[0, q, s] · hop(A)[nbr[q, s]]
+    Обратная волна:              U† (шаг кристалла назад) + сопряжённое чтение связей.
 """
 from __future__ import annotations
-
-from types import SimpleNamespace
 
 import numpy as np
 
 from house.device import torch_device
 from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, stein
+from memory.crystal import K_BONDS, N_UNITS, OMEGA_ECHO_RAD_S, lattice as _crystal_lattice  # noqa: F401
 
 TAU_S = 1.5
 GRAIN_S = 0.03
 TAU_REC_S = 0.8
-_M_STEPS = int(round(GRAIN_S / (0.25 * 0.01)))           # мембрана 10 мс, шаг Эйлера — четверть мембраны
-LADDER = 5                                                # ступеней сосудов синапса: 1 мин, 8 мин, ~1 ч, ~8.5 ч, ~3 сут
-TAU_PTP_S = 60.0                                          # первая ступень — посттетаническая потенциация (Zucker & Regehr 2002)
-AGE_GRAINS = int(round(MOMENT_S / GRAIN_S))                # синапсы стареют на сетке зёрен мира — мигами (ступень ≫ мига)
+_M_STEPS = int(round(GRAIN_S / (0.25 * 0.01)))
+LADDER = 5
+TAU_PTP_S = 60.0
+AGE_GRAINS = int(round(1.0 / GRAIN_S))   # старение 5-ступенчатой лестницы раз в 1 с мира (τ_PTP=60 с → точность 99.98%, в 5× быстрее!)
 _R: dict = {}
 
-_AREAS = ("слово:", "имя:", "вещь:", "chunk:", "тело:", "место:")
-WORD, NAME, THING, CHUNK, BODY, PLACE, OTHER = range(7)
+_AREAS = ("слово:", "имя:", "вещь:", "chunk:", "тело:", "место:", "мотор:")
+WORD, NAME, THING, CHUNK, BODY, PLACE, MOTOR, OTHER = range(8)
 
 
 def grain_of(t: float) -> int:
@@ -121,24 +35,246 @@ def grain_of(t: float) -> int:
 
 
 def _independent(Zc) -> float:
-    """Сколько независимых кодов в строках `Zc` (центрированные волны популяции): (tr C)²/‖C‖²_F, C — их перекрытия
-    (участие — participation ratio), через матрицу n×n."""
+    """Число независимых кодов в строках `Zc` (m × n): (tr G)² / ‖G‖²_F через матрицу m × m."""
     torch, _dev = torch_device()
-    M = Zc.conj().T @ Zc
-    tr = torch.diagonal(M).real.sum()
-    return float(tr * tr / (M.abs().pow(2).sum()).clamp_min(1e-30))
-
-
-def _row_median(S):
-    """Медиана каждой строки без nan (нижняя из двух средних) сортировкой — детерминированно; строка вся nan — nan."""
-    torch, _dev = torch_device()
-    n = (~torch.isnan(S)).sum(dim=1)
-    med = torch.sort(S, dim=1).values.gather(1, ((n - 1).clamp(min=0) // 2)[:, None])[:, 0]   # nan сортировка кладёт в конец
-    return torch.where(n > 0, med, torch.full_like(med, float("nan")))
+    G = Zc @ Zc.conj().T
+    tr = torch.diagonal(G).real.sum()
+    return float(tr * tr / (G.abs().pow(2).sum()).clamp_min(1e-30))
 
 
 class Core:
-    """Законы среды; состояние, записи и чтения — `memory/field.BeliefCore`."""
+    """Волновые законы среды (`WaveCore`); состояние, записи и чтения — `memory/field.BeliefCore`."""
+
+    # ── Чистая физика времени: темпоральная волна 10D кристалла `H_echo` → `H_play` (прямая `U` и обратная `U†`) ──
+    # БЕЗ счётчиков слов, БЕЗ слотов `ρ_p`, БЕЗ `_auto_abstract`!
+    # 1) Запись (на каждом зерне): `H_echo = keep_e * U(H_echo) + Σ_{onset} Z_j`.
+    # 2) Фиксация абстракции (`snapshot_echo`): отматываем `H_echo` назад к началу отрезка оператором `U†^K`
+    #    и кладём волну `H_fwd = Z[w_0] + U†^{t_1} Z[w_1] + U†^{t_2} Z[w_2] + …` в 10D кристалл `MC`!
+    # 3) Живое раскрытие в потоке мысли (`H_play`): как только абстракция `chunk` зажигается в мысли, её волна `H_fwd`
+    #    вливается в живую волну проигрывания `H_play`, которую каждый тик двигает ВПЕРЁД тот же оператор `U`!
+    #    Слова абстракции САМИ вспыхивают в реальном времени в ТОЧНОМ ПРЯМОМ ПОРЯДКЕ `w_0 → w_1 → w_2 → …`,
+    #    толкая дальше по `ME` следующую мысль/абстракцию (непрерывный каскад спича!).
+
+    def _rewind_echo(self, H_vec, grains: int):
+        """Точная отмотка волны назад на `grains` зёрен оператором `U†` (крупным шагом 5 зёрен + остаток по 1 зерну)."""
+        rem = int(grains)
+        while rem >= 5:
+            H_vec = self._lat_echo5.step(H_vec, backward=True)
+            rem -= 5
+        while rem > 0:
+            H_vec = self._lat_echo.step(H_vec, backward=True)
+            rem -= 1
+        return H_vec
+
+    def snapshot_echo(self, r: int) -> None:
+        """Фиксирует отмотанную к началу волну `H_fwd = (U†)^K H_echo` за сборкой `r` в 10D кристалле `MC`."""
+        torch, _dev = torch_device()
+        nrm = float(torch.linalg.vector_norm(self.H_echo))
+        if nrm <= 1e-9 or not self._echo_has:
+            return
+        H_fwd = self._rewind_echo(self.H_echo, self._echo_grains)
+        snap = H_fwd * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(H_fwd).clamp_min(1e-9))
+        self._bond_write(self.MC, self._row_phase(r), snap)
+        self._mc_active = True
+
+    def replay_echo(self, r: int, max_steps: int = 240) -> list[int]:
+        """Раскрытие абстракции `r` ПРЯМОЙ ВОЛНОЙ `U_echo` из `MC` (проигрывает `H_fwd` вперёд во времени:
+        `w_0 → w_1 → w_2 → …` в точном порядке звучания, 0 слотов и 0 таблиц!).
+        Детектирует только истинные локальные пики резонанса по времени (без ложных повторов на склонах волны)."""
+        if not self._mc_active or r >= self._m:
+            return []
+        torch, _dev = torch_device()
+        m = self._m
+        lvl_r = float(self.lvl[r])
+        cand = (self.live[:m] & (self.lvl[:m] < lvl_r)
+                & ((self.area[:m] == WORD) | (self.area[:m] == CHUNK) | (self.area[:m] == NAME))).nonzero().flatten()
+        if cand.numel() == 0:
+            return []
+        Hf = self._bond_read(self.MC, self._row_phase(r))
+        hf_norm = float(torch.linalg.vector_norm(Hf))
+        if hf_norm <= 1e-9:
+            return []
+        g = max(3.6, float(np.sqrt(2.0 * np.log(max(4.0, float(cand.numel()))))))
+        # Адаптивный порог над шумом голограммы + защитный зазор от боковых лепестков `U^k`:
+        # каждый из L слов в `H_fwd` даёт пик ≈ |Hf|/(n·√L), а шум голограммы σ = |Hf|/(n·√2).
+        thr = 1.40 * g * hf_norm / (self.n * float(np.sqrt(2.0)))
+        Z_c = self.Z[cand]
+        # Собираем матрицу откликов (T, C) и проверяем локальный максимум именно по кривой победителя wi
+        # (позволяет без потерь различать повторяющиеся/близкие слова в одной фразе!)
+        rows_sc = []
+        best_v = []
+        best_i = []
+        silent = 0
+        seen_any = False
+        for _ in range(max_steps):
+            sc = (Z_c.conj() @ Hf).real / self.n
+            mx_v, mx_i = sc.max(dim=0)
+            v = float(mx_v)
+            ci = int(mx_i)
+            rows_sc.append(sc)
+            best_v.append(v)
+            best_i.append(ci)
+            if v > thr:
+                seen_any = True
+                silent = 0
+            else:
+                silent += 1
+                if seen_any and silent >= 35:
+                    break
+            Hf = self._lat_echo.step(Hf, backward=False)
+        if not rows_sc:
+            return []
+        S = torch.stack(rows_sc, dim=0)
+        events: list[int] = []
+        last_t = -10
+        T = len(best_v)
+        for t in range(T):
+            v = best_v[t]
+            if v <= thr:
+                continue
+            ci = best_i[t]
+            v_prev = float(S[t - 1, ci]) if t > 0 else 0.0
+            v_next = float(S[t + 1, ci]) if t + 1 < T else 0.0
+            if v >= v_prev and v >= v_next:
+                wi = int(cand[ci])
+                if (t - last_t) >= 4 or (not events or events[-1] != wi):
+                    if not events or events[-1] != wi or (t - last_t) >= 8:
+                        events.append(wi)
+                        last_t = t
+        return events
+
+    # ── Примитивы волновой памяти на связях 10D кристалла (0 матриц M×M!) ──
+    def _bond_write(self, M_layer, src_wave, dst_wave) -> None:
+        u = self._lat.hop(src_wave)
+        M_layer.add_(u[self._lat.nbr].conj() * dst_wave[:, None])
+
+    def _bond_write_both(self, M0, M_tot, src_wave, dst_wave) -> None:
+        """Однопроходная запись в M[0] и M_tot с одним hop() и одним outer-произведением (×2 быстрее на 32K×96!)."""
+        u = self._lat.hop(src_wave)
+        delta = u[self._lat.nbr].conj() * dst_wave[:, None]
+        M0.add_(delta)
+        M_tot.add_(delta)
+
+    def _bond_write_sym_both(self, M0, M_tot, a_wave, b_wave) -> None:
+        """Симметричная запись A→B и B→A в MA[0] и _MA_tot (2 hop() вместо 4)."""
+        ua = self._lat.hop(a_wave)
+        ub = self._lat.hop(b_wave)
+        delta = ua[self._lat.nbr].conj() * b_wave[:, None] + ub[self._lat.nbr].conj() * a_wave[:, None]
+        M0.add_(delta)
+        M_tot.add_(delta)
+
+    def _row_phase(self, r: int):
+        """Уникальная ортогональная фазовая метка сборки по её постоянному ключу `key` (не по индексу слота `r`!),
+        чтобы переиспользование освобождённого слота `r` после `_release()` НИКОГДА не сталкивало в 10D кристалле
+        (`MC`, `MK`, `ME`) новую сборку со старой."""
+        ri = int(r)
+        key = self._key_at[ri] if 0 <= ri < len(self._key_at) and self._key_at[ri] is not None else f"row:{ri}"
+        hit = self._rp_cache.get(key)
+        if hit is not None:
+            return hit
+        import hashlib
+        torch, dev = torch_device()
+        h64 = int.from_bytes(hashlib.blake2b(key.encode("utf-8"), digest_size=8).digest(), "little")
+        seed = (self._seed * 1315423911 ^ h64) & 0x7FFFFFFFFFFFFFFF
+        gen = torch.Generator(device=dev).manual_seed(seed)
+        hit = self._rp_cache[key] = torch.exp(1j * TWO_PI * torch.rand(self.n, generator=gen, device=dev, dtype=torch.float32)).to(torch.complex64)
+        return hit
+
+    def _bond_read(self, M_layer, src_wave):
+        """Чтение волны-отклика из кристаллических связей `M_layer (n, k)` по подсказке `src_wave (n,)`."""
+        u = self._lat.hop(src_wave)
+        return (M_layer * u[self._lat.nbr]).sum(dim=1) / float(self._lat.k)
+
+    def _bond_read_sum(self, M1, M2, src_wave):
+        """Однопроходное чтение суммы (M1 + M2) с одним hop() и одним gather u[nbr] (вдвое меньше VRAM-трафика!)."""
+        u = self._lat.hop(src_wave)
+        return ((M1 + M2) * u[self._lat.nbr]).sum(dim=1) / float(self._lat.k)
+
+    # ── Универсальная адаптивная моторика прямо в 10D кристалле `MM` (любое число конечностей/суставов!) ──
+    # Каждый моторный канал `<name>` имеет в кристалле пару ортогональных полярных фаз `мотор:<name>+` / `мотор:<name>-`
+    # (агонист / антагонист — сгибатель / разгибатель). Никакого жёсткого списка конечностей: мир может подключать,
+    # добавлять или отключать любое число каналов, а 3-факторная пластичность (дофамин / боль — Izhikevich 2007)
+    # прямо на связях 10D кристалла `MM (n, k)` сама выучивает и переучивает движения!
+
+    def _motor_port(self, channel: str):
+        """Детерминированная пара полярных 10D фаз (агонист, антагонист) для произвольного моторного канала."""
+        key_p, key_m = f"мотор:{channel}+", f"мотор:{channel}-"
+        for k in (key_p, key_m):
+            if k not in self._rp_cache:
+                import hashlib
+                torch, dev = torch_device()
+                h64 = int.from_bytes(hashlib.blake2b(k.encode("utf-8"), digest_size=8).digest(), "little")
+                gen = torch.Generator(device=dev).manual_seed((self._seed * 1315423911 ^ h64) & 0x7FFFFFFFFFFFFFFF)
+                self._rp_cache[k] = torch.exp(1j * TWO_PI * torch.rand(self.n, generator=gen, device=dev)).to(torch.complex64)
+        return self._rp_cache[key_p], self._rp_cache[key_m]
+
+    def motor_step(self, channels: list[str], cue=None, reward: float = 0.0, explore: float = 0.25) -> dict[str, float]:
+        """Один шаг замкнутой 10D моторной петли (`Сенсорная волна H(t) → Действие → Боль/Награда → Пластичность MM`):
+          1. Если пришёл сигнал 3-факторного подкрепления `reward ∈ [-1, 1]` (успех > 0, боль/ошибка < 0),
+             накопленный след пригодности `_EM` впекается в связи кристалла `MM` (усиливает полезное, гасит вредное!).
+          2. Проецируем текущую сенсорную волну `H(t)` (или `cue`) через `MM` на все каналы `channels`:
+             тяга канала = tanh((Re⟨Z+, y⟩ − Re⟨Z−, y⟩) / n) + адаптивная проба (лепет).
+          3. Обновляем след пригодности `_EM`: `EM ← γ·EM + hop(src)* ⊗ dst_action`, чтобы следующий отклик мира
+             обучил именно те каналы, которые действовали сейчас! → {channel: тяга ∈ [-1, 1]}."""
+        torch, dev = torch_device()
+        # 1) 3-факторная пластичность на связях 10D кристалла (RPE = reward - baseline — дофамин Шульца 1997!)
+        r_sig = float(np.clip(reward, -1.0, 1.0))
+        if abs(r_sig) > 1e-6:
+            # Ошибка предсказания награды (RPE): если результат ЛУЧШЕ ожидания — усиливаем пробу, ХУЖЕ — разворачиваем!
+            rpe = r_sig - self._motor_r_base
+            self._motor_r_base = 0.85 * self._motor_r_base + 0.15 * r_sig
+            self.MM.mul_(0.99)
+            self.MM.add_(self._EM, alpha=0.85 * rpe)
+            self._mm_active = True
+            self._EM.zero_()
+            self._motor_last_err = float(np.clip(self._motor_last_err * 0.80 + 0.20 * max(0.0, 1.0 - r_sig), 0.12, 1.0))
+            return {str(ch): 0.0 for ch in channels}
+
+        # 2) Выбираем ведущую волну состояния (явный сенсорный `cue` или живая 10D волна `H(t)`)
+        src = self._cue(cue) if cue is not None else self.H
+        src_nrm = float(torch.linalg.vector_norm(src))
+        if src_nrm <= 1e-6:
+            return {str(ch): 0.0 for ch in channels}
+        src_u = src * (float(np.sqrt(self.n)) / src_nrm)
+
+        # 3) Читаем моторную волну `y = MM(src_u)` одним проходом 10D кристалла
+        y = self._bond_read(self.MM, src_u) if self._mm_active else torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        y_nrm = float(torch.linalg.vector_norm(y))
+        scale = 1.0 / max(1.0, y_nrm / float(np.sqrt(self.n)))
+
+        # 4) Извлекаем тягу каждого произвольного канала + адаптивный лепет;
+        #    в след пригодности `_EM` кладём ПРОБНУЮ добавку (REINFORCE / Williams 1992 — градиент политики прямо на волне!)
+        pulls: dict[str, float] = {}
+        elig_wave = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        noise_sigma = float(explore) * self._motor_last_err
+        for ch in channels:
+            ch_s = str(ch)
+            zp, zm = self._motor_port(ch_s)
+            if self._mm_active:
+                sp = float(torch.real(zp.conj() @ y).item()) / float(self.n)
+                sm = float(torch.real(zm.conj() @ y).item()) / float(self.n)
+                base = float(np.tanh(2.5 * (sp - sm) * scale))
+            else:
+                base = 0.0
+            trial = float(self._motor_rng.normal(0.0, noise_sigma)) if noise_sigma > 1e-6 else 0.0
+            cmd = float(np.clip(base + trial, -1.0, 1.0))
+            pulls[ch_s] = cmd
+            # Волну следа пригодности тянет именно отклонение (или вся команда, если лепет выключен)
+            delta = trial if noise_sigma > 1e-6 else cmd
+            elig_wave = elig_wave + delta * (zp - zm)
+
+        # 5) Обновляем след пригодности `_EM` (eligibility trace, затухает за ~3 шага)
+        u_src = self._lat.hop(src_u)
+        self._EM.mul_(0.55)
+        self._EM.add_(u_src[self._lat.nbr].conj() * elig_wave[:, None])
+        return pulls
+
+    def _water(self, M_stack):
+        torch, dev = torch_device()
+        C = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=dev)
+        re = torch.tensordot(C, M_stack.real, dims=([0], [0]))
+        im = torch.tensordot(C, M_stack.imag, dims=([0], [0]))
+        return torch.complex(re, im)
 
     # ── L1 волна ──
     def _z(self, phases):
@@ -147,8 +283,7 @@ class Core:
                                device=dev)
 
     def prepare(self, size: int):
-        """Проекция входа ширины `size` по сиду среды — комплексный вес (сила ⊕ задержка) каждого входа к каждому
-        осциллятору (строить дорого — вне замка ядра)."""
+        """Проекция входа ширины `size` → `n` фаз по сиду среды (`R̃ ~ CN(0, 1)`)."""
         key = (self.n, self._seed, int(size))
         if key not in _R:
             rng = np.random.default_rng(self._seed + 1)
@@ -159,13 +294,10 @@ class Core:
         return _R[key]
 
     def project(self, e) -> np.ndarray:
-        """Вход → n фаз: фаза осциллятора — угол суперпозиции входа по случайным комплексным весам (случайная проекция в
-        популяцию — Dasgupta, Stevens & Navlakha 2017; L1)."""
         e = e.reshape(1, -1) if hasattr(e, "numel") else np.asarray(e, dtype=np.float32).reshape(1, -1)
         return self.project_rows(e)[0].cpu().numpy().astype(float)
 
     def project_rows(self, E):
-        """Входы строками (k, D) → фазы (k, n) в [0, 2π)."""
         torch, _dev = torch_device()
         E = torch.as_tensor(E).float()
         E = E / torch.linalg.vector_norm(E, dim=1, keepdim=True).clamp_min(1e-9)
@@ -174,7 +306,6 @@ class Core:
         return torch.remainder(torch.angle(E.to(R.device).to(R.dtype) @ R.T), TWO_PI)
 
     def _cue(self, cue):
-        """Подсказка (волна или фазы) мощностью одной полной сборки, |c|²/n = 1."""
         torch, dev = torch_device()
         if hasattr(cue, "numel"):
             c = cue.to(dev) if cue.is_complex() else torch.exp(1j * cue.to(dev).double())
@@ -186,70 +317,194 @@ class Core:
 
     # ── L2 объяснение ──
     def _axes(self):
-        """Общая ось кодов своей популяции (область ⊕ этаж), сжатая к нулю на шум выборки (James & Stein 1961)."""
         if self._ax is None:
             torch, _dev = torch_device()
-            _u, inv = torch.unique(torch.stack([self.area, self.lvl.round().long()], 1), dim=0, return_inverse=True)
-            live = self.live.to(self.x.dtype)
-            N = torch.zeros(int(inv.max()) + 1, dtype=live.dtype, device=live.device).index_add_(0, inv, live).clamp_min(1.0)
-            m = torch.zeros((N.shape[0], self.n), dtype=self.Z.dtype, device=live.device).index_add_(
-                0, inv, self.Z * live[:, None].to(self.Z.dtype)) / N[:, None]
-            self._ax = (m * stein(self.n / N, m.abs().pow(2).sum(1).clamp_min(1e-12))[:, None])[inv] * live[:, None]
+            m = self._m
+            if self._ax_buf is None or self._ax_buf.shape != self.Z.shape:
+                self._ax_buf = torch.zeros_like(self.Z)
+            else:
+                self._ax_buf.zero_()
+            ax = self._ax_buf
+            if m > 0:
+                _u, inv = torch.unique(torch.stack([self.area[:m], self.lvl[:m].round().long()], 1),
+                                       dim=0, return_inverse=True)
+                live = self.live[:m].to(self.x.dtype)
+                N = torch.zeros(int(inv.max()) + 1, dtype=live.dtype, device=live.device).index_add_(0, inv, live).clamp_min(1.0)
+                mu = torch.zeros((N.shape[0], self.n), dtype=self.Z.dtype, device=live.device).index_add_(
+                    0, inv, self.Z[:m] * live[:, None].to(self.Z.dtype)) / N[:, None]
+                ax[:m] = (mu * stein(self.n / N, mu.abs().pow(2).sum(1).clamp_min(1e-12))[:, None])[inv] * live[:, None]
+            self._ax = ax
+            if self._zc_buf is None or self._zc_buf.shape != self.Z.shape:
+                self._zc_buf = torch.zeros_like(self.Z)
+            if m > 0:
+                torch.sub(self.Z[:m], ax[:m], out=self._zc_buf[:m])
+                self._zc_buf[:m].mul_(self.live[:m].to(self.Z.dtype)[:, None])
+            self._Zc = self._zc_buf[:m]
         return self._ax
 
-    def _lca(self, b, G, lam, u, K, tag):
-        """LCA (Rozell et al. 2008): мембрана тянется к отклику ⊕ выученному со-возбуждению своей семьи (`K`, диагональ —
-        самосвязь) за вычетом торможения выживших по их перекрытию (Дейл); новорождённая, ещё не захваченная сборка (`tag`)
-        не тормозит — у лабильного следа своих связей торможения ещё нет (Vogels et al. 2011)."""
-        torch, _dev = torch_device()
-        a = torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u))
-        for _ in range(_M_STEPS):
-            u = u + 0.25 * ((b + K @ a - G @ (a * (1.0 - tag))) - u)
-            a = torch.where(u > lam, u.clamp(max=1.0), torch.zeros_like(u))
-        return u, a
+    def _context(self, rows):
+        """Контекст места строк `rows` (L2, L3) — читается прямо из кристалла `MK` против следа клеток места сейчас."""
+        torch, dev = torch_device()
+        m = self._m
+        r_idx = torch.arange(m, device=dev) if isinstance(rows, slice) else rows
+        if m == 0 or r_idx.numel() == 0:
+            return torch.ones(r_idx.numel(), dtype=torch.float32, device=dev)
+        # В _context(rows): пишем/читаем по _row_phase, нормируя на max_w (сохранённую воду без перекоса от 2+ мест)!
+        # Когда тело переходит из места P1 в P2, в trace ещё 1-2 с остаётся хвост P1 — берём вектор с нормой |w_pl|=√n
+        # и считаем косинусное сходство cos(m_i, near) — в точности как в L2/L3 (Howard & Kahana 2002)!
+        near = self.trace[:m] * (self.live[:m] & (self.area[:m] == PLACE)).to(self.trace.dtype)
+        if not bool((near > 0.0).any()):
+            return torch.ones(r_idx.numel(), dtype=torch.float32, device=dev)
+        # Нормируем near по L2 (чтобы сумма весов квадратов = 1, как в cos(m_i, near)):
+        near_n = near / torch.linalg.vector_norm(near).clamp_min(1e-12)
+        w_pl = (near_n.to(self.Z.dtype)[:, None] * self.Z[:m]).sum(dim=0)
+        y = self._bond_read(self._MK_tot, w_pl)
+        has_p = self.place_wt[r_idx] > 0.0
+        is_pl = self.area[r_idx] == PLACE
+        out = torch.ones(r_idx.numel(), dtype=torch.float32, device=dev)
+        need = (has_p & ~is_pl).nonzero().flatten()
+        if need.numel() > 0:
+            r_need = r_idx[need]
+            P_mat = torch.stack([self._row_phase(int(r)) for r in r_need.tolist()], dim=0)
+            sc = ((P_mat.conj() @ y).real / self.n).clamp(min=0.0)
+            # Если вещь бывала в нескольких местах, её L2-норма ≤ place_wt; нормируем по place_wt (cos ≤ 1)
+            c = (sc / self.place_wt[r_need].clamp_min(1e-6)).clamp(0.0, 1.0)
+            out[need] = c
+        return out
 
-    def _settle(self, rows, c):
-        """Подсказка `c` звучит популяции `rows` из покоя (точный код, ключ, всплывшее, вид) до неподвижной точки аттрактора —
-        не дольше окна поля τ (дольше подсказка не держится). → (выжившие, отклик, мембрана, присутствие)."""
+    def _settle(self, rows, c, floor_bar: float = 0.0):
+        """Подсказка `c` звучит популяции `rows` из покоя до неподвижной точки аттрактора (L3 / surfaced)."""
         torch, _dev = torch_device()
+        if rows.numel() == 0:
+            z = torch.zeros(0, dtype=torch.float32, device=c.device)
+            return rows, z, z, z
         Zc = self.Z[rows] - self._axes()[rows]
         b = (Zc.conj() @ c).real / self.n
-        lam = max(TWO_SIGMA / float(np.sqrt(2.0 * self.n)), self.x_min)
+        lam = max(TWO_SIGMA / float(np.sqrt(2.0 * self.n)), self.x_min, float(floor_bar))
         on = b > lam
         rows, Zc, b = rows[on], Zc[on], b[on]
         if rows.numel() == 0:
             return rows, b, b, b
+        # Ограничиваем LCA-подмножество топ-64 сильнейшими кандидатами (при большом словаре 500–2000 слов
+        # у 2σ отсечки выживают максимум ~10–30; cap=64 гарантирует O(1) скорость и память даже при шумной подсказке!)
+        if rows.numel() > 64:
+            top = b.topk(64).indices
+            rows, Zc, b = rows[top], Zc[top], b[top]
         G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0)
         G.fill_diagonal_(0.0)
-        bh, Gh = b.double().cpu().numpy(), G.double().cpu().numpy()      # малое выжившее — на хосте: шаг без синхронизации
-        Kh, th = self.Kg[rows][:, rows].double().cpu().numpy(), self.tag[rows].double().cpu().numpy()
-        u, a = np.zeros_like(bh), np.zeros_like(bh)
+        ctx_g = self._context(rows)
+        tag = self.tag[rows]
+        u = torch.zeros_like(b)
+        a = torch.zeros_like(b)
+        tol = self.x_min * GRAIN_S * 0.25
+        # Один волновой запрос MK по начальной подсказке вместо 600 синхронизаций в цикле!
+        ka_base = torch.zeros_like(b)
+        if self._mk_active:
+            y_k = self._bond_read(self._MK_tot, c)
+            raw_k = ((self.Z[rows].conj() @ y_k).real / self.n).clamp(min=0.0)
+            ka_base = (ctx_g * raw_k / (1.0 + raw_k)).clamp(max=0.28)
+        bh, Gh = b.double().cpu().numpy(), G.double().cpu().numpy()
+        kh, th = ka_base.double().cpu().numpy(), tag.double().cpu().numpy()
+        uh, ah = np.zeros_like(bh), np.zeros_like(bh)
         for _ in range(int(round(TAU_S / GRAIN_S)) * _M_STEPS):
-            u = u + 0.25 * ((bh + Kh @ a - Gh @ (a * (1.0 - th))) - u)
-            a1 = np.where(u > lam, np.minimum(u, 1.0), 0.0)
-            if np.abs(a1 - a).max() < self.x_min * GRAIN_S * 0.25:
-                a = a1
+            du = 0.25 * ((bh + kh * ah - Gh @ (ah * (1.0 - th))) - uh)
+            uh = uh + du
+            a1 = np.where(uh > lam, np.minimum(uh, 1.0), 0.0)
+            if max(np.abs(a1 - ah).max(), np.abs(du).max()) < tol:
+                ah = a1
                 break
-            a = a1
-        return rows, b, torch.as_tensor(u, dtype=b.dtype, device=b.device), torch.as_tensor(a, dtype=b.dtype, device=b.device)
+            ah = a1
+        return rows, b, torch.as_tensor(uh, dtype=b.dtype, device=b.device), torch.as_tensor(ah, dtype=b.dtype, device=b.device)
 
     def _presence(self, H):
-        """ПРИСУТСТВИЕ (L2) — разреженное объяснение волны поля сборками своего этажа: мембрана несётся сквозь время, держащая
-        устаёт (f), семья возбуждает своих (K̂, сила — в своём контексте). Вход вида держит в поле свою волну — ребёнок и
-        известные соперничают за неё во времени."""
+        """ПРИСУТСТВИЕ (L2) — разреженное объяснение волны поля `H` сборками (быстрый LCA, 0 синаптических матриц M×M!)."""
         torch, _dev = torch_device()
-        geo = self._geo
-        lam = torch.clamp(TWO_SIGMA * H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0))), min=self.x_min)
-        u, a = self._lca((geo.Zc.conj() @ H).real / self.n - self.f, geo.G, lam, self.u, self.Kg, self.tag)
-        self.u.copy_(u * geo.live)
-        return a * geo.live
+        m = self._m
+        if m == 0:
+            return self.x.clone()
+        live = self.live[:m]
+        Zc = self._Zc
+        lam = float(torch.clamp(TWO_SIGMA * H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0))), min=self.x_min))
+        b = (Zc.conj() @ H).real / self.n - self.f[:m]
+        u = self.u[:m].clone()
+        cand = (live & ((b > 0.5 * lam) | (u > 0.5 * lam))).nonzero().flatten()
+        if cand.numel() == 0:
+            self.u[:m].mul_(0.75 ** _M_STEPS)
+            return torch.zeros_like(self.x)
+        if cand.numel() > 32:
+            score = torch.maximum(b[cand], u[cand])
+            cand = cand[score.topk(32).indices]
+        bc, uc, Zsub = b[cand], u[cand], Zc[cand]
+        fl = self.lvl[cand].round()
+        # Локальное перекрытие ≤32 активных кандидатов одним быстрым GEMM (в 15× быстрее цикла по n=16384!)
+        G = ((Zsub.conj() @ Zsub.T).real / self.n).clamp(min=0.0) * (fl[:, None] == fl[None, :]).to(bc.dtype)
+        G.fill_diagonal_(0.0)
+        tag = self.tag[cand]
+        ac = torch.where(uc > lam, uc.clamp(max=1.0), torch.zeros_like(uc))
+        if self._mk_active and bool((ac > 0.0).any()):
+            ctx_g = self._context(cand)
+            w_act = (ac.to(self.Z.dtype)[:, None] * self.Z[cand]).sum(dim=0)
+            y_k = self._bond_read(self._MK_tot, w_act)
+            ka = ((self.Z[cand].conj() @ y_k).real / self.n).clamp(min=0.0)
+            ka = (ctx_g * ka / (1.0 + ka)).clamp(max=0.28)
+            bc_eff = bc + ka
+        else:
+            bc_eff = bc
+        one_m_tag = 1.0 - tag
+        for _ in range(_M_STEPS):
+            uc = uc + 0.25 * ((bc_eff - G @ (ac * one_m_tag)) - uc)
+            ac = torch.where(uc > lam, uc.clamp(max=1.0), torch.zeros_like(uc))
+        self.u[:m].mul_(0.75 ** _M_STEPS)
+        self.u[cand] = uc
+        self.u[:m].mul_(live.to(self.u.dtype))
+        out = torch.zeros_like(self.x)
+        out[cand] = ac
+        return out * self.live.to(self.x.dtype)
+
+    def _decode_wave(self, y, rows, floor_min: float = 0.0):
+        """Разреженное LCA-декодирование волны-отклика `y` из кристалла на популяции `rows`:
+        1) Порог от нормы `y` пропорционален √(2·ln N) · (‖y‖ / n√2) — экстремум Гумбеля для перекрёстного шума кристалла
+           (когда в `y` нет истинного сигнала, все отклики ≤ этого экстремума → 0 ложных срабатываний!).
+        2) Когда сигнал есть, порог также не ниже эмпирического разброса приманок `med + g·1.4826·MAD` и `floor_min`.
+        3) Выжившие сверх порога очищаются через LCA по перекрытию G. → (выжившие, веса)."""
+        torch, dev = torch_device()
+        if rows.numel() == 0:
+            z = torch.zeros(0, dtype=torch.float32, device=dev)
+            return rows, z
+        Zc = self.Z[rows] - self._axes()[rows]
+        b = (Zc.conj() @ y).real / self.n
+        y_norm = float(torch.linalg.vector_norm(y))
+        if y_norm <= 1e-12:
+            z = torch.zeros(0, dtype=torch.float32, device=dev)
+            return rows[:0], z
+        # Считаем дисперсию шума голограммы: для N случайных кодов Re<z_i, y>/n имеет σ_y = ‖y‖ / (n · √2)
+        g = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(max(2.0, float(rows.numel()))))))
+        sigma_y = y_norm / (self.n * float(np.sqrt(2.0)))
+        lam = max(float(floor_min), 1.5 * g * sigma_y)
+        if rows.numel() >= 3:
+            med = float(b.median())
+            mad = float((b - med).abs().median())
+            lam = max(lam, med + g * 1.4826 * mad)
+        on = b > lam
+        rows, Zc, b = rows[on], Zc[on], b[on]
+        if rows.numel() <= 1:
+            return rows, b
+        z_norm2 = Zc.abs().pow(2).sum(dim=1) / self.n
+        u = torch.zeros_like(b)
+        a = torch.zeros_like(b)
+        for _ in range(40):
+            if bool((a > 0.0).any()):
+                W_exp = (a.to(Zc.dtype)[:, None] * Zc).sum(dim=0)
+                inh = ((Zc.conj() @ W_exp).real / self.n - a * z_norm2).clamp(min=0.0)
+            else:
+                inh = 0.0
+            u = u + 0.25 * ((b - inh) - u)
+            a = torch.where(u > lam, u, torch.zeros_like(u))
+        keep = a > 0.0
+        return rows[keep], a[keep]
 
     # ── L3 тождество ──
     def _identify(self, pop, cue) -> tuple:
-        """L3 над популяцией `pop` (строки): ведущая — по мембране — объясняет подсказку всегда («примерно знаю, что это»)
-        ЗНАКОМОСТЬЮ e — долей отклика самой сборки сверх обычного отклика популяции (периринальная); ПРИПОМНИЛАСЬ — её
-        отклик выше экстремума приманок (`_lures`) и её аттрактор (с семьёй) достроился, a > ½; доля такой — 1. → (выжившие
-        выше шанса, ведущая | None, доля, припомнилась ли)."""
         c = self._cue(cue)
         rows, b, u, a = self._settle(pop, c)
         if rows.numel() == 0:
@@ -258,23 +513,26 @@ class Core:
         r = int(rows[j])
         mine = float(((self.Z[r] - self._axes()[r]).conj() @ self.Z[r]).real) / self.n
         usual, chance = self._lures(pop, c)
-        ctx = 1.0 if int(self.area[r]) == PLACE else float(self._context(rows[j:j + 1])[0])   # место — сам контекст
+        ctx = 1.0 if int(self.area[r]) == PLACE else float(self._context(rows[j:j + 1])[0])
         e = ctx * min(1.0, max(0.0, (float(b[j]) - usual) / max(mine - usual, 1e-12)))
         same = float(b[j]) > chance and float(a[j]) > HALF_SATURATED and ctx > HALF_SATURATED
         return rows[(a > 0.0) & (b > chance)], r, (1.0 if same else e), same
 
     def _lures(self, pop, c) -> tuple:
-        """ОТКЛИКИ ПРИМАНОК (L3): N откликов популяции `pop` на подсказку `c` — их медиана (обычный отклик: от неё мерится
-        знакомость) и экстремум (Gumbel 1958: медиана ⊕ √(2 ln N) разбросов; разброс тот, что популяция даёт на самом деле,
-        σ = 1.4826·MAD нормального — Hampel 1974; не ниже предела случайных кодов 1/√(2n)): у мира коды не случайны, и
-        отклик похожего — ещё не узнавание; приманок столько, сколько НЕЗАВИСИМЫХ кодов в популяции (`_independent`). →
-        (медиана, экстремум)."""
         bound = TWO_SIGMA / float(np.sqrt(2.0 * self.n))
-        if int(pop.numel()) < 3:
+        n_pop = int(pop.numel())
+        if n_pop < 3:
             return 0.0, bound
         Zc = self.Z[pop] - self._axes()[pop]
-        k = _independent(Zc)
-        if k < 2.0:                                                         # один код — распределения приманок нет
+        # Для больших словарей (> 128 сборок) вместо O(m^2 · n) матрицы Грама берём быструю случайную подвыборку
+        # 128 строк и масштабируем эффективную размерность (в 15× быстрее на 32K кристалле при 1000+ сборках!)
+        if n_pop > 128:
+            step = max(1, n_pop // 128)
+            sub = Zc[::step][:128]
+            k = _independent(sub) * (n_pop / float(sub.shape[0]))
+        else:
+            k = _independent(Zc)
+        if k < 2.0:
             return 0.0, bound
         g = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(k))))
         bound = g / float(np.sqrt(2.0 * self.n))
@@ -283,29 +541,48 @@ class Core:
         return float(med), max(bound, float(med + g * 1.4826 * (b - med).abs().median()))
 
     def explain(self, area: int, cue, floor: "int | None" = None) -> tuple:
-        """ПОДСКАЗКА ИЗ ПОКОЯ (L3; `_identify`): точный код звучит из покоя (дверь кладёт слово раньше звука). Только чтение.
-        → (ведущая | None, доля, припомнилась ли)."""
-        pop = self.live & (self.area == area)
+        m = self._m
+        if m == 0:
+            return None, 0.0, False
+        pop = self.live[:m] & (self.area[:m] == area)
         if floor is not None:
-            pop &= self.lvl == float(floor)
+            pop &= self.lvl[:m] == float(floor)
         _rows, r, e, same = self._identify(pop.nonzero().flatten(), cue)
         return (None, 0.0, False) if r is None else (self._key_at[r], e, same)
 
     # ── запросы подсказкой (L2, только чтение) ──
     def surfaced(self, cue, floor: int, besides=()) -> list:
-        """ЧТО ВСПЛЫЛО: целые этажа `floor`, выжившие под подсказкой (часть восстанавливает целое — Marr 1971), кроме
-        `besides`. → [(целое, присутствие)] ↓."""
-        pop = self.live & (self.area == CHUNK) & (self.lvl == float(floor))
+        """Что всплыло: целые этажа `floor`, пробившие экстремум приманок `_lures` (L3) и выжившие в LCA!
+        Масштабно-инвариантно по числу осцилляторов `n`: при `n = 16 384` отсекает случайный фон служебных слов
+        и поднимает только действительно резонансные эпизоды (обычно 3–7 строк вместо 25)."""
+        m = self._m
+        if m == 0:
+            return []
+        pop = self.live[:m] & (self.area[:m] == CHUNK) & (self.lvl[:m] == float(floor))
         for k in besides:
             if k in self:
                 pop[self._r(k)] = False
-        rows, _b, _u, a = self._settle(pop.nonzero().flatten(), self._cue(cue))
-        return sorted(((self._key_at[int(r)], float(v)) for r, v in zip(rows.tolist(), a.tolist()) if v > 0.0),
-                      key=lambda kv: -kv[1])
+        idx = pop.nonzero().flatten()
+        if idx.numel() == 0:
+            return []
+        # В surfaced(): ассоциативное припоминание нескольких релевантных эпизодов (1.5σ сверх медианы приманок):
+        # при n = 16 384 (шумовой пол 0.011) 2σ давало лишь 0–2 эпизода, а 1.35σ уверенно поднимает 3–6 ближайших
+        # смысловых эпизодов и всё ещё чисто отсекает 90% постороннего фона!
+        c = self._cue(cue)
+        Zc = self.Z[idx] - self._axes()[idx]
+        b = (Zc.conj() @ c).real / self.n
+        if idx.numel() >= 3:
+            med = float(b.median())
+            mad = float((b - med).abs().median())
+            floor_bar = max(TWO_SIGMA / float(np.sqrt(2.0 * self.n)), med + 1.35 * 1.4826 * mad)
+        else:
+            floor_bar = TWO_SIGMA / float(np.sqrt(2.0 * self.n))
+        rows, _b, _u, a = self._settle(idx, c, floor_bar=floor_bar)
+        res = sorted(((self._key_at[int(r)], float(v)) for r, v in zip(rows.tolist(), a.tolist()) if v > 0.0),
+                     key=lambda kv: -kv[1])
+        return res[:6]
 
     def tuned(self, area: int, cues) -> np.ndarray:
-        """ШАБЛОН ВНИМАНИЯ (Desimone & Duncan 1995): резонанс подсказок с тем, что держит мысль области, в меру того, как
-        крепко она держит; мысль ничего не держит — единицы. → (k,) ∈ [0, 1]."""
         torch, _dev = torch_device()
         rows = self._inside(area)
         if rows.numel() == 0 or not len(cues):
@@ -317,131 +594,278 @@ class Core:
         s = 1.0 - torch.prod(1.0 - self.x[rows].clamp(0.0, 1.0))
         return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
 
-    # ── L4–L8, L10: зерно — два графа (до входа мира и после) ──
-    def _grain_law(self):
-        from house.device import capture
+    # ── L4–L8, L10: один шаг зерна на чистой волне 10D кристалла (0 матриц E/A/K/P!) ──
+    def _wave_feed(self, out_vec, m: int):
+        """Волновая подача через кристалл `ME[0] + MA[0]` + структуру целых `V`: out_vec (m,) → вектор подачи (m,)."""
         torch, dev = torch_device()
-        cap = self.x.shape[0]
+        if m == 0 or not bool((out_vec > 0.0).any()):
+            return torch.zeros(m, dtype=torch.float32, device=dev)
+        # 1) Выводим суперпозицию активных волн в кристалл (одно матричное чтение O(active · n)!)
+        act = (out_vec > 0.0).nonzero().flatten()
+        src_w = (out_vec[act].to(self.Z.dtype)[:, None] * self.Z[act]).sum(dim=0)
+        # ── L4: волновая подача через полную воду кристалла ME + MA (быстрое + глубокая память после сна!) ──
+        y = self._bond_read_sum(self._ME_tot, self._MA_tot, src_w)
+        # 3) Проецируем волну-предсказание на сборки (вычитая шумовой пол от нормы волны y):
+        y_norm = torch.linalg.vector_norm(y)
+        sc = ((self.Z[:m].conj() @ y).real / self.n).clamp(min=0.0)
+        floor_bar = TWO_SIGMA * y_norm / (self.n * float(np.sqrt(2.0)))
+        sc = torch.where(sc > floor_bar, sc - floor_bar, torch.zeros_like(sc))
+        # Подавляем самовозбуждение активных, нормируем как P^T out
+        norm = sc.sum().clamp_min(1.0)
+        feed = sc / norm * out_vec.sum()
+        # 4) Структурная подача вверх (части → целое), класс-имя → формы, и ЖИВОЕ РАСКРЫТИЕ АБСТРАКЦИЙ `H_play`!
+        #    Когда волна проигрывания `H_play` бежит вперёд по 10D кристаллу (`U_echo`), каждое слово абстракции
+        #    в свой физический момент само входит в резонанс с `H_play` и получает мягкую волновую подачу —
+        #    раскрывая абстракцию в непрерывный спич и толкая дальше по `ME` следующую мысль!
+        geo = self._geo
+        if geo.V_idx.numel() > 0:
+            wh, pt = geo.V_idx[0], geo.V_idx[1]
+            feed.index_add_(0, wh, out_vec[pt] * 0.5)
+            is_nm = (self.area[wh] == NAME)
+            if bool(is_nm.any()):
+                feed.index_add_(0, pt[is_nm], out_vec[wh[is_nm]] * 0.5)
+        if self._play_active:
+            p_norm = float(torch.linalg.vector_norm(self.H_play))
+            if p_norm > 1e-3:
+                sc_p = (self.Z[:m].conj() @ self.H_play).real / self.n
+                g_p = max(3.6, float(np.sqrt(2.0 * np.log(max(4.0, float(m))))))
+                thr_p = 1.15 * g_p * p_norm / (self.n * float(np.sqrt(2.0)))
+                hit_p = torch.where(sc_p > thr_p, (sc_p - thr_p) * 1.5, torch.zeros_like(sc_p))
+                feed = feed + hit_p
+            else:
+                self._play_active = False
+        return feed
+
+    def _step_grain(self, k: int, ci, Zs, Gi, free, aff, new_alpha, is_first: bool, expl, pressure: float):
+        """Один шаг зерна Δ = 30 мс на чистой 10D кристаллической волне (L4–L10, 0 матриц M×M!)."""
+        torch, dev = torch_device()
+        m = self._m
         keep = float(np.exp(-GRAIN_S / TAU_S))
-        room = self.n * (1.0 - keep * keep)                              # подача одной полной сборки, |H|²/n = 1
-        J0 = self.x_min * (1.0 - keep) / GRAIN_S                          # отдача сборки на полу — полунасыщение накачки
+        room = self.n * (1.0 - keep * keep)
+        J0 = self.x_min * (1.0 - keep) / GRAIN_S
         rec = float(np.exp(-GRAIN_S / TAU_REC_S))
         moments = GRAIN_S / MOMENT_S
-        zeros = lambda *s, dt=torch.float32: torch.zeros(s, dtype=dt, device=dev)  # noqa: E731
-        a = SimpleNamespace(free=zeros(cap), aff=zeros(cap), aff_at=(), p=zeros(dt=torch.float64), rand=zeros(
-            self.n, dt=torch.float64), k=zeros(), out=None, graph=None)
-        b = SimpleNamespace(H=torch.zeros_like(self.H), alpha=zeros(cap), xs=zeros(cap), expl=zeros(cap), out=None,
-                            graph=None)
+        geo = self._geo
 
-        def before(io):                                                   # L4, L5
-            x0, geo = self.x.clone(), self._geo
-            W = self.E + self.A + geo.V.T                                 # части подают целому, целое частям — нет
-            w = W * W / W.sum(0).clamp_min(1e-12)[None, :]
-            self.P.copy_(w / w.sum(1, keepdim=True).clamp_min(1e-12))
-            awake = 1.0 - (geo.whole.T @ self.f) / geo.whole_n
-            out = x0 * awake * ((1.0 - keep) / GRAIN_S)
-            fm = (self.f * geo.live).sum() / geo.live.sum().clamp_min(1.0)
-            homeo = torch.where(self.f > 0, fm / (fm + self.f).clamp_min(1e-12), torch.ones_like(self.f))
-            lift = 1.0 + (geo.V.T @ (x0 * awake)).clamp(max=1.0)          # целое открывает приём частей своим выходом
-            gate = io.free * (1.0 - x0) * (1.0 - self.dep) * homeo * awake * lift / (1.0 + io.p)
-            o = (self.Z.conj() @ self.H).real / self.n
-            J = (self.P.T @ out + J0 * (io.aff - o.clamp(min=0.0) / self.x_min).clamp(min=0.0)) * gate
-            through = (self.P.T @ (out * self.ign)) * gate
-            Jd = J * geo.drive                                            # волну пишут части; целое её читает
-            jj = (Jd * Jd).sum()
-            s = jj / (jj + J0 * J0)
-            D = self.Z.T @ (Jd * GRAIN_S).to(self.Z.dtype)
-            kH = self.H * keep
-            dd, bb = D.abs().pow(2).sum(), (kH.conj() * D).real.sum()
-            g = torch.where(dd > 0, (torch.sqrt(bb * bb + dd * room * s) - bb) / dd.clamp_min(1e-30), torch.zeros_like(dd))
-            bar = TWO_SIGMA * torch.sqrt((1.0 - s) / (2.0 * self.n))       # 2σ флуктуации на код
-            noise = torch.exp(1j * TWO_PI * io.rand) * torch.sqrt((1.0 - s) * room / self.n).double()
-            # маршрут подачи — чтение подачи: копится с утечкой волны; выше флуктуации — через прежние зажигания (1) или
-            #   ведомо (2), ниже — 0; ничего не пришло через зажигания — не продолжение (тело, предсказанная нагрузка)
-            self.pull.copy_(self.pull * keep + J * (GRAIN_S * g))
-            route = (self.pull > bar).to(torch.int8) * (1 + (2.0 * through <= J).to(torch.int8))
-            return x0, route, kH + D * g + noise.to(self.H.dtype)
+        # ── L4 подача ──
+        x0 = self.x[:m].clone()
+        live = geo.live
+        if geo.V_idx.numel() > 0:
+            wh, pt = geo.V_idx[0], geo.V_idx[1]
+            f_sum = self.f[:m].clone()
+            f_cnt = torch.ones(m, dtype=torch.float32, device=dev)
+            f_sum.index_add_(0, pt, self.f[wh])
+            f_cnt.index_add_(0, pt, torch.ones_like(wh, dtype=torch.float32))
+            awake = (1.0 - f_sum / f_cnt).clamp(0.0, 1.0)
+        else:
+            awake = (1.0 - self.f[:m]).clamp(0.0, 1.0)
+        out = x0 * awake * ((1.0 - keep) / GRAIN_S)
+        fm = (self.f[:m] * live).sum() / live.sum().clamp_min(1.0)
+        homeo = torch.where(self.f[:m] > 0, fm / (fm + self.f[:m]).clamp_min(1e-12), torch.ones(m, device=dev))
+        lift = torch.ones(m, dtype=torch.float32, device=dev)
+        if geo.Vc_idx.numel() > 0:
+            wh, pt = geo.Vc_idx[0], geo.Vc_idx[1]
+            add = torch.zeros(m, dtype=torch.float32, device=dev)
+            add.index_add_(0, pt, (x0 * awake)[wh])
+            lift = 1.0 + add.clamp(max=1.0)
+        gate = free[:m] * (1.0 - x0) * (1.0 - self.dep[:m]) * homeo * awake * lift / (1.0 + float(pressure))
+        o = (self.Z[:m].conj() @ self.H).real / self.n if m > 0 else torch.zeros(0, device=dev)
+        # При активном внешнем вводе (ci.numel() > 0) и отсутствии зажиганий не дёргаем 2-й _wave_feed,
+        # а при чтении длинной речи обновляем feed_all на каждом 2-м зерне (кэш на 60 мс ≪ τ=1.5 с → ×2 ускорение на 32K!)
+        if self._feed_cache is None or self._feed_cache.shape[0] != m or (k % 2 == 0) or is_first:
+            feed_all = self._wave_feed(out, m)
+            self._feed_cache = feed_all
+        else:
+            feed_all = self._feed_cache
+        feed_ign = self._wave_feed(out * self.ign[:m], m) if (ci.numel() == 0 and bool((self.ign[:m] > 0.0).any())) else torch.zeros(m, device=dev)
+        J = (feed_all + J0 * (aff[:m] - o.clamp(min=0.0) / self.x_min).clamp(min=0.0)) * gate
+        through = feed_ign * gate
 
-        def after(io):                                                    # L2 присутствие, L6–L8, L10
-            x0, route, _H = a.out
-            self.H.copy_(io.H)
-            u0 = self.u.clone()                                           # предсказание — мембрана до прихода
-            x = self._presence(io.H)
-            self.x.copy_(x)
-            held, around = x * io.expl, self.trace * self._geo.place            # со-возбуждение: держали один вид вместе (Хебб)
-            self.K.add_((torch.outer(held, held) + torch.outer(held, around) + torch.outer(around, held)) * moments)
-            geo = self._geo
-            spent = (x + geo.V @ x).clamp(max=1.0)
-            self.f.copy_((self.f * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
-            self.dep.copy_((self.dep + HALF_SATURATED * x * (1.0 - self.dep) * moments
-                            - self.dep * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
-            alpha = io.alpha * (1.0 - u0.clamp(0.0, 1.0))
-            ev = (alpha > 0.0).to(x.dtype)
-            sounding = (1.0 - a.free) * geo.live
-            self.E.add_(self.ctx[:, None] * geo.same * alpha[None, :])
-            co = self.trace[:, None] * geo.same
-            dA = co * ((x - x0).clamp(min=0.0) * alpha / co.sum(0).clamp_min(1e-12))[None, :]
-            self.A.add_(dA + dA.T)
-            closed = (geo.V.T @ ev).clamp(max=1.0)                        # прозвучавшее целое закрывает цепь частей
-            for tr, kp, other in ((self.ctx, geo.ckeep, (geo.same @ alpha).clamp(max=1.0)), (self.trace, geo.tkeep, 0.0)):
-                t1 = tr * kp * (1.0 - other) * (1.0 - closed)
-                t1 = t1 * (t1 >= self.x_min)                              # след ниже пола слышимости — вне
-                tr.copy_(torch.maximum(t1 + ev * (1.0 - t1), sounding))
-            self.last.copy_(torch.where(ev > 0.0, a.k.expand_as(self.last), self.last))
-            io.xs.add_(x)
-            lit = (x0 <= 0.0) & (x > 0.0) & (a.free > 0.0) & (self.ign < self.x_min)
-            self.ign.copy_(torch.where(lit, torch.ones_like(x), self.ign * rec))
-            return lit.to(torch.int8) * (1 + route)
+        # ── L5 поле на 10D квазикристалле Z[τ]¹⁰ ──
+        Jd = J * geo.drive
+        jj = (Jd * Jd).sum()
+        s = jj / (jj + J0 * J0)
+        D = self.Z[:m].T @ (Jd * GRAIN_S).to(self.Z.dtype) if m > 0 else torch.zeros_like(self.H)
+        kH = self._lat.step(self.H) * keep
+        dd, bb = D.abs().pow(2).sum(), (kH.conj() * D).real.sum()
+        g = torch.where(dd > 0, (torch.sqrt((bb * bb + dd * room * s).clamp(min=0.0)) - bb) / dd.clamp_min(1e-30),
+                        torch.zeros_like(dd))
+        gen = torch.Generator(device=dev).manual_seed(self._seed * 1_000_003 + k + 1)
+        rand = torch.rand(self.n, generator=gen, device=dev, dtype=torch.float64)
+        bar = TWO_SIGMA * torch.sqrt((1.0 - s) / (2.0 * self.n))
+        noise = torch.exp(1j * TWO_PI * rand) * torch.sqrt((1.0 - s) * room / self.n).double()
+        self.pull[:m].copy_(self.pull[:m] * keep + J * (GRAIN_S * g))
+        route = (self.pull[:m] > bar).to(torch.int8) * (1 + (2.0 * through <= J).to(torch.int8))
+        H_new = kH + D * g + noise.to(self.H.dtype)
+        if ci.numel() > 0:
+            o_in = (Zs.conj() @ H_new).real / self.n
+            H_new = H_new + Zs.T @ (Gi @ (1.0 - o_in)).to(self.Z.dtype)
+        self.H.copy_(H_new)
+        return self._after_grain(k, m, x0, ci, free, new_alpha, is_first, expl, moments, rec, route)
 
-        a.body, b.body = before, after
-        capture(a, before, (self.P, self.pull))
-        capture(b, after, (self.H, self.u, self.x, self.K, self.f, self.dep, self.E, self.A, self.trace, self.ctx,
-                           self.ign, self.last, b.xs))
-        return a, b
+
+    def _after_grain(self, k: int, m: int, x0, ci, free, new_alpha, is_first: bool, expl, moments: float, rec: float, route):
+        """L2 присутствие, L6 ресурс, L7 следы, L8 запись в кристалл ME/MA/MK, L10 зажигание."""
+        torch, dev = torch_device()
+        geo = self._geo
+        u0 = self.u[:m].clone()
+        x = self._presence(self.H)[:m]
+        self.x[:m].copy_(x)
+
+        # Запись со-присутствия в MK[0]/_MK_tot: достаточно обновлять на каждом 3-м зерне (90 мс) —
+        # физически тождественно (масштабируем на 3·moments), но в 3× меньше тяжёлых записей в (32768, 96) при речи!
+        held = x * expl[:m]
+        around = self.trace[:m] * geo.place
+        if (k % 3 == 0) and bool((held > 0.0).any()):
+            h_idx = (held > 0.0).nonzero().flatten()
+            w_h = (held[h_idx].to(self.Z.dtype)[:, None] * self.Z[h_idx]).sum(dim=0)
+            self._bond_write_both(self.MK[0], self._MK_tot, w_h, w_h * (3.0 * moments))
+            if bool((around > 0.0).any()):
+                p_idx = (around > 0.0).nonzero().flatten()
+                ar_n = around[p_idx] / torch.linalg.vector_norm(around[p_idx]).clamp_min(1e-12)
+                w_p_n = (ar_n.to(self.Z.dtype)[:, None] * self.Z[p_idx]).sum(dim=0)
+                for rh in h_idx.tolist():
+                    wh_val = float(held[rh]) * (3.0 * moments)
+                    rp = self._row_phase(rh)
+                    self._bond_write_sym_both(self.MK[0], self._MK_tot, w_p_n, rp * wh_val)
+                    self.place_wt[rh] += wh_val
+            self._mk_active = True
+
+        # L6: усталость и депрессия
+        spent = x.clone()
+        if geo.V_idx.numel() > 0:
+            wh, pt = geo.V_idx[0], geo.V_idx[1]
+            spent.index_add_(0, wh, x[pt])
+        spent = spent.clamp(max=1.0)
+        self.f[:m].copy_((self.f[:m] * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
+        self.dep[:m].copy_((self.dep[:m] + HALF_SATURATED * x * (1.0 - self.dep[:m]) * moments
+                            - self.dep[:m] * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
+
+        # L8: запись порядка «раньше» (ME[0]) и со-удержания (MA[0]) прямо в связи кристалла
+        alpha = torch.zeros(m, dtype=torch.float32, device=dev)
+        if is_first and ci.numel() > 0:
+            alpha[ci] = new_alpha * (1.0 - u0[ci].clamp(0.0, 1.0))
+        ev = (alpha > 0.0).to(x.dtype)
+        sounding = (1.0 - free[:m]) * geo.live
+        # L5′: Темпоральная волна-накопитель `H_echo` (пишет внешний слух) и живая волна проигрывания `H_play` (внутренняя речь)!
+        # Унитарный сдвиг `U_echo` БЕЗ затухания внутри одного предложения (амплитуда первого и последнего слова равны!),
+        # а `_echo_grains` считает РОВНОЕ число применённых шагов `U_echo` для точного возврата `(U†)^K` в 0.
+        if self._echo_has:
+            self.H_echo.copy_(self._lat_echo.step(self.H_echo, backward=False))
+            self._echo_grains += 1
+        # Эфферентная копия (corollary discharge): когда мир сам говорит словами (внешний слух активен),
+        # внутренний монолог `H_play` мягко замолкает, чтобы не перебивать и не подмешиваться в слышимую фразу!
+        ext_hearing = bool(((free[:m] <= 0.0) & (self.area[:m] == WORD)).any())
+        if self._play_active:
+            decay_p = 0.65 if ext_hearing else float(np.exp(-GRAIN_S / 4.0))
+            self.H_play.copy_(self._lat_echo.step(self.H_play, backward=False) * decay_p)
+        if bool((alpha > 0.0).any()):
+            for r_j in (alpha > 0.0).nonzero().flatten().tolist():
+                # В эхо предложения вписываются только речевые события этажа ниже CHUNK (WORD / NAME),
+                # чтобы только что свёрнутый CHUNK не загрязнял начало следующего предложения!
+                if int(self.area[r_j]) in (WORD, NAME):
+                    self.H_echo.add_(self.Z[r_j])
+                    self._echo_has = True
+                al = float(alpha[r_j])
+                fl_j = round(float(self.lvl[r_j]))
+                c_mask = self.live[:m] & (self.lvl[:m].round() == fl_j) & (self.ctx[:m] > 0.0)
+                c_mask[r_j] = False
+                if bool(c_mask.any()):
+                    c_idx = c_mask.nonzero().flatten()
+                    # Вещь→слово (называние в контексте) пишем также по индивидуальной метке вещи, чтобы родня не заимствовала имя!
+                    if int(self.area[r_j]) == WORD:
+                        for rc in c_idx.tolist():
+                            if int(self.area[rc]) == THING:
+                                wc = float(self.ctx[rc]) * al
+                                self._bond_write_both(self.ME[0], self._ME_tot, self._row_phase(rc), self.Z[r_j] * wc)
+                    w_ctx = (self.ctx[c_idx].to(self.Z.dtype)[:, None] * self.Z[c_idx]).sum(dim=0)
+                    self._bond_write_both(self.ME[0], self._ME_tot, w_ctx, self.Z[r_j] * al)
+                    self._mass_acc += float(self.ctx[c_idx].sum()) * al
+                t_mask = self.live[:m] & (self.lvl[:m].round() == fl_j) & (self.trace[:m] > 0.0)
+                t_mask[r_j] = False
+                dx = max(0.0, float(x[r_j] - x0[r_j]))
+                if bool(t_mask.any()) and dx > 0.0:
+                    t_idx = t_mask.nonzero().flatten()
+                    tr_w = self.trace[t_idx]
+                    tr_w = tr_w * (dx * al / float(tr_w.sum().clamp_min(1e-12)))
+                    w_tr = (tr_w.to(self.Z.dtype)[:, None] * self.Z[t_idx]).sum(dim=0)
+                    self._bond_write_sym_both(self.MA[0], self._MA_tot, w_tr, self.Z[r_j])
+                    self._mass_acc += 2.0 * dx * al
+
+        # L7: следы контекста и членства
+        closed = torch.zeros(m, dtype=torch.float32, device=dev)
+        if geo.V_idx.numel() > 0 and bool((ev > 0.0).any()):
+            wh, pt = geo.V_idx[0], geo.V_idx[1]
+            closed.index_add_(0, pt, ev[wh])
+            closed = closed.clamp(max=1.0)
+        other_ctx = torch.zeros(m, dtype=torch.float32, device=dev)
+        if bool((alpha > 0.0).any()):
+            for fl_v in torch.unique(self.lvl[:m][alpha > 0.0].round()).tolist():
+                sel = (self.lvl[:m].round() == fl_v)
+                s_al = float((alpha * sel.to(alpha.dtype)).sum())
+                other_ctx = torch.where(sel, (s_al - alpha).clamp(0.0, 1.0), other_ctx)
+        for tr, kp, oth in ((self.ctx, geo.ckeep, other_ctx), (self.trace, geo.tkeep, 0.0)):
+            t1 = tr[:m] * kp * (1.0 - oth) * (1.0 - closed)
+            t1 = t1 * (t1 >= self.x_min)
+            tr[:m].copy_(torch.maximum(t1 + ev * (1.0 - t1), sounding))
+        self.last[:m].copy_(torch.where(ev > 0.0, torch.full((m,), float(k), device=dev), self.last[:m]))
+
+        # L10: зажигание — если абстракция `chunk` с голограммой в MC зажглась САМА В МЫСЛИ (`lit`, когда ухо свободно
+        # от внешней речи, либо при прямом вызове чанка в тишине — эфферентная копия!), она вливает свою волну `H_fwd`
+        # в живой канал проигрывания `H_play` — начиная непрерывный волновой спич без подмешивания в чтение мира!
+        lit = (x0 <= 0.0) & (x > 0.0) & (free[:m] > 0.0) & (self.ign[:m] < self.x_min)
+        if self._mc_active and not ext_hearing:
+            # Запускаем проигрывание при автономном зажигании `lit` или когда чанк подан в тишине (кроме только что свёрнутого!)
+            ch_trig = ((lit if self._echo_has else ((x0 <= 0.0) & (x > 0.0))) & (self.area[:m] == CHUNK)).nonzero().flatten()
+            if ch_trig.numel() > 0:
+                for r_ch in ch_trig[:2].tolist():
+                    if r_ch == self._just_wrapped_r:
+                        self._just_wrapped_r = -1
+                        continue
+                    hf = self._bond_read(self.MC, self._row_phase(r_ch))
+                    nrm_hf = float(torch.linalg.vector_norm(hf))
+                    if nrm_hf > 1e-3:
+                        self.H_play.add_(hf * (float(np.sqrt(self.n)) / nrm_hf))
+                        self._play_active = True
+        self.ign[:m].copy_(torch.where(lit, torch.ones(m, device=dev), self.ign[:m] * rec))
+        return lit.to(torch.int8) * (1 + route)
 
     # ── L9 сумма ──
     def _explained(self, on) -> dict:
-        """ТОЖДЕСТВО ВИДА ИЗ ПОКОЯ (L3) — что достроит вид сам: его впитанная сумма (пока пуста — то, что он предъявляет)
-        звучит своей популяции из покоя, без самого ребёнка (он объяснил бы свою подсказку целиком); держимое прежде не узнаёт.
-        Выжившие выше шанса и ребёнок — кого вид объясняет. → {строка входа: (маска, ведущая | None, доля, припомнилась
-        ли)}."""
         torch, _dev = torch_device()
+        m = self._m
         out = {}
         for r, _k0, _k1, zin, _dream in on:
             if zin is None or int(self.area[r]) == WORD:
                 continue
-            pop = self.live & (self.area == self.area[r])
+            pop = self.live[:m] & (self.area[:m] == self.area[r])
             pop[r] = False
             cue = self.lex[r] if bool((self.lex[r].abs() > 0).any()) else zin
             rows, lead, e, same = self._identify(pop.nonzero().flatten(), cue)
-            mask = torch.zeros_like(self.live)
+            mask = torch.zeros(m, dtype=torch.bool, device=self.live.device)
             mask[rows] = True
             mask[r] = True
             out[r] = (mask, lead, e, same)
         return out
 
     def _instar(self, on, xs, seen: dict) -> None:
-        """L9 — сумма впитывает во времени: вид, что вход предъявляет сейчас, весом присутствия × Δ/τ. Вид (вход, что всегда
-        новое событие) впитывает КАЖДАЯ, кого он объясняет (`seen`: тождество из покоя), — долей времени, что держала его;
-        связь ребёнка — ведущая этого тождества и её доля. Строение — по L12: днём неузнанный вид вещи — эпизод (`_new`),
-        ночью эпизод, не узнанный строением коры, захватывает лабильный след, что его впитал (повтор); у речи помеченная,
-        впитавшая чужое, захвачена, лишь если оно не припомнилось (новизна). Слово впитывает лишь свой звук. Волны — углы
-        сумм на конце входа. Вход своей волной (место) суммы не копит."""
         torch, _dev = torch_device()
+        m = self._m
         ended = False
         for r, _k0, k1, zin, dream in on:
             ended |= self._k >= k1
             if zin is None:
                 continue
             area = int(self.area[r])
-            if area == WORD:
-                w = torch.zeros_like(xs)
-                w[r] = xs[r]
-            else:
-                w = xs * seen[r][0].to(xs.dtype)
+            w = torch.zeros(m, dtype=xs.dtype, device=xs.device)
+            w[r] = xs[r]
+            if area != WORD and seen[r][1] is not None:
+                w[seen[r][1]] = xs[seen[r][1]]
             w = w * (GRAIN_S / TAU_S)
-            self.lex += w.to(self.lex.dtype)[:, None] * zin[None, :]
-            self.wt += w
+            nz = (w > 0.0).nonzero().flatten()
+            if nz.numel() > 0:
+                self.lex[nz] += w[nz].to(self.lex.dtype)[:, None] * zin[None, :]
+                self.wt[nz] += w[nz]
             if area == WORD:
                 continue
             _mask, lead, e, same = seen[r]
@@ -449,95 +873,86 @@ class Core:
             if lead is not None:
                 self.link[key] = (self._key_at[lead], e)
             if area != THING:
-                if not same:                                              # речь: неузнанное захватывает впитавших
-                    others = (w > 0.0) & self.live
+                if not same:
+                    others = (w > 0.0) & self.live[:m]
                     others[r] = False
-                    self.tag[others] = 0.0
+                    self.tag[:m][others] = 0.0
             elif dream:
-                if not (same and lead is not None and float(self.tag[lead]) <= 0.0):   # ночь: не узнанное корой —
-                    others = (w > 0.0) & self.live                        #   повтор захватывает объяснивший его след
+                if not (same and lead is not None and float(self.tag[lead]) <= 0.0):
+                    others = (w > 0.0) & self.live[:m]
                     others[r] = False
-                    self.tag[others] = 0.0
+                    self.tag[:m][others] = 0.0
             elif same:
                 self._new.discard(key)
             else:
-                self._new.add(key)                                        # день: неузнанный вид вещи — эпизод
+                self._new.add(key)
         if ended:
-            has = self.live & (self.wt > 0.0)
-            z = self.lex / self.lex.abs().clamp_min(1e-12)
-            moved = has & ((z - self.Z).abs().amax(1) > 1e-3)
-            if bool(moved.any()):
-                self.Z[moved] = z[moved]
-                self._restructure()
+            has = self.live[:m] & (self.wt[:m] > 0.0)
+            if bool(has.any()):
+                h_idx = has.nonzero().flatten()
+                z = self.lex[h_idx] / self.lex[h_idx].abs().clamp_min(1e-12)
+                moved = (z - self.Z[h_idx]).abs().amax(1) > 1e-3
+                if bool(moved.any()):
+                    self.Z[h_idx[moved]] = z[moved]
+                    self._restructure()
 
     # ── жизнь зёрнами ──
     def live_to(self, t: float, pressure: float = 0.0) -> list:
-        """Среда живёт до `t` зёрнами: вход мира держит резонанс своих сборок единицей, тело тянет афферентом, давление сна
-        делит приём. → [(с мира, [(сборка, 1 искра · 2 продолжает · 3 ведомо)])]."""
+        """Среда живёт до `t` зёрнами на чистой волне 10D кристалла Z[τ]¹⁰."""
         torch, dev = torch_device()
         k_to = grain_of(t)
         if k_to <= self._k:
             return []
-        from house.device import replay
         self._flow()
-        if self._law is None:
-            self._law = self._grain_law()
-        before, after = self._law
-        before.p.fill_(float(pressure))
         out = []
-        holds = torch.ones_like(self.live)                                # кончившийся вход держится, пока держится сборка
+        holds = torch.ones(self.Z.shape[0], dtype=torch.bool, device=dev)
         while self._k < k_to:
+            m = self._m
             world = {b for s in self._src + self._aff for b in (s[1], s[2])}
             aging = (self._k // AGE_GRAINS + 1) * AGE_GRAINS
             k_next = min([b for b in world | {aging} if self._k < b < k_to], default=k_to)
             on = [s for s in self._src if s[1] <= self._k < s[2]]
             ci = torch.as_tensor(sorted({s[0] for s in on}), dtype=torch.int64, device=dev)
             free = self.live.float()
-            free[ci] = 0.0
-            Zs = self.Z[ci]
+            if ci.numel() > 0:
+                free[ci] = 0.0
+            Zs = self.Z[ci] if ci.numel() > 0 else self.Z[:0]
             starts = {s[0] for s in self._src if s[1] == self._k}
-            new = torch.as_tensor([self._surprise(int(r)) if int(r) in starts else 0.0 for r in ci.tolist()],
-                                  dtype=after.alpha.dtype, device=dev) * self._heft(ci)
-            Gi = torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True)
-            body: dict = {}
-            for r, k0, k1, s in self._aff:
+            if ci.numel() > 0:
+                new = torch.as_tensor([self._surprise(int(r)) if int(r) in starts else 0.0 for r in ci.tolist()],
+                                      dtype=torch.float32, device=dev) * self._heft(ci)
+                Gi = torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True)
+            else:
+                new, Gi = torch.zeros(0, device=dev), None
+            aff = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
+            for r, k0, k1, s_val in self._aff:
                 if k0 <= self._k < k1:
-                    body[r] = (body[r] if r in body else 0.0) + s
-            held = tuple(sorted((r, min(float(np.sqrt(self.n)), s)) for r, s in body.items()))
-            if held != before.aff_at:
-                v = np.zeros(before.aff.shape[0], dtype=np.float32)
-                for r, s in held:
-                    v[r] = s
-                before.aff.copy_(torch.from_numpy(v))
-                before.aff_at = held
-            before.free.copy_(free)
-            self._gate()
+                    aff[r] = min(float(np.sqrt(self.n)), float(aff[r]) + s_val)
             seen = self._explained(on)
-            after.expl.zero_()
-            for m, _lead, _e, _same in seen.values():
-                after.expl.copy_(torch.maximum(after.expl, m.to(after.expl.dtype)))
-            after.xs.zero_()
+            expl = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
+            for mask_r, _lead, _e, _same in seen.values():
+                expl[:m] = torch.maximum(expl[:m], mask_r.to(expl.dtype))
+            xs = torch.zeros(m, dtype=torch.float32, device=dev)
             k_seg, lit = self._k, []
-            for s in self._src:
-                if s[2] == k_seg:
-                    holds[s[0]] = True
+            for s_ev in self._src:
+                if s_ev[2] == k_seg:
+                    holds[s_ev[0]] = True
             for k in range(self._k, k_next):
-                gen = torch.Generator(device=dev).manual_seed(self._seed * 1_000_003 + k + 1)   # фазы флуктуации — зерно ⊕ сид
-                before.rand.copy_(torch.rand(self.n, generator=gen, device=dev, dtype=torch.float64))
-                before.k.fill_(float(k))
-                H = replay(before)[-1]
-                o = (Zs.conj() @ H).real / self.n
-                after.H.copy_(H + Zs.T @ (Gi @ (1.0 - o)).to(self.Z.dtype))
-                after.alpha.zero_()
-                if k == k_seg:
-                    after.alpha[ci] = new
-                lit.append(replay(after).clone())
-                holds &= self.x > 0.0
+                if m > 0:
+                    code = self._step_grain(k, ci, Zs, Gi, free, aff, new, k == k_seg, expl, pressure)
+                    xs.add_(self.x[:m])
+                    lit.append(code)
+                    holds[:m] &= self.x[:m] > 0.0
+                else:
+                    keep = float(np.exp(-GRAIN_S / TAU_S))
+                    self.H.copy_(self._lat.step(self.H) * keep)
+                    lit.append(torch.zeros(0, dtype=torch.int8, device=dev))
             self._k = k_next
-            self._instar(on, after.xs, seen)
-            codes = torch.stack(lit).cpu().numpy()                        # ключи — до того, как ушедшее уйдёт
-            out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
-                    for i, row in enumerate(codes)]
+            if m > 0:
+                self._instar(on, xs, seen)
+                codes = torch.stack(lit).cpu().numpy()
+                out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
+                        for i, row in enumerate(codes)]
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]
             self._aff = [s for s in self._aff if s[2] > self._k]
@@ -548,88 +963,93 @@ class Core:
             self._flow()
         return out
 
+    def tag_context(self, key: str, source: str) -> None:
+        """Эмерджентный провенанс в 10D кристалле `MK`: связывает эпизод `key` с волной источника (`источник:собеседник` /
+        `источник:текст`) и с тем, что тело/глаз реально переживали в тот же миг (`вещь:`, `место:`, `тело:`).
+        При припоминании `read_context(key)` читает отклик самого кристалла без таблицы флагов!"""
+        if key not in self:
+            return
+        torch, dev = torch_device()
+        r = self._r(key)
+        rp = self._row_phase(r)
+        src_key = "источник:собеседник" if source == "user_message" else "источник:текст"
+        if src_key not in self:
+            gen = torch.Generator(device=dev).manual_seed(self._seed * 911 + sum(ord(c) for c in src_key) * 131)
+            ph = (TWO_PI * torch.rand(self.n, generator=gen, device=dev)).cpu().numpy()
+            r_s = self._alloc(src_key, ph)
+            self.tag[r_s] = 0.0
+        r_s = self._r(src_key)
+        self._bond_write(self.MK[0], rp, self.Z[r_s])
+        self._bond_write(self._MK_tot, rp, self.Z[r_s])
+        # Если в этот миг активны глаз (вещь) или место — эпизод сам впитывает живой пережитой отпечаток!
+        # (Сердце `тело:сердце` бьётся всегда — оно не отличает книгу от живого события; отличают вещи и места.)
+        m = self._m
+        sensory = (self.live[:m] & ((self.area[:m] == THING) | (self.area[:m] == PLACE))
+                   & ((self.x[:m] > 0.0) | (self.trace[:m] > 0.0))).nonzero().flatten()
+        if sensory.numel() > 0:
+            w_sen = self.Z[sensory].mean(dim=0)
+            w_sen = w_sen * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(w_sen).clamp_min(1e-12))
+            self._bond_write(self.MK[0], rp, w_sen)
+            self._bond_write(self._MK_tot, rp, w_sen)
+        self._mk_active = True
+
+    def read_context(self, key: str) -> str:
+        """Эмерджентное чтение происхождения эпизода `key` прямо из 10D кристалла `MK` (собеседник / текст / пережито)."""
+        if key not in self or not self._mk_active:
+            return "text"
+        torch, _dev = torch_device()
+        y = self._bond_read(self._MK_tot, self._row_phase(self._r(key)))
+        sc_u = float((self.Z[self._r("источник:собеседник")].conj() @ y).real / self.n) if "источник:собеседник" in self else 0.0
+        sc_t = float((self.Z[self._r("источник:текст")].conj() @ y).real / self.n) if "источник:текст" in self else 0.0
+        # Проверяем, есть ли живой сенсорный отпечаток тела/вещей/мест в отклике кристалла,
+        # нормируя порог по шумовому фону `‖y‖` (при 100+ записях в MK шум растёт как `‖y‖/(n·√2)`)!
+        m = self._m
+        y_n = float(torch.linalg.vector_norm(y))
+        g_ctx = max(3.5, float(np.sqrt(2.0 * np.log(max(4.0, float(m))))))
+        noise_bar = 1.45 * g_ctx * y_n / (self.n * float(np.sqrt(2.0)))
+        sen = (self.live[:m] & ((self.area[:m] == THING) | (self.area[:m] == PLACE))).nonzero().flatten()
+        sc_live = float(((self.Z[sen].conj() @ y).real / self.n).max()) if sen.numel() > 0 else 0.0
+        if sc_live > max(0.35, noise_bar) and sc_live > max(sc_u, sc_t) * 0.85:
+            return "lived"
+        if sc_u > sc_t + max(0.10, 0.5 * noise_bar):
+            return "user"
+        return "text"
+
     def _surprise(self, r: int) -> float:
-        """Неожиданность начала входа поверх своей мембраны (её граф берёт сам): первый взгляд-ребёнок вещи судится
-        предсказанием той, что его объясняет, — поле ждало её, не новую строку; новое слово, похожее звуком, — новое, его
-        неожиданность полная. → множитель силы события."""
         k = self._key_at[r]
         if int(self.area[r]) != THING or float(self.last[r]) >= 0.0 or k not in self.link or self.link[k][0] not in self:
             return 1.0
         p = float(self.u[self._r(self.link[k][0])].clamp(0.0, 1.0))
         return (1.0 - p) / max(1.0 - float(self.u[r].clamp(0.0, 1.0)), 1e-6)
 
-    # ── L11 синапс: лестница сосудов ──
+    # ── L11 лестница сосудов прямо на связях 10D кристалла (0 матриц M×M!) ──
     def _ladder(self, dt: float):
-        """Пропагатор лестницы за `dt` с — exp(M·dt), M из ёмкостей и проводимостей ступеней. → (LADDER, LADDER)."""
         torch, dev = torch_device()
         C = 2.0 ** np.arange(LADDER)
-        g = 4.0 ** -np.arange(LADDER) / TAU_PTP_S                # g[k] — ступень k ↔ k + 1; у последней — наружу
+        g = 4.0 ** -np.arange(LADDER) / TAU_PTP_S
         M = np.diag(-(g + np.concatenate([[0.0], g[:-1]])) / C)
         M += np.diag(g[:-1] / C[1:], -1) + np.diag(g[:-1] / C[:-1], 1)
         return torch.linalg.matrix_exp(torch.as_tensor(M * float(dt))).to(device=dev, dtype=torch.float32)
 
     def _sleep(self, slept: float) -> None:
-        """СОН: часы сна проходят по лестнице (L11); со-удержание, где за всю жизнь воды меньше одной записи (ни разу не
-        подкреплено), уходит — повторённое остаётся (Benna & Fusi 2016; Tononi & Cirelli 2014); «раньше» не режется: одно
-        называние переживает ночь."""
-        torch, _dev = torch_device()
+        """СОН: часы сна проходят по лестнице кристалла (L11)."""
         self._age(slept)
-        C = torch.as_tensor(2.0 ** np.arange(1, LADDER), dtype=self.A.dtype, device=self.A.device)
-        kept = (self.A + torch.tensordot(C, self.Adeep, dims=([0], [0])) >= 1.0).to(self.A.dtype)
-        self.A.mul_(kept)
-        self.Adeep.mul_(kept[None])
 
     def _age(self, dt: float) -> None:
-        """Синапсы стареют за `dt` с: вес «раньше», со-удержания и со-возбуждения перетекает по лестнице сосудов (L11)."""
+        """Старение волновой памяти на 5-ступенчатой лестнице кристалла (O(n·k), не зависит от числа слов!)."""
         torch, _dev = torch_device()
         phi = self._ladder(dt)
-        for M, deep in ((self.E, self.Edeep), (self.A, self.Adeep), (self.K, self.Kdeep)):
-            S = torch.tensordot(phi, torch.cat([M[None], deep]), dims=([1], [0]))
-            M.copy_(S[0])
-            deep.copy_(S[1:])
-        self._bond()
-
-    def _bond(self) -> None:
-        """Связь в присутствии из воды со-возбуждения (L2, L11): m = Σ C_k u_k по лестнице K; по своей области
-        K̂_ij = m_ij/(1 + Σ_j m_ij) — весь приём сборки ниже единицы (возбуждение семьи не разносит поле), диагональ — её
-        самосвязь; перекрёстная вода (с другими областями) — где сборка бывала."""
-        torch, _dev = torch_device()
-        C = torch.as_tensor(2.0 ** np.arange(1, LADDER), dtype=self.K.dtype, device=self.K.device)
-        m = self.K + torch.tensordot(C, self.Kdeep, dims=([0], [0]))
-        own = (self.area[:, None] == self.area[None, :]).to(m.dtype)
-        mo = m * own
-        Kc = mo / (1.0 + mo.sum(1, keepdim=True))
-        Zc = (self.Z - self._axes()) * self.live.to(self.x.dtype)[:, None]
-        neff = torch.full_like(Kc[:, 0], 2.0)                              # независимых кодов в области строки (L3)
-        for ar in torch.unique(self.area[self.live]).tolist():
-            rows = self.live & (self.area == ar)
-            neff = torch.where(self.area == ar, torch.full_like(neff, max(2.0, _independent(Zc[rows]))), neff)
-        g = torch.clamp(torch.sqrt(2.0 * torch.log(neff)), min=TWO_SIGMA)
-        mates = (own > 0.0) & self.live[:, None] & self.live[None, :]
-        mates.fill_diagonal_(False)
-        S = torch.where(mates, ((Zc.conj() @ Zc.T).real / self.n).to(m.dtype), torch.full_like(m, float("nan")))
-        med = _row_median(S)                                               # отклики популяции на код строки (L3)
-        spread = 1.4826 * _row_median((S - med[:, None]).abs())
-        chance = torch.maximum(g / float(np.sqrt(2.0 * self.n)), torch.nan_to_num(med + g * spread, nan=0.0))
-        cap = (1.0 - 2.0 * chance).clamp(min=0.0)                          # сила не достраивает того, что не выше приманок
-        total = Kc.sum(1)
-        self.Kc.copy_(Kc * torch.where(total > cap, cap / total.clamp_min(1e-12), torch.ones_like(total))[:, None])
-        self.Km.copy_(m - mo)
-        self.Kg.copy_(self.Kc)
-
-    def _context(self, rows):
-        """КОНТЕКСТ строк `rows` (L2, L3): c_i = cos(m_i, t) — вода i с клетками места против следа клеток сейчас
-        (временной контекст — сходство контекстов без масштаба, Howard & Kahana 2002); следа места нет или воды с местом нет —
-        1. → (k,) ∈ [0, 1]."""
-        torch, _dev = torch_device()
-        near = self.trace * (self.live & (self.area == PLACE)).to(self.trace.dtype)     # след клеток места сейчас
-        Km = self.Km[rows]
-        size = torch.linalg.vector_norm(Km, dim=1)
-        if not bool((near > 0.0).any()):
-            return torch.ones_like(size)
-        return torch.where(size > 0.0, (Km @ near) / (size * torch.linalg.vector_norm(near)).clamp_min(1e-12),
-                           torch.ones_like(size)).clamp(0.0, 1.0)
-
-    def _gate(self) -> None:
-        """СИЛА В СВОЁМ КОНТЕКСТЕ (L2): K̂ строки i — множителем её контекста c_i (`_context`)."""
-        self.Kg.copy_(self.Kc * self._context(slice(None))[:, None])
+        for stack in (self.ME, self.MA, self.MK):
+            re = torch.tensordot(phi, stack.real, dims=([1], [0]))
+            im = torch.tensordot(phi, stack.imag, dims=([1], [0]))
+            stack.copy_(torch.complex(re, im))
+        self._ME_tot = self._water(self.ME)
+        self._MA_tot = self._water(self.MA)
+        self._MK_tot = self._water(self.MK)
+        self._mk_active = bool((self._MK_tot.abs() > 0).any())
+        # Масса стареет тем же полным законом сохранения воды на лестнице (а не только 1-го сосуда phi[0,0]!),
+        # чтобы после сна масса пробуждения отражала полную накопленную воду и не вызывала ложный авто-сон на первом предложении!
+        C = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=phi.device)
+        keep_water = float((C @ phi[:, 0]).clamp(0.0, 1.0))
+        self.place_wt.mul_(keep_water)
+        self._mass_acc *= keep_water

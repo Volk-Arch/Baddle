@@ -7,7 +7,9 @@
            истины · мысль шла (шагов > 0); учитель ждёт взгляд — фиксацию глаза (саккады считает судья копией скачка
            `Gaze.now`), не хранилище органа. Всё — по выходам: что рот говорит, глядя (`looking_at`), и о чём мысль
            (`theme`); пере-рег. 10-23: F2′ · F2 («форма легла в то же имя») — устройство лексикона, не выход; снаружи их
-           следствие судят R2 и F3, рот после формы — печать. Запись carla_live2048, NL_NIGHT=1 — навязанная ночь между кругами (`NIGHT_S`); нужен
+           следствие судят R2 и F3, рот после формы — печать; пере-рег. 10-28 (Игорь: «лес на любых деревьях — нормально»):
+           ложное — имя САМОЙ вещи (припоминанием) без истины, имя рода (знакомостью) — печать: рода судья записи не знает.
+           Запись carla_live2048, NL_NIGHT=1 — навязанная ночь между кругами (`NIGHT_S`); нужен
            рот piper; names ⊕ lived одной записи — один проход
   places — пере-рег. 10-15, клетки места: круг 1 → ночь → связка → загрузка → круг 2: из видов круга 2 с клеткой круга 1
            рядом (3 м · 30°) узнанная клетка рождена в 3 м и 30° ≥ 85%, чужая ≤ 5% · стоя ≥ 1 с видов ≤ ⌈пройдено⌉, смен
@@ -210,7 +212,8 @@ class Names:
         self.run_fix = fix
         self.listen_out()
         said = self.mouth_says()
-        self.rows.append((i, lap, x, y, b, e, step, said, fix, eye is not None, gx))   # до всякой речи учителя в кадре
+        item = bool(self.rt.thing.looking_at(self.rt.law)[2])             # имя самой вещи (припоминание) | рода
+        self.rows.append((i, lap, x, y, b, e, step, said, fix, eye is not None, gx, item))   # до всякой речи учителя
         if lap == 0:
             if fix in self.named_fix:
                 word = self.named_fix[fix]
@@ -399,14 +402,18 @@ class Names:
             return bool((np.hypot(A[:, 0] - rows[k][2], A[:, 1] - rows[k][3]) <= SPACING_M).any())
         none = [k for k in L1 if rows[k][9] and T[k] is None]
         none_m = sum(rows[k][6] for k in none)
-        false = [k for k in none if rows[k][7] is not None and not near_anchor(k, rows[k][7])]
+        claims = [k for k in none if rows[k][7] is not None and not near_anchor(k, rows[k][7])]
+        false = [k for k in claims if rows[k][11]]                    # имя самой вещи там, где её нет
+        kinds = [k for k in claims if not rows[k][11]]                # имя рода — род судье не известен, печать
         aside = [k for k in none if rows[k][7] is not None and near_anchor(k, rows[k][7])]
         false_m = sum(rows[k][6] for k in false)
         fs = set(false)
         n_feps = len(runs_of([(k, rows[k][7] if k in fs else None) for k in L1]))
-        B.append(Bar("ложных имён: метров позы без истины",
+        B.append(Bar("ложных имён вещи: метров позы без истины",
                      f"{false_m:.1f} из {none_m:.0f} м ({false_m / max(none_m, 1e-9):.1%}) · кадров {len(false)} из "
                      f"{len(none)} · эпизодов {n_feps}", "≤ 1%", false_m <= 0.01 * none_m))
+        B.append(Bar("   имя рода без истины (знакомостью; род судье не известен)",
+                     f"кадров {len(kinds)} · {sum(rows[k][6] for k in kinds):.1f} м", "", None))
         B.append(Bar("   своё слово в стороне (в шаге учителя от якоря, вне линии)",
                      f"кадров {len(aside)} · {sum(rows[k][6] for k in aside):.1f} м", "", None))
 

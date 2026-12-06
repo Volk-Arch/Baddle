@@ -130,7 +130,31 @@ function attachServerDriveView() {
       // ⊙ ПАРА ПОКАЗЫВАЕТСЯ ПРИ СЕРВЕРНОМ ИСТОЧНИКЕ — у симулятора, записи и стереокамеры,
       //   то есть ровно у тех источников, ради которых контракт и заводился.
       if (res.paired !== undefined && res.paired !== null) showPairState(!!res.paired);
-      if (status) status.textContent = (srvState.say || '🏎 субстрат едет') +
+      let extra = '';
+      const tttPanel = document.getElementById('ttt-panel');
+      if (res.mode === 'ttt') {
+        const s = res.stats || {};
+        extra = ` · побед X:${s.win || 0} · O:${s.lose || 0} · ничьих:${s.draw || 0} · ходов:${s.legal || 0}` + (s.last ? ' · ' + s.last : '');
+        if (tttPanel) {
+          tttPanel.hidden = false;
+          const cells = res.cells || [];
+          tttPanel.querySelectorAll('.ttt-cell').forEach((btn) => {
+            const c = cells[Number(btn.dataset.cell)] || 0;
+            btn.textContent = c === 1 ? '✕' : (c === 2 ? '◯' : '');
+            btn.disabled = !res.human || c !== 0 || res.turn !== 2;
+          });
+          const info = document.getElementById('ttt-info');
+          if (info) info.textContent = res.human ? (res.turn === 2 ? 'Твой ход (◯): кликни свободную клетку' : 'Ход Baddle (✕) — смотрит глазом…') : 'Авто-игра: Baddle (✕) против бота (◯)';
+        }
+      } else {
+        if (tttPanel) tttPanel.hidden = true;
+        if (res.mode === 'dot' && res.stats) {
+          extra = ` · ${res.stats.phase || ''} · приездов: ${res.stats.arrivals || 0} · ударов: ${res.stats.blows || 0}`;
+        } else if (res.mode === 'mini_city' && res.stats) {
+          extra = ` · ход ${res.stats.speed || 0} м/с · проехал ${(res.stats.dist || 0).toFixed(1)} м · ${res.stats.on_road ? 'на дороге' : 'вне дороги'} · касаний: ${res.stats.hits || 0}`;
+        }
+      }
+      if (status) status.textContent = (srvState.say || '🏎 субстрат едет') + extra +
         (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
     } catch (e) { /* keep polling */ }
   }, 500);
@@ -159,10 +183,34 @@ setInterval(async () => {
 //    «запись» кнопкой, а камера с видео жили в ДРУГОЙ вкладке — то есть один и тот же вход был
 //    разложен по четырём разным местам в двух формах. Вход один; это способы его подать.
 const SOURCES = {
-  'src-camera':    { body: { source: 'camera' },                      say: 'живая стереопара' },
+  'src-mini-city': { body: { source: 'mini_city' },                    say: 'мини-город (без CARLA)' },
+  'src-ttt':       { body: { source: 'ttt', human: false },            say: 'крестики-нолики (авто)' },
+  'src-ttt-human': { body: { source: 'ttt', human: true },             say: 'игра с Baddle (ты — ◯)' },
+  'src-dot':       { body: { source: 'dot' },                          say: 'точка (рука)' },
+  'src-camera':    { body: { source: 'camera' },                       say: 'живая стереопара' },
   'src-carla':     { body: {},                                         say: 'CARLA' },
-  'src-record':    { body: { source: 'record', record: 'carla_live2048' }, say: 'запись' },
 };
+document.querySelectorAll('.ttt-cell').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/sim/ttt/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cell: Number(btn.dataset.cell) }),
+      });
+    } catch (e) {}
+  });
+});
+const tttResetBtn = document.getElementById('ttt-reset');
+if (tttResetBtn) {
+  tttResetBtn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/sim/ttt/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reset: true }),
+      });
+    } catch (e) {}
+  });
+}
 Object.keys(SOURCES).forEach((id) => {
   const b = document.getElementById(id);
   if (!b) return;

@@ -37,23 +37,30 @@ class LLMConfig:
     max_tokens: int = 8192
 
 
-def recalled(substrate, episodes) -> list[str]:
+def recalled(substrate, episodes, keep_known=()) -> list[str]:
     """Что всплыло: адрес — суперпозиция волн целых реплики (`episodes`): часть восстанавливает целое (Marr 1971); целые
-    предложений, выжившие под ним (`BeliefCore.surfaced`, кроме своих), у которых гиппокамп знает голос, — строками рта от
-    первого лица голосами частей; сколько всплыло — столько и уверенность. Целых нет — ничего."""
+    предложений, выжившие под ним (`BeliefCore.surfaced`, кроме новых своих, но ВКЛЮЧАЯ прямо узнанные `keep_known`!),
+    у которых гиппокамп знает голос, — строками рта от первого лица голосами частей; сколько всплыло — столько и уверенность."""
     bc, hc = substrate.belief_core, substrate.hippocampus
     now = bc.now()
     waves = [np.exp(1j * now.phases(k)) for k in episodes if now.key(k) is not None]
+    besides = [k for k in episodes if k not in keep_known]
     lines: list[str] = []
-    for whole, _v in (bc.surfaced(np.sum(waves, axis=0), 1, episodes) if waves else []):
+    for whole, _v in (bc.surfaced(np.sum(waves, axis=0), 1, besides) if waves else []):
         if whole not in hc:
             continue
         text = " ".join(w for k in now.members(whole) for w in [now.voice(k)] if w)
         if not text:
             continue
-        # откуда знаю — по голосам, что сказали эпизод (Johnson, Hashtroudi & Lindsay 1993): единственное, что о состоянии
-        #   входит в рот словами — прочитанное не выдаётся за прожитое; без скобок (скобки учат модель их печатать)
-        said = "мне это говорил собеседник" if "user_message" in hc.voices(whole) else "я про это читал, но сам не переживал"
+        # Эмерджентный провенанс прямо из 10D кристалла `MK` (живое переживание vs собеседник vs прочитанный текст),
+        # с фолбэком на индекс гиппокампа для старых эпизодов, записанных до tag_context
+        origin = bc.read_context(whole)
+        if origin == "lived":
+            said = "я сам это видел и переживал"
+        elif origin == "user" or "user_message" in hc.voices(whole):
+            said = "мне это говорил собеседник"
+        else:
+            said = "я про это читал, но сам не переживал"
         lines.append(f"  • {said} — {text[:140]}")
     return lines
 
@@ -105,19 +112,20 @@ class LLMGateway:
         if held["where"] is not None:
             fam, ahead = held["where"]
             present.append(f"место: знакомо на {fam:.2f}" + ("; за ним ждётся прожитое" if ahead else ""))
-        word, az = held["looking"]
+        word, az, item = held["looking"]
         if word:
-            present.append(f"вещь под взглядом: {word}, азимут от тела {math.degrees(az):+.0f}°")
+            what = "вещь под взглядом" if item else "под взглядом что-то из рода"
+            present.append(f"{what}: {word}, азимут от тела {math.degrees(az):+.0f}°")
         self_context = ("\nВо мне сейчас держится:\n" + "\n".join(present)) if present else ""
         blocks = f"{self_context}{abstraction_context}{wave_context}"
         # рот только собирает из данного; не дано ничего — честное «нет» (слово хозяина)
         instruction = (
-            f"Ты {held['name']}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё "
-            "знание. О чём держится мысль — не знание, а чем ты сейчас занят: из этого "
-            "не отвечают и вслух его не зачитывают. Тело, место и вещь под взглядом — это про тебя сейчас. "
-            "Ответь на сообщение своими словами, коротко, от первого лица, собрав ответ только из этого; "
-            "ничего не добавляй от себя. Если спрашивают про то, чего среди всплывшего нет, так и скажи: об этом у меня ничего нет — и не складывай "
-            "ответ из чужих кусков, они про другое."
+            f"Ты {held['name']}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё знание, опирайся на него. "
+            "Строка «о чём» — просто фоновые слова, из неё не отвечай и не зачитывай её. "
+            "Тело, место и вещь под взглядом — про тебя сейчас. "
+            "Ответь коротко, живо, от первого лица (без служебных префиксов вроде «мне это говорил собеседник —»). "
+            "Если в «Всплыло в памяти» есть ответ на вопрос — обязательно ответь из него, не отказывайся. "
+            "Только если вопрос о том, чего среди всплывшего совсем нет, ответь: об этом у меня ничего нет — и не придумывай."
         )
         system = f"{directive}{instruction}{blocks}".strip()
 
@@ -150,6 +158,9 @@ class LLMGateway:
 
         msg = data["choices"][0]["message"]
         content = _strip_think(msg.get("content") or "")
+        # Если локальная LLM вдруг сэховала блок «о чём: … Ответ: …» из системного промпта — берём только чистый ответ
+        if "Ответ:" in content and ("о чём:" in content or "Всплыло в памяти:" in content):
+            content = content.rsplit("Ответ:", 1)[-1].strip()
         if not content:
             # budget went to reasoning: only the conclusion tail
             reasoning = _strip_think(msg.get("reasoning_content") or "").strip()

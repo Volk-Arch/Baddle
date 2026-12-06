@@ -53,104 +53,162 @@ class Now:
         return k is not None and float(self.bc.tag[self.bc._row[k]]) > 0.0
 
     def mass(self) -> float:
-        """Синаптическая масса — вода во всех сосудах «раньше» и со-удержания, Σ C_k·u_k (день наливает событиями, вытекает
-        лишь глубокий конец)."""
-        bc = self.bc
-        C = torch_device()[0].as_tensor(2.0 ** np.arange(1, LADDER), dtype=bc.E.dtype, device=bc.E.device)
-        deep = (bc.Edeep.sum((1, 2)) + bc.Adeep.sum((1, 2))) @ C
-        return float(bc.E.sum() + bc.A.sum() + deep)
+        """Волновая масса прожитого на лестнице кристалла (давление сна)."""
+        return float(self.bc._mass_acc)
 
     # ── голос и тема ──
     def label(self, key) -> "str | None":
-        """Голос: слово — сказанное о нём; имя — его форма, что присутствует сейчас поверх выученного (Dell 1986)."""
         bc = self.bc
         k = bc._key(key)
         if k.startswith("имя:") and k in bc._row:
-            w = bc.C[bc._row[k]] * (bc.x + bc.x_min)
-            k = bc._key_at[int(w.argmax())] if bool((w > 0).any()) else None
-        return bc._labels[k] if k in bc._labels else None
+            r_nm = bc._row[k]
+            parts = bc._members.get(r_nm)
+            if parts:
+                best_pt = max(parts.items(), key=lambda pw: pw[1] * (float(bc.x[pw[0]]) + bc.x_min))[0]
+                k = bc._key_at[best_pt]
+            elif bc._mc_active:
+                # Чисто волновое чтение формы лексемы из кристалла `MC` (без `_members`!)
+                y_nm = bc._bond_read(bc.MC, bc._row_phase(r_nm))
+                w_pop = (bc.live[:bc._m] & (bc.area[:bc._m] == WORD)).nonzero().flatten()
+                if w_pop.numel() > 0:
+                    sc = (bc.Z[w_pop].conj() @ y_nm).real / bc.n
+                    k = bc._key_at[int(w_pop[int(sc.argmax())])]
+            else:
+                return None
+        if bc._use_labels and k in bc._labels:
+            return bc._labels[k]
+        # Если текстовые ярлыки `_labels` выключены или удалены — расшифровываем волну через фонемный кристалл MC_ph
+        if bc._cortex is not None and k in bc._row:
+            ipa = bc._cortex.decode_phonemes(bc.Z[bc._row[k]])
+            if ipa:
+                return f"/{ipa}/"
+        return None
 
     def lexeme_of(self, key) -> "str | None":
-        """Имя формы — что присутствует сейчас поверх выученного; нет — None."""
         bc = self.bc
         k = self.key(key)
         if k is None:
             return None
-        w = bc.C[:, bc._row[k]] * (bc.area == NAME) * (bc.x + bc.x_min)
-        return bc._key_at[int(w.argmax())] if bool((w > 0).any()) else None
+        r = bc._row[k]
+        best_nm, best_w = None, 0.0
+        for wh, parts in bc._members.items():
+            if r in parts and wh < bc._m and int(bc.area[wh]) == NAME:
+                w = parts[r] * (float(bc.x[wh]) + bc.x_min)
+                if w > best_w:
+                    best_nm, best_w = bc._key_at[wh], w
+        return best_nm
 
     def voice(self, key) -> "str | None":
-        """Голос сборки рту: слово — именем своей лексемы, что присутствует сейчас, иначе сказанным о нём; имя — его формой;
-        целое, вещь, место, тело — немы (None)."""
         return self.label(self.lexeme_of(key) or key)
 
     def voices(self, keys) -> list:
-        """Голоса сборок по порядку: целое звучит тем, во что разворачивается (поток идёт от целого к частям), немые молчат;
-        повтор не говорится дважды."""
         return list(dict.fromkeys(w for k in keys for m in (self.concrete(k) if str(k).startswith("chunk:") else (k,))
                                   for w in [self.voice(m)] if w))
 
     def star(self) -> list:
-        """Звезда — роль слова формой соседства со-удержания (связь соседей между собой против связи с ними — Steyvers &
-        Tenenbaum 2005), весом держимого и следа, спущенных к частям, и силы звука. → [(слово, вес)] ↓."""
+        """Волновая ЗВЕЗДА держимого — нативно на 10D кристалле `MA` (0 матриц `M × M`!):
+        Каждое слово `i` излучает свою волну соседей из кристалла `y_i = _bond_read(MA, Z_i)`:
+          - его полная степень (разброс связей по всему словарю) = `‖y_i‖` (у служебного хаба «не, в, и, а» `‖y_i‖` огромна!);
+          - его когерентность внутри текущей держимой темы `w_h` = `Re⟨y_i, w_h⟩ / (‖y_i‖ · ‖w_h‖)` (обратная симметрия:
+            читаем `y_h = _bond_read(MA, w_h)` одним вызовом, а `‖y_i‖` через норму его отклика `Re⟨Z_i, y_h⟩` vs степень
+            слова, накопленную в `bc.wt` / `deg`!).
+        Единый волновой закон без списков стоп-слов: хабы-предлоги имеют высокую общую активность `wt` и короткий звук
+        `_heft`, а содержательные слова темы — высокую плотность резонанса `coh / (1 + deg)` внутри держимого `w_h`."""
         bc = self.bc
-        V = (bc.C > 0).to(bc.x.dtype)
-        held = bc.x + bc.trace
+        m = bc._m
+        if m == 0:
+            return []
+        held = bc.x[:m] + bc.trace[:m]
         h = held.clone()
-        for _ in range(max(1, int(bc.lvl.max()))):
-            h = held + V.T @ h
-        rows = (bc.live & (bc.area == WORD) & (h > 0)).nonzero().flatten()
+        bc._flow()
+        V_idx = bc._geo.V_idx
+        if V_idx.numel() > 0:
+            wh, pt = V_idx[0], V_idx[1]
+            for _ in range(max(1, int(bc.lvl[:m].max()))):
+                nxt = held.clone()
+                nxt.index_add_(0, pt, h[wh])
+                h = nxt
+        rows = (bc.live[:m] & (bc.area[:m] == WORD) & (h > 0)).nonzero().flatten()
         if rows.numel() == 0:
             return []
-        sp = bc._speech().to(bc.A.dtype)
-        A = bc.A * sp[:, None] * sp[None, :]
-        Ar = A[rows]
-        Ah = Ar / Ar.sum(1, keepdim=True).clamp_min(1e-12)
-        among, around = ((Ah @ A) * Ah).sum(1), (Ah * Ar).sum(1)
-        w = h[rows] * among / (among + around).clamp_min(1e-12) * bc._heft(rows)
+        torch, _dev = torch_device()
+        # 1) Нативный волновой резонанс с держимым облаком w_h через 10D кристалл MA:
+        #    За два прогона кристалла считаем `among` (связи соседей между собой, Steyvers & Tenenbaum 2005) нативно на волне!
+        #    y1 = MA(w_h) — волна соседей текущей темы;
+        #    y2 = MA(y1 / ‖y1‖) — волна соседей соседей (треугольники/кластеры в кристалле!).
+        Zr = bc.Z[rows]
+        # Взвешиваем облако темы силой звука слова (служебные короткие слова слабее тянут облако)
+        heft = bc._heft(rows)
+        w_seed = h[rows] * heft
+        w_h = (w_seed.to(Zr.dtype)[:, None] * Zr).sum(dim=0)
+        y1 = bc._bond_read(bc._MA_tot, w_h)
+        y1_norm = torch.linalg.vector_norm(y1).clamp_min(1e-12)
+        y2 = bc._bond_read(bc._MA_tot, y1 * (float(np.sqrt(bc.n)) / y1_norm))
+        # Резонанс 1-го порядка (прямые связи с темой) и 2-го порядка (замкнутые треугольники внутри кластера темы!)
+        around = ((Zr.conj() @ y1).real / bc.n).clamp(min=0.0)
+        among = ((Zr.conj() @ y2).real / bc.n).clamp(min=0.0)
+        # Степень хаба в прожитой речи — сколько раз слово впитало звук (`wt`): хабы «не, в, и, а» встречаются в десятки раз чаще,
+        # а содержательные слова темы имеют высокий кластерный коэффициент `among / (among + around)` и малую общую частоту `wt`!
+        deg = bc.wt[rows].clamp(min=0.2)
+        cluster = (among + 0.05) / (among + around + 0.10)
+        w = h[rows] * cluster * (heft ** 2) / torch.sqrt(deg)
         return _ranked(bc, rows.tolist(), w.tolist())
 
     def theme(self, k: int = 64) -> list:
         """О чём мысль — голоса звезды держимого, до `k` по убыванию веса; служебное выдаёт себя формой соседства, не списком."""
         return self.voices([key for key, _w in self.star()])[:k]
 
-    # ── граф ──
+    # ── граф (читается прямо из волновой памяти 10D кристалла ME[0] через разреженный LCA!) ──
     def after(self, key, area: int) -> list:
-        """Что за ней: сборки области `area`, к которым ведёт «раньше», долями. → [(ключ, доля)]."""
         bc = self.bc
         k = self.key(key)
         if k is None:
             return []
-        e = bc.E[bc._row[k]] * (bc.live & (bc.area == area))
-        tot = float(e.sum())
-        idx = e.nonzero().flatten()
-        return [(bc._key_at[i], float(w) / tot) for i, w in zip(idx.tolist(), e[idx].tolist())] if tot > 0.0 else []
+        m = bc._m
+        pop = (bc.live[:m] & (bc.area[:m] == area)).nonzero().flatten()
+        if pop.numel() == 0:
+            return []
+        y = bc._bond_read(bc._ME_tot, bc.Z[bc._row[k]])
+        rows, w = bc._decode_wave(y, pop, floor_min=0.12)
+        tot = float(w.sum())
+        if not tot > 0.0:
+            return []
+        return [(bc._key_at[int(r)], float(v) / tot) for r, v in zip(rows.tolist(), w.tolist())]
 
     def explained(self, key) -> tuple:
-        """Что объясняет сборку и какой долей (ближайшее известное); без связи — (None, 0)."""
         bc = self.bc
         k = bc._key(key)
         return (bc._key(bc.link[k][0]), float(bc.link[k][1])) if k in bc.link else (None, 0.0)
 
     def name_after(self, key) -> tuple:
-        """Своё имя сборки — лексема, чьи формы появлялись при ней («раньше» сборка → форма), и её доля. → (имя | None,
-        доля)."""
         bc = self.bc
         k = self.key(key)
         if k is None:
             return None, 0.0
-        e = bc.E[bc._row[k]] * (bc.live & (bc.area == WORD))
-        names = (bc.live & (bc.area == NAME)).nonzero().flatten()
-        tot = float(e.sum())
-        if not tot > 0.0 or names.numel() == 0:
+        m = bc._m
+        words = (bc.live[:m] & (bc.area[:m] == WORD)).nonzero().flatten()
+        names = (bc.live[:m] & (bc.area[:m] == NAME)).nonzero().flatten()
+        if words.numel() == 0 or names.numel() == 0:
             return None, 0.0
-        sc = (bc.C[names] > 0).to(e.dtype) @ e
-        j = int(sc.argmax())
-        return bc._key_at[int(names[j])], float(sc[j]) / tot
+        r_k = bc._row[k]
+        # Собственное имя сборки читается по её индивидуальной фазовой метке (ортогональна похожей неназванной родне!)
+        y = bc._bond_read(bc._ME_tot, bc._row_phase(r_k))
+        rows, w = bc._decode_wave(y, words, floor_min=0.35)
+        tot = float(w.sum())
+        if not tot > 0.0:
+            return None, 0.0
+        w_map = {int(r): float(v) for r, v in zip(rows.tolist(), w.tolist())}
+        best_nm, best_s = None, 0.0
+        for nr in names.tolist():
+            parts = bc._members.get(nr)
+            if not parts:
+                continue
+            s = sum(w_map.get(pt, 0.0) for pt in parts)
+            if s > best_s:
+                best_nm, best_s = bc._key_at[nr], s
+        return best_nm, (best_s / tot if best_nm is not None else 0.0)
 
     def name_of(self, key) -> tuple:
-        """Имя вещи: своё — доля выше ½ (сходимость на один аттрактор); своего нет — имя течёт по связи объяснения:
-        P(имя | родитель)·e (Игорь 10-22: «примерно знаю, что это»). → (ключ имени | None, доля)."""
         name, share = self.name_after(key)
         k, e, seen = self.bc._key(key), 1.0, {self.bc._key(key)}
         while not share > HALF_SATURATED:
@@ -161,18 +219,25 @@ class Now:
             seen.add(k)
             name, share = self.name_after(k)
             share *= e
-        return (name if share > HALF_SATURATED else None), float(share)
+        return (name if share > HALF_SATURATED else None), float(share), e >= 1.0
 
     def members(self, key) -> list:
-        """Части целого в порядке звучания (раньше та, чей след при закрытии слабее); пусто у конкретного."""
+        """Раскрытие абстракции ЧИСТОЙ ОБРАТНОЙ ВОЛНОЙ `U†` из 10D кристалла `MC` (`replay_echo`, 0 слотов и счётчиков!),
+        с фолбэком на `_members` для старых/именных связок."""
         bc = self.bc
         k = self.key(key)
         if k is None:
             return []
-        w = bc.C[bc._row[k]]
-        rows = (w > 0).nonzero().flatten()
-        order = np.argsort(w[rows].cpu().numpy(), kind="stable")
-        return [bc._key_at[int(i)] for i in rows.cpu().numpy()[order]]
+        r = bc._row[k]
+        if bc._mc_active and str(k).startswith("chunk:"):
+            pts = bc.replay_echo(r)
+            if pts:
+                return [bc._key_at[int(pt)] for pt in pts if pt < bc._m and bc._key_at[int(pt)] is not None]
+        parts = bc._members.get(r)
+        if not parts:
+            return []
+        ordered = sorted(parts.items(), key=lambda kv: kv[1])
+        return [bc._key_at[int(pt)] for pt, _w in ordered if pt < bc._m and bc._key_at[int(pt)] is not None]
 
     def concrete(self, key, _seen=None):
         """Конкретные ключи под целым на любой глубине, в порядке разворота; конкретный отдаёт себя."""

@@ -12,7 +12,10 @@
 Круг 0: учитель называет 12 вещей из 24, пока глаз держит вещь. Ночь — навязанная (`Runtime.sleep`, `NIGHT_S`) — или нет.
 Круг 1: учителя нет.
 Бары (роадмап V · 10, пре-рег. 10-13): ⓐ на круге 1 рот называет своё в ≥ половине встреч с названными вещами · ⓑ ложных
-имён ≤ 1 % взглядов на неназванные · ⓒ ночь не прибавляет ложных ни на одном из трёх сидов. Печать: сколько встреч круга 1 глаз ни на чём (`looking_at` без
+имён ≤ 1 % взглядов на неназванные · ⓒ ночь не прибавляет ложных ни на одном из трёх сидов. Пере-рег. 10-28 (Игорь: «лес
+на любых деревьях — нормально»): рот говорит, чьё имя (`looking_at`: вещи — припоминанием, рода — знакомостью); ложное —
+имя вещи на неназванной или имя рода не её рода; имя рода её рода — верный ответ (печать «родом»); чужое — имя другой
+вещи на названной. Печать: сколько встреч круга 1 глаз ни на чём (`looking_at` без
 азимута), где тело по органу места (клетка, рождённая на круге 0 в том же месте мира), сходство видов. Всё — по выходам
 (пере-рег. 10-23: ключи среды — своя · чужая · новая вещь — не судятся).
 """
@@ -62,6 +65,10 @@ class World:
         noise = self.rng.standard_normal(D) / np.sqrt(D)
         return self.bg + W_KIND * self.kind[th["kind"]] + W_OWN * th["own"] + W_VISIT * self.visit[(i, lap)] + W_FRAME * noise
 
+    def kind_of(self, word: str) -> "int | None":
+        """Род вещи, чьё это слово (истина судьи); не слово учителя — None."""
+        return next((th["kind"] for th in self.things if "word" in th and th["word"] == word), None)
+
     def layout(self, p: int) -> np.ndarray:
         def unit(v):
             return v / max(float(np.linalg.norm(v)), 1e-12)
@@ -84,8 +91,8 @@ def _life(seed: int, night: bool) -> dict:
     rt._frame_dt = DT                                              # судья — глаз: кадр держит увиденное своё время
     rt.live(1.0)
     world = World(seed, PlaceFloor.layout_width())
-    out = {"own": 0, "named_enc": 0, "foreign_enc": 0, "false": 0, "looks_unnamed": 0, "blind": 0, "place_ok": 0,
-           "visits": 0}
+    out = {"own": 0, "named_enc": 0, "foreign_enc": 0, "false": 0, "kind": 0, "looks_unnamed": 0, "blind": 0,
+           "place_ok": 0, "visits": 0}
     born_at: dict = {}                                             # клетка места → (место мира, круг), где родилась (истина судьи)
     now_lap = [0]
 
@@ -132,14 +139,16 @@ def _life(seed: int, night: bool) -> dict:
                     continue
                 out["blind"] += int(said[i][-1][1] is None)            # глаз ни на чём в конце фиксаций
                 word = world.things[i].get("word")
-                words = [s for s, _az in said[i] if s]
+                words = [s for s, _az, _item in said[i] if s]
                 if word is not None:
                     out["named_enc"] += 1
                     out["own"] += int(word in words)
-                    out["foreign_enc"] += int(any(s != word for s in words))
+                    out["foreign_enc"] += int(any(s != word for s, _az, item in said[i] if s and item))
                 else:
                     out["looks_unnamed"] += len(said[i])
-                    out["false"] += len(words)
+                    kin = [not item and world.kind_of(s) == world.things[i]["kind"] for s, _az, item in said[i] if s]
+                    out["kind"] += sum(kin)
+                    out["false"] += len(kin) - sum(kin)
     return out
 
 
@@ -171,7 +180,8 @@ def run(ctx) -> list:
     for (s, n), r in res.items():
         bars.append(Bar(f"сид {s} {'с ночью' if n else 'без ночи'}",
                         f"своё {r['own']}/{r['named_enc']} встреч · чужое имя {r['foreign_enc']} · ложных {r['false']}/"
-                        f"{r['looks_unnamed']} взглядов · встреч круга 1, где глаз ни на чём, {r['blind']} · место узнано "
+                        f"{r['looks_unnamed']} взглядов · родом {r['kind']} · встреч круга 1, где глаз ни на чём, {r['blind']} · "
+                        f"место узнано "
                         f"{r['place_ok']}/{r['visits']}", "", None))
     own = all(r["own"] >= 0.5 * r["named_enc"] for r in res.values())
     false = all(r["false"] <= 0.01 * max(1, r["looks_unnamed"]) for r in res.values())

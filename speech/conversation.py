@@ -101,7 +101,11 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
             for phs in said:
                 for w, ph, T in phs:
                     # узнано — та же сборка, нет — новая дорожка; совместное внимание: глаз ведёт вещь, когда приходит слово
-                    bc.input(WORD, ph, t, t + T, label=w, naming=naming)
+                    k_word = bc.input(WORD, ph, t, t + T, label=w, naming=naming)
+                    # Впекаем чистую волну слова в слухо-моторную кору (фонемный MC_ph + обратная кохлея M_aud, 0 строк слов!)
+                    wav_w, ipa_w = rt.ear.pop_sensory(w)
+                    if ipa_w or wav_w is not None:
+                        rt.cortex.imprint(k_word, ph, ipa=ipa_w, wav=wav_w)
                     t += T
                 rt.at(t, lambda: _sentence_heard(rt, source, laid))
                 t += GRAIN_S                                        # точка — зерно уха: звучит свёрнутое, цепь закрыта
@@ -117,9 +121,20 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
 def _sentence_heard(rt: "Runtime", source: str, laid: dict) -> None:
     """Точка: свёртка предложения (`BeliefCore.wrap`) → его целое — эпизод голоса `source`; предложение из одного слова
     целого не складывает (свёртка — семья самого слова): эпизода нет, слово — лишь адрес припоминания."""
-    whole = rt.substrate.belief_core.wrap(1)
+    bc, hc = rt.substrate.belief_core, rt.substrate.hippocampus
+    whole = bc.wrap(1)
     if whole is not None:
-        laid["episodes"].append(rt.substrate.hippocampus.lay(whole, source) if whole.startswith("chunk:") else whole)
+        if whole.startswith("chunk:"):
+            # Если вопрос/фраза совпала по волне с УЖЕ знакомым эпизодом памяти — НЕ затираем его источник
+            # и запоминаем как «узнанный факт» (`matched`), чтобы `recalled()` не прятала этот факт от ответа!
+            if whole in hc:
+                laid.setdefault("matched", []).append(whole)
+                laid["episodes"].append(whole)
+            else:
+                bc.tag_context(whole, source)
+                laid["episodes"].append(hc.lay(whole, source))
+        else:
+            laid["episodes"].append(whole)
 
 
 def execute(rt: "Runtime", text: str) -> tuple[str, list[str]]:
@@ -137,11 +152,37 @@ def execute(rt: "Runtime", text: str) -> tuple[str, list[str]]:
         heard = read_into_field(rt, text, source="user_message")
         rt.hear_out(heard["end"])                   # отвечают на прозвучавшее
         with rt._core:
-            lines = recalled(rt.substrate, heard["episodes"])
+            # Эпизоды, которые прямо сейчас УЗНАЛИСЬ в памяти (`matched`), НЕ исключаем из `recalled()` —
+            # именно в них и лежит точный ответ на вопрос собеседника!
+            matched = set(heard.get("matched", ()))
+            lines = recalled(rt.substrate, heard["episodes"], keep_known=matched)
+            surfaced_keys = []
+            if rt.speech_mode in ("phonemes", "wave"):
+                bc = rt.substrate.belief_core
+                now = bc.now()
+                import numpy as _np
+                ws = [_np.exp(1j * now.phases(k)) for k in heard["episodes"] if now.key(k) is not None]
+                besides = [k for k in heard["episodes"] if k not in matched]
+                surfaced_keys = [wh for wh, _v in (bc.surfaced(_np.sum(ws, axis=0), 1, besides) if ws else [])][:2]
         rt.talk.record("user", text)
-        response = rt.llm_gateway.chat(text, rt.held(), wave_lines=lines)
-        rt.talk.record("baddle", response)
-        T = act_s(response)
+        if rt.speech_mode == "phonemes":
+            # Режим 2: без LLM и без текста — фонемный 10D кристалл MC_ph разворачивает всплывший эпизод напрямую в речь
+            target = surfaced_keys or None
+            ipa, sr, wav = rt.speak_wave_phonemes(target=target)
+            response = f"/{ipa}/" if ipa else "(в кристалле MC_ph нет фонем для этого ответа)"
+            rt.talk.record("baddle", response, via="phonemes")
+            T = (wav.size / float(sr)) if wav.size else 0.0
+        elif rt.speech_mode == "wave":
+            # Режим 3: без LLM, без текста и без фонем — прямая обратная кохлея M_aud от живой волны H(t)
+            sr, wav = rt.hear_wave_thought(n_iter=20)
+            preview = "; ".join(ln.strip().lstrip("•").strip() for ln in lines[:2])
+            response = f"〰 сырая волна H(t) ({len(wav)/sr:.2f} с)" + (f" · {preview}" if preview else "")
+            rt.talk.record("baddle", response, via="wave")
+            T = (wav.size / float(sr)) if wav.size else 0.7
+        else:
+            response = rt.llm_gateway.chat(text, rt.held(), wave_lines=lines)
+            rt.talk.record("baddle", response)
+            T = act_s(response)
     finally:
         with rt._core:
             rt.talk.said(act, rt._clock + T)

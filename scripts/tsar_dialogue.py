@@ -182,15 +182,31 @@ def main() -> int:
             _readout(emit, rt)
             continue
         emit.note(f"▸ [{i}/{n}] {tag}… ")
+        rt.llm_gateway._last_messages = None
+        orig_call = rt.llm_gateway._call_api
+
+        def _traced_call(messages):
+            rt.llm_gateway._last_messages = messages
+            return orig_call(messages)
+
+        rt.llm_gateway._call_api = _traced_call
         t0 = time.perf_counter()
         resp, lines = rt.chat(msg)
+        rt.llm_gateway._call_api = orig_call
         dt = time.perf_counter() - t0
         emit.note(f"{dt:.0f}s\n")
         body = (resp or "").strip()
         emit(f"\n### [{i}/{n} · {dt:.0f}s] [{tag}] ты: {msg}")
+        if rt.llm_gateway._last_messages:
+            emit("  [LLM system]:")
+            for sline in str(rt.llm_gateway._last_messages[0]["content"]).splitlines():
+                emit(f"    | {sline}")
         emit(f"BADDLE: {body}")
-        for ln in (lines or [])[:3]:
-            emit(f"  всплыло: {str(ln).strip()[:200]}")
+        if lines:
+            for ln in lines:
+                emit(f"  всплыло: {str(ln).strip()[:200]}")
+        else:
+            emit("  всплыло: —")
         _readout(emit, rt)
         # между ходами идёт время мира — столько, сколько ход занял на стенке, как у сервера со стенными часами: пока
         #   рот отвечал, поле жило (мысль ходила, окно остывало, химия возвращалась); осевшее и озвученное за это время

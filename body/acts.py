@@ -170,6 +170,7 @@ class Acts:
         self._sums: dict = {}            # толчок → [Σ x·xᵀ, Σ x·yᵀ, час последней пары] — достаточные суммы формы
         self.mine = None                 # моё этого мига: доля хода клетки, что объясняет копия (кольца × спицы); None — нет
         self._mine_w = None              # та же карта активностью — объяснённый ход в шуме клетки: вес популяционного вектора
+        self._mine_at = None             # внутренняя модель положения своего (рад, голова): обновляется зрением ⊕ копией команды
         self._try: dict = {}             # звено → проба, доля диапазона
         self._unarrived = 0.0            # «не приезжаю», мигов
         self._rng = np.random.default_rng(0)
@@ -243,6 +244,10 @@ class Acts:
         prev, self._now = self._now, (None if c is None else (c[0], g))
         blow = float(law["blow"]) if "blow" in law else 0.0
         sweet = float(law["sweet"]) if "sweet" in law else 0.0
+        if "act" in law and dt > 0.0:
+            self._trial(law["act"], dt)
+            fired = any(float(v) != 0.0 for v in law["act"].values())
+            self._unarrived = 0.0 if fired else _tire(self._unarrived, 1.0, dt / float(MOMENT_S))
         if "act" in law and prev is not None and self._now is not None:
             x = np.concatenate([prev[0], [1.0]])
             y = np.concatenate([self._now[0], [blow, sweet]])
@@ -253,11 +258,32 @@ class Acts:
                     self._learn(k, x, y, same, float(when))
         if "pull" in law and dt > 0.0:
             self._trial(law["pull"], dt)
-            # приезд — сладкое мира — гасит пробы в свою меру
+            # приезд — сладкое мира — гасит пробы в свою меру; пока рука видит своё — слепые пробы тоже тают
             self._unarrived = max(0.0, 1.0 - sweet) * _tire(self._unarrived, 1.0, dt / float(MOMENT_S))
             if not quiet:
                 self._feel(sight, m["field"], law["pull"], blow > 0.0, dt, float(when))
+            self._track_mine(sight, law["pull"], sweet, float(dt))
         return self.pulls([*(law["act"] if "act" in law else ()), *(law["pull"] if "pull" in law else ())], eye)
+
+    def _track_mine(self, sight, pull: dict, sweet: float, dt: float) -> None:
+        """Внутренняя модель положения своего (Wolpert, Ghahramani & Jordan 1995): обновляется популяционным вектором
+        объяснённого движения `_mine_w`, а в слепые кадры саккады (когда магно погашено) или покоя — предсказывается копией
+        команды `gain @ pull * dt`; проецирует пятно своей руки в `mine`, гася ложные саккады на себя."""
+        from vision.eye import cell_dirs, default_eye
+        cx, cy = cell_dirs(np.asarray(sight.ecc, dtype=float), np.asarray(sight.alpha, dtype=float), sight.gaze)
+        k = self._mine_w
+        if k is not None and float(k.sum()) > 1.0:
+            self._mine_at = np.array([float((k * cx).sum() / k.sum()), float((k * cy).sum() / k.sum())])
+            self._unarrived *= 0.0 if sweet > 0.0 else 0.85
+        elif self._mine_at is not None:
+            mu = self._muscles["moved"]
+            if mu.links and all(nm in pull for nm in mu.links):
+                x = np.array([float(pull[nm]) for nm in mu.links])
+                self._mine_at = self._mine_at + (mu.gain @ x) * dt
+        if self._mine_at is not None:
+            thf = float(default_eye().thf)
+            eff = np.exp(-((cx - self._mine_at[0]) ** 2 + (cy - self._mine_at[1]) ** 2) / (2.0 * (1.8 * thf) ** 2))
+            self.mine = eff if self.mine is None else np.maximum(self.mine, eff)
 
     def _learn(self, k: str, x, y, same: float, t: float) -> None:
         """ОТОБРАЖЕНИЕ ТОЛЧКА — достаточные суммы, тот же ученик, что у мышцы: Kalman — Rescorla–Wagner (Dayan & Kakade 2001;
@@ -353,17 +379,24 @@ class Acts:
         from vision.eye import cell_dirs, default_eye
         m = self._muscles["moved"]
         to = np.zeros(len(m.links))
+        at = None
         k = self._mine_w
         if k is not None and eye is not None and float(k.sum()) > 0.0:
             cx, cy = cell_dirs(default_eye().ecc_of(), default_eye().alpha, eye)
             at = (float((k * cx).sum() / k.sum()), float((k * cy).sum() / k.sum()))
+        elif self._mine_at is not None:
+            at = (float(self._mine_at[0]), float(self._mine_at[1]))
+        if at is not None and eye is not None:
             to = m.toward(np.array([float(eye[0]) - at[0], float(eye[1]) - at[1]]) / float(MOMENT_S))
         out = {}
         for k in links:
             if k in m.links:
                 out[k] = self._link(k, 0.0, float(to[m.links.index(k)]), 1.0, None)
+            elif self._now is None:
+                out[k] = 0.0
             else:
-                out[k] = 0.0 if self._now is None else float(self._drive(self._now[0][None], k)[0])
+                base = float(self._drive(self._now[0][None], k)[0])
+                out[k] = max(0.0, min(1.0, base + max(0.0, self._trying(k)))) if base > 0.05 else base
         return out
 
     def wanted(self, sight) -> "np.ndarray | None":

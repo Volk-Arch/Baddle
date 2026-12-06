@@ -31,6 +31,28 @@
       </div>
     </div>
   </div>
+  <div id="radio-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-settings-close></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>📻 Потоковое радио (единый слуховой тракт без текста)</h2>
+        <button class="icon-btn" data-settings-close title="Close">✕</button>
+      </div>
+      <div class="settings-section">
+        <p class="hint muted" style="margin:0 0 10px">Звук с радио или аудиофайла идёт напрямую в улитку → VAD → 10D кристалл + обратную кохлею <code>M_aud</code> (без единой буквы текста!).</p>
+        <div class="settings-grid">
+          <label>URL интернет-радио или путь к .wav / .mp3 файлу
+            <input id="radio-source" type="text" placeholder="https://... или C:\path\to\audio.wav">
+          </label>
+        </div>
+        <div class="book-actions">
+          <button id="radio-start-btn" type="button" class="book-feed-btn">▶ Включить радио</button>
+          <button id="radio-stop-btn" type="button" class="util-btn">■ Стоп</button>
+          <span id="radio-status" class="muted"></span>
+        </div>
+      </div>
+    </div>
+  </div>
 
 
   <main>
@@ -40,27 +62,72 @@
           <div class="bb-row">
             <span class="bb-name">baddle</span>
             <span id="llm-status" class="status-pill status-unknown"><span class="status-dot"></span><span class="status-text">LLM</span></span>
+            <span id="mind-status" class="status-pill" title="Состояние 10D кристалла и слухо-моторной коры"><span class="status-text">10D · метки: вкл</span></span>
           </div>
         </div>
       </div>
       <div class="panel-grid">
-        <section id="emissions-panel" class="full-width">
-          <h2>Разговор</h2>
-          <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
-          <div id="response-meta-slot" class="muted" style="font-size:11px;padding:2px 4px"></div>
+        <section id="mind-bar" class="full-width mind-bar">
+          <div class="mind-row">
+            <label class="mind-toggle" title="ВЫКЛ: Baddle полностью игнорирует текстовые ярлыки (_labels) и читает память ТОЛЬКО из 10D кристалла фонем MC_ph и обратной кохлеи M_aud">
+              <input id="toggle-text-labels" type="checkbox" checked>
+              <span>Текстовые метки памяти</span>
+              <span class="mind-hint" id="labels-mode-hint">вкл (слова для LLM)</span>
+            </label>
+            <div class="mind-seg" role="radiogroup" aria-label="Режим выхода мысли">
+              <span class="mind-seg-lbl">Выход мысли:</span>
+              <button type="button" class="mind-mode-btn is-active" data-mode="llm" title="Автоматически отправлять всплывшую память текстом в LLM → живой ответ + озвучка">💬 В LLM текстом</button>
+              <button type="button" class="mind-mode-btn" data-mode="phonemes" title="Без LLM и без текста: 10D кристалл MC_ph разворачивает мысль в поток моторных фонем → напрямую в голос piper">🗣 Озвучить фонемно</button>
+              <button type="button" class="mind-mode-btn" data-mode="wave" title="Без LLM, без текста и без фонем: обратная кохлея M_aud превращает сырую 10D волну H(t) напрямую в звук (слышен хор мыслей)">〰 Сырая волна H(t)</button>
+            </div>
+            <div class="mind-actions">
+              <button type="button" id="btn-play-phonemes" class="util-btn" title="Прямо сейчас прокрутить текущую мысль через фонемный 10D кристалл MC_ph и озвучить голосом (0 текста)">▶ Фонемы сейчас</button>
+              <button type="button" id="btn-play-wave" class="util-btn" title="Прямо сейчас послушать аналоговое звучание живой 10D волны H(t) через обратную кохлею M_aud">▶ Волна H(t)</button>
+              <button type="button" id="btn-radio-toggle" class="util-btn" data-open-modal="radio-modal" title="Включить непрерывный поток звука (радио URL / WAV / MP3) прямо в единый слуховой тракт уха без текста">📻 Радио</button>
+            </div>
+          </div>
         </section>
-        <section id="input-panel" class="full-width">
-          <form id="chat-form">
-            <span class="tool-flyout-wrap">
-              <button type="button" id="tool-flyout-btn" class="tool-flyout-btn" title="Инструменты">+</button>
-              <div class="tool-flyout" id="tool-flyout" hidden>
-                <button type="button" data-open-modal="ingest-modal" title="Загрузить текст в волновую память">Загрузить</button>
+      <div class="showcase-grid">
+        <div class="showcase-chat">
+          <section id="emissions-panel">
+            <h2>Разговор</h2>
+            <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
+            <div id="response-meta-slot" class="muted" style="font-size:11px;padding:2px 4px"></div>
+          </section>
+          <section id="input-panel">
+            <form id="chat-form">
+              <span class="tool-flyout-wrap">
+                <button type="button" id="tool-flyout-btn" class="tool-flyout-btn" title="Инструменты">+</button>
+                <div class="tool-flyout" id="tool-flyout" hidden>
+                  <button type="button" data-open-modal="ingest-modal" title="Загрузить текст в волновую память">📚 Загрузить текст</button>
+                  <button type="button" data-open-modal="radio-modal" title="Включить непрерывный поток звука (радио / аудиофайл) в единый слуховой тракт">📻 Включить радио</button>
+                </div>
+              </span>
+              <input id="chat-input" type="text" placeholder="скажи что-нибудь — baddle слушает" autofocus>
+              <button type="submit">→</button>
+            </form>
+          </section>
+        </div>
+        <aside class="showcase-mind">
+          <section class="mind-card">
+            <h2>10D Кристалл Z[τ]¹⁰ <span id="mind-meta-asm" class="muted" style="float:right;text-transform:none"></span></h2>
+            <div class="mind-visuals">
+              <div class="mind-vis-box">
+                <img id="mind-crystal-img" alt="10D волна H(t)">
+                <span class="mind-vis-cap">волна H(t) · H_play</span>
               </div>
-            </span>
-            <input id="chat-input" type="text" placeholder="скажи что-нибудь — baddle слушает" autofocus>
-            <button type="submit">→</button>
-          </form>
-        </section>
+              <div class="mind-vis-box">
+                <img id="mind-imagery-img" alt="Внутренний образ V1">
+                <span class="mind-vis-cap">образ в уме (V1)</span>
+              </div>
+            </div>
+            <div class="mind-theme-row">
+              <span class="muted">Тема:</span>
+              <span id="mind-theme-text" class="mind-theme-val">—</span>
+            </div>
+            <div id="mind-held-bars" class="mind-held-bars"></div>
+          </section>
+        </aside>
       </div>
     </section>
 
@@ -69,14 +136,16 @@
         <!-- ГЛАЗ — один на все источники: хост рисует POV в drive-stream. -->
         <div class="eye-shared" id="eye-shared">
           <div class="drive-view drive-view-main">
-            <div class="drive-label">что видит</div>
+            <div class="drive-label">что видит глаз (POV)</div>
             <div class="drive-canvas-box"><img id="drive-stream" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"></div>
-            <!-- ПАРА ИЛИ ОДИН ГЛАЗ. Вход глаза есть ДВА кадра — это контракт, а не режим: без правого
-                 умирают дальность и сведение, и умирают МОЛЧА (nan и ноль), пока всё остальное
-                 выглядит исправным. Поэтому состояние пары стои́т рядом с картинкой, а не в логе. -->
             <div id="cam-pair" style="margin-top:5px;font-size:12px;min-height:16px;"></div>
           </div>
-          <div id="cam-status" class="muted" style="font-size:12px;">выключено</div>
+          <div class="drive-view drive-view-imagery">
+            <div class="drive-label">внутренний образ в уме (V1 · 10D)</div>
+            <div class="drive-imagery-box"><img id="drive-imagery-stream" alt="V1 образ"></div>
+            <div class="muted" style="margin-top:5px;font-size:11px;">прямая проекция волны H(t) → сетчатка V1</div>
+          </div>
+          <div id="cam-status" class="muted" style="font-size:12px;grid-column:1/-1;">выключено</div>
         </div>
 
         <!-- ═══ ГЛАЗ — ОДИН ВХОД, ЧЕТЫРЕ ИСТОЧНИКА. Вождение и зрение были двумя актами, хотя оба СМОТРЯТ одним
@@ -86,11 +155,29 @@
                пришла, органу знать не дано, поэтому это не режимы работы, а способы подать одно
                и то же. Кнопки названы по ИСТОЧНИКУ, а не по действию: прежде «поехать» скрывало
                выбор мира, а рядом стояли явные «CARLA» и «запись» — выбор был, а видно его не было. -->
-          <span class="muted" style="font-size:12px;align-self:center;margin-right:4px;">источник:</span>
-          <button id="src-camera" type="button" class="drive-btn primary" title="живая стереопара: физическая камера, поле зрения и база ВЫВЕДЕНЫ из калибровки, а не назначены">👀 стереокамера</button>
-          <button id="src-carla" type="button" class="drive-btn" title="симулятор CARLA (UE5, Town10HD): нужен запущенный CarlaUnreal.exe на порту 2000">🏙 CARLA</button>
-          <button id="src-record" type="button" class="drive-btn" title="снятая запись с покоя: та же пара, только заранее — media/carla_live2048">⏵ запись</button>
-          <button id="src-stop" type="button" class="drive-btn" title="остановить текущий источник">■ стоп</button>
+          <span class="muted" style="font-size:12px;align-self:center;margin-right:4px;">мир для глаза:</span>
+          <button id="src-mini-city" type="button" class="drive-btn primary" title="3D-город без CARLA: стереопара на GPU + руль, педаль, шея и отолиты">🛣 3D-город</button>
+          <button id="src-ttt-human" type="button" class="drive-btn" title="Крестики-нолики 3×3: ты играешь за O кликом, Baddle — за X своим глазом">🎮 Крестики-нолики</button>
+          <button id="src-dot" type="button" class="drive-btn" title="Жетон и цель: Baddle сам учится вести красный жетон к синей цели своим взглядом">🎯 Точка (моторика)</button>
+          <button id="src-camera" type="button" class="drive-btn" title="Живая физическая стереокамера">👀 Стереокамера</button>
+          <button id="src-stop" type="button" class="drive-btn" title="Остановить текущий источник">■ Стоп</button>
+        </div>
+        <div id="ttt-panel" hidden style="margin-top:10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+          <div id="ttt-grid" style="display:grid;grid-template-columns:repeat(3,48px);gap:4px;">
+            <button type="button" class="drive-btn ttt-cell" data-cell="0" style="height:48px;font-size:20px;padding:0"></button>
+            <button type="button" class="drive-btn ttt-cell" data-cell="1" style="height:48px;font-size:20px;padding:0"></button>
+            <button type="button" class="drive-btn ttt-cell" data-cell="2" style="height:48px;font-size:20px;padding:0"></button>
+            <button type="button" class="drive-btn ttt-cell" data-cell="3" style="height:48px;font-size:20px;padding:0"></button>
+            <button type="button" class="drive-btn ttt-cell" data-cell="4" style="height:48px;font-size:20px;padding:0"></button>
+            <button type="button" class="drive-btn ttt-cell" data-cell="5" style="height:48px;font-size:20px;padding:0"></button>
+            <button type="button" class="drive-btn ttt-cell" data-cell="6" style="height:48px;font-size:20px;padding:0"></button>
+            <button type="button" class="drive-btn ttt-cell" data-cell="7" style="height:48px;font-size:20px;padding:0"></button>
+            <button type="button" class="drive-btn ttt-cell" data-cell="8" style="height:48px;font-size:20px;padding:0"></button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;">
+            <div id="ttt-info" class="muted"></div>
+            <button id="ttt-reset" type="button" class="drive-btn" style="align-self:flex-start;">↻ новая партия</button>
+          </div>
         </div>
 
       </div>

@@ -69,6 +69,13 @@ def api_config():
         name = str(data.get("name") or "").strip()
         if name:
             settings["name"] = name[:40]
+        if "use_text_labels" in data:
+            settings["use_text_labels"] = bool(data["use_text_labels"])
+        if "speech_mode" in data:
+            mode = str(data["speech_mode"])
+            if mode not in ("llm", "phonemes", "wave"):
+                return jsonify({"ok": False, "error": "speech_mode: llm | phonemes | wave"}), 400
+            settings["speech_mode"] = mode
         rt.configure(settings)                  # приводит и ограничивает сам: здесь уже разобрано
         rt.persist_runtime_config()
     return jsonify({
@@ -77,4 +84,9 @@ def api_config():
         "model": rt.llm_gateway.config.model,
         "max_tokens": int(rt.llm_gateway.config.max_tokens),
         "name": str(rt.substrate.name),
+        "use_text_labels": bool(rt.use_text_labels),
+        "speech_mode": str(rt.speech_mode),
+        "cortex_phonemes": len(rt.cortex.phonemes),
+        "cortex_waves": len(rt.cortex._seen_keys),
+        "labels_count": len(rt.substrate.belief_core._labels),
     })

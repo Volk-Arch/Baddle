@@ -42,6 +42,11 @@ def saccade_field(sight, field, mem=None) -> tuple:
     if e <= 1e-12:
         return np.zeros_like(zz), np.zeros_like(zz)
     sal = np.where(seen, form / e, 0.0)                             # невидимое не манит
+    col_a = np.abs(field.coarse_col())                              # цвет-оппонентность (Itti & Koch 2001): объект на сером фоне
+    col_a = np.where(np.isfinite(col_a) & seen, col_a, 0.0)
+    cm = float(col_a[seen].mean()) if seen.any() else 0.0
+    if cm > 1e-6:
+        sal = sal + np.where(seen, col_a / cm, 0.0)
     if mem is not None:
         sal = sal + np.where(seen, mem / er, 0.0)
     r = np.where(seen, field.residual(), 0.0)
@@ -190,7 +195,10 @@ class Gaze:
             self.held, zone = (d0, zone) if zone.any() else (None, None)
         prio, broke = saccade_field(sight, fld, mem)
         if mine is not None:
-            broke = broke * (1.0 - mine)                       # копия своего акта предсказала этот разрыв (Sommer & Wurtz 2006)
+            K = np.sqrt(self._geometry()[0])
+            own_spot = (K * mine.ravel()[None, :]).max(axis=1).reshape(mine.shape)
+            prio = prio * (1.0 - own_spot)
+            broke = broke * (1.0 - own_spot)                   # копия своего акта гасит пятно своей вещи (Sommer & Wurtz 2006)
         a = prio > 0.0                                         # видящие клетки — нейроны карты
         if not a.any():
             self.u = None
@@ -200,7 +208,7 @@ class Gaze:
         top = float(prio.max())
         rest = top * path_rest(sight, reading, going, own["ahead"], width)
         if wanted is not None and float(wanted.max()) > 0.0:
-            rest = rest + top * wanted / float(wanted.max())
+            rest = rest + top * wanted / float(wanted.max()) * free
         def tension(ax, ay):                                   # держать глаз там: пружина орбиты (с шеей — всей цепи)
             return ((ax / EYE_RANGE) ** 2 + (ay / EYE_RANGE) ** 2 if own["neck"] is None else
                     (ax + float(own["neck"])) ** 2 / (EYE_RANGE ** 2 + HEAD_REACH ** 2) + (ay / EYE_RANGE) ** 2)

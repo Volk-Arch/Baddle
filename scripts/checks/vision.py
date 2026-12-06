@@ -12,7 +12,10 @@
 (`looking_at`). Всё — от сида: мир и организм детерминированы.
 Бары (пре-рег. 10-25), в каждом мире: ⓐ на кругах ≥ 1 рот называет своё в ≥ половине встреч с названными домами · ⓑ ложных
 имён (неназванный дом назван) ≤ 1 % кадров взгляда на неназванных · ⓒ чужих (названный назван чужим именем) ≤ 1 % кадров
-взгляда на названных. Печать: сколько названо, доля кадров со взглядом на доме, фиксаций.
+взгляда на названных. Пере-рег. ⓑ ⓒ 10-28 (Игорь: «лес на любых деревьях — нормально»): рот говорит, чьё имя
+(`looking_at`: вещи — припоминанием, рода — знакомостью); ложное — имя вещи на неназванном или имя рода чужой семьи
+фасада; имя рода своей семьи — верно (печать «родом»); чужое — имя ДРУГОЙ ВЕЩИ на названном. Печать: сколько названо, доля
+кадров со взглядом на доме, фиксаций.
 """
 from __future__ import annotations
 
@@ -299,25 +302,27 @@ def _life(world, seed: int, watch=None) -> dict:
             run["n"] += 1
         else:
             run.update(fix=fix[0], n=1, truth=truth)
-        said = rt.thing.looking_at(rt.law)[0]
+        said, _az, item = rt.thing.looking_at(rt.law)
         if watch is not None:
             watch(k, lap, left, eye, truth, said)
         if lap == 0 and truth in words and truth not in taught and run["n"] >= HOLD:
             chat.read_into_field(rt, words[truth], "user_message")
             rt.hear_out()
             taught[truth] = k
-        rows.append((k, lap, fix[0], truth, said))
+        rows.append((k, lap, fix[0], truth, said, item))
         t += DT
-    return {"rows": rows, "word": words, "taught": taught}
+    return {"rows": rows, "word": words, "taught": taught, "fam": world.houses.fam}
 
 
 def _judge(life: dict) -> dict:
     rows = life["rows"]
     named = {h: w for h, w in life["word"].items() if h in life["taught"]}
-    out = {"enc": 0, "own": 0, "named_frames": 0, "foreign_frames": 0, "unnamed_frames": 0, "false": 0, "on_house": 0,
-           "frames": 0, "fixations": len({(r[1], r[2]) for r in rows if r[1] >= 1}), "taught": len(named)}
+    owner = {w: h for h, w in named.items()}                       # слово → дом, чьё оно (истина судьи)
+    fam = life["fam"]
+    out = {"enc": 0, "own": 0, "named_frames": 0, "foreign_frames": 0, "unnamed_frames": 0, "false": 0, "kind": 0,
+           "on_house": 0, "frames": 0, "fixations": len({(r[1], r[2]) for r in rows if r[1] >= 1}), "taught": len(named)}
     by_fix: dict = {}
-    for k, lap, fx, truth, said in rows:
+    for k, lap, fx, truth, said, item in rows:
         if lap < 1:
             continue
         out["frames"] += 1
@@ -326,11 +331,14 @@ def _judge(life: dict) -> dict:
         out["on_house"] += 1
         if truth in named:
             out["named_frames"] += 1
-            out["foreign_frames"] += int(said is not None and said != named[truth])
+            out["foreign_frames"] += int(said is not None and said != named[truth] and item)
             by_fix.setdefault((lap, fx, truth), []).append(said)
         else:
             out["unnamed_frames"] += 1
-            out["false"] += int(said is not None)
+            if said is not None:
+                kin = not item and said in owner and int(fam[owner[said]]) == int(fam[truth])
+                out["kind"] += int(kin)
+                out["false"] += int(not kin)
     for (lap, fx, truth), said in by_fix.items():
         if len(said) >= HOLD:
             out["enc"] += 1
@@ -340,7 +348,7 @@ def _judge(life: dict) -> dict:
 
 def _bars(title: str, res: dict) -> list:
     own = " · ".join(f"{r['own']}/{r['enc']}" for r in res.values())
-    false = " · ".join(f"{r['false']}/{r['unnamed_frames']}" for r in res.values())
+    false = " · ".join(f"{r['false']}/{r['unnamed_frames']} (родом {r['kind']})" for r in res.values())
     foreign = " · ".join(f"{r['foreign_frames']}/{r['named_frames']}" for r in res.values())
     seen = " · ".join(f"{r['on_house'] / max(1, r['frames']):.0%} ({r['fixations']} фикс.)" for r in res.values())
     taught = " · ".join(f"{r['taught']}" for r in res.values())

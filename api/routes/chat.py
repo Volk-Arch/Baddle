@@ -19,7 +19,7 @@ def api_chat():
         response, _lines = rt.chat(text)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
-    return jsonify({"response": response})
+    return jsonify({"response": response, "speech_mode": str(rt.speech_mode), "use_text_labels": bool(rt.use_text_labels)})
 
 
 @bp.route("/api/chat-history")

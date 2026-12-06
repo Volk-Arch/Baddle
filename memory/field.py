@@ -1,9 +1,7 @@
-"""Среда мысли — состояние и ОДНА запись органов (законы — `memory/core`, чтения — снимок `memory/readings.Now`). Строка поля —
-СБОРКА (слово, имя, вещь, место, целое); её сумма — впитанное событиями, что оказались ею. Вход мира (`input`) — событие:
-тождество решает закон среды (L3: знакомость — доля, припомнилась — отклик над шансом ⊕ аттрактор достроился с контекстом),
-место приносит своё тождество ключом (клетка узнаёт вид своими афферентами). Новая сборка помечена и падает, пока её не
-захватит другой вход (Frey & Morris 1997); вид — всегда новое событие, сборка-ребёнок: пока он длится, ребёнок и известные
-соперничают за него в присутствии, и каждая впитывает вид долей времени, что держала его (L2, L9) — слияний нет.
+"""Среда мысли (`WaveCore` / `BeliefCore`) — состояние на 10D золотом квазикристалле Z[τ]¹⁰ БЕЗ матриц синапсов M×M.
+
+Все долговременные связи («раньше» `ME`, со-удержание `MA`, со-возбуждение и контекст места `MK`) хранятся в
+локальных комплексных связях 10D кристалла `(LADDER, n, k)` — фиксированный объём VRAM, 0 матриц `cap × cap`!
 """
 from __future__ import annotations
 
@@ -13,53 +11,82 @@ import numpy as np
 
 from house.device import torch_device
 from house.laws import HALF_SATURATED, TWO_PI
-from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, LADDER, NAME, OTHER, PLACE, TAU_S, THING, WORD, Core,  # noqa: F401
-                         grain_of)
+from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, K_BONDS, LADDER, N_UNITS, NAME, OMEGA_ECHO_RAD_S, OTHER, PLACE,  # noqa: F401
+                         TAU_S, THING, WORD, Core, grain_of)
+from memory.crystal import lattice as _crystal_lattice
 
-#: состояние строки — вещественные · комплексные (n) · матрицы строк
-_ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag", "last", "wt")
+#: состояние строки — вещественные · комплексные волны (n)
+_ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag", "last", "wt", "place_wt")
 _WAVES = ("Z", "lex")
-_LINKS = ("E", "A", "C", "K", "P", "Kc", "Km", "Kg")
-#: глубокие сосуды синапсов «раньше», со-удержания и со-возбуждения (первый — сами E, A, K); из воды K — связь в присутствии
-#:   своей области Kc, перекрёстная вода Km (где сборка бывала) и связь в нынешнем контексте Kg
-_DEEP = ("Edeep", "Adeep", "Kdeep")
 #: активность — гаснет при пробуждении; прочее — память
 _ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
 
 
 class BeliefCore(Core):
+    """Волновая среда на 10D золотом квазикристалле Z[τ]¹⁰ (по умолчанию n = 16 384 узлов, 64 связи/узел → 1M связей)."""
 
-    def __init__(self, n_units: int = 256, seed: int = 42):
+    def __init__(self, n_units: int = N_UNITS, seed: int = 42, k_bonds: int = K_BONDS):
         self.n, self._seed = int(n_units), int(seed)
-        self._row: dict[str, int] = {}                             # ключ → строка
-        self._key_at: list = []                                    # строка → ключ (None — свободна)
+        kb = int(k_bonds)
+        self._lat = _crystal_lattice(self.n, kb, GRAIN_S)
+        self._lat_echo = _crystal_lattice(self.n, kb, GRAIN_S, omega=OMEGA_ECHO_RAD_S, order=8)
+        self._lat_echo5 = _crystal_lattice(self.n, kb, 5.0 * GRAIN_S, omega=OMEGA_ECHO_RAD_S, order=14)
+        self._row: dict[str, int] = {}
+        self._key_at: list = []
         self._free: list = []
         self._labels: dict[str, str] = {}
-        self.link: dict[str, tuple] = {}                           # сборка → (что её объясняет, доля)
+        self._use_labels: bool = True                              # False → игнорировать _labels, читать только из MC_ph
+        self._cortex = None                                        # слухо-моторная кора (фонемный декодер при пустых/выкл _labels)
+        self.link: dict[str, tuple] = {}
+        self._members: dict[int, dict[int, float]] = {}            # разреженное дерево целое → {часть: вес}
         self._born = 0
-        self._k = 0                                                # зёрен прожито
-        self._src: list = []                                       # входы: [строка, начало, конец, волна | None, сон ли]
-        self._aff: list = []                                       # входы тела: [строка, начало, конец, сила]
-        self._last: dict = {}                                      # область → сборка последнего входа мира
-        self._new: set = set()                                     # дети, чей вид вещи кора днём не узнала (L12)
-        self.episodes: list = []                                   # эпизоды до коры: (волна, клетка места | None, сна, с)
-        self._stale, self._ax, self._geo, self._law = True, None, None, None
+        self._k = 0
+        self._src: list = []
+        self._aff: list = []
+        self._last: dict = {}
+        self._new: set = set()
+        self.episodes: list = []
+        self._stale, self._ax, self._Zc, self._geo = True, None, None, None
+        self._ax_buf, self._zc_buf = None, None
+        self._feed_cache = None
+        self._mass_acc: float = 0.0
+        self._rp_cache: dict = {}
         self.Z = None
         self._alloc_tensors(64)
         torch, dev = torch_device()
         self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.H_echo = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.H_play = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self._echo_has = False
+        self._echo_grains = 0
+        self._play_active = False
+        self._just_wrapped_r = -1
+        # Три 5-ступенчатые лестницы Benna–Fusi + структурная волновая память абстракций `MC` прямо на связях 10D кристалла!
+        shape = (LADDER, self.n, self._lat.k)
+        self.ME = torch.zeros(shape, dtype=torch.complex64, device=dev)
+        self.MA = torch.zeros(shape, dtype=torch.complex64, device=dev)
+        self.MK = torch.zeros(shape, dtype=torch.complex64, device=dev)
+        self.MC = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
+        # Универсальная моторная область `MM` + след пригодности `EM` (3-факторная пластичность дофамин/боль на связях 10D!)
+        self.MM = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
+        self._EM = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
+        self._motor_rng = np.random.default_rng(self._seed + 77)
+        self._motor_last_err: float = 1.0
+        self._motor_r_base: float = 0.0
+        self._ME_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
+        self._MA_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
+        self._MK_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
+        self._mk_active = False
+        self._mc_active = False
+        self._mm_active = False
+
+    @property
+    def _m(self) -> int:
+        return len(self._key_at)
 
     # ── запись: вход мира, тело, ключ мира ──
     def input(self, area: int, wave, t0: float, t1: float, onset: bool = True, key: "str | None" = None,
               label: "str | None" = None, naming: bool = False, replay: bool = False) -> str:
-        """ВХОД МИРА с `t0` до `t1` — одна запись органов (`wave` — фазы входа; None — волна сборки). НАЧАЛО входа (`onset`) —
-        событие: ключ органа (`key`) — его тождество (место узнаёт вид раскладкой само; ключа ещё нет — сборка рождается под
-        ним; новое место — `key` None); иначе тождество — законом среды (L3): слово — точным кодом, узнанное — та же сборка,
-        вид — всегда новое событие, сборка-ребёнок ближайшей известной. Пока вход длится (не `onset`), он несёт вид, что
-        предъявляет сейчас; кто держит его в присутствии, тот и впитывает — узнают, подержав (L2, L9). `label` — сказанное о
-        слове; `naming` — СОВМЕСТНОЕ ВНИМАНИЕ (Baldwin 1993; Yu &
-        Smith 2007): слово собеседника одним словом реплики, пока глаз ведёт вещь, ложится в её собственное имя; `replay` —
-        вход не от мира, а ночной проигрыш гиппокампа (`Hippocampus.replay`, L12). → сборка."""
         now = self._driving(area)
         if not onset and now is not None:
             k = now
@@ -84,29 +111,44 @@ class BeliefCore(Core):
         return k
 
     def feel(self, key: str, wave, t0: float, t1: float, a: float) -> None:
-        """Вход тела: `a` полов среды (∈ [0, √n]) с `t0` до `t1` — тянет её волну к резонансу a·x_min, за вычетом того, что
-        поле уже держит (предсказанное не тянет); резонанс не держит, синапсов не растит."""
         r = self._r(key) if key in self else self._alloc(str(key), wave)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
         self._aff.append([r, k0, max(k0 + 1, int(round(float(t1) / GRAIN_S))),
                           min(float(np.sqrt(self.n)), max(0.0, float(a)))])
 
     def wrap(self, floor: int) -> "str | None":
-        """КЛЮЧ МИРА этажа `floor` (точка, абзац, реплика) — АБСТРАКЦИЯ: звучит суперпозиция речи ниже, что ещё в следе (весом
-        следа); тождество целого — законом среды (L3): узнано или новое, ребёнок ближайшего; оно разворачивается в эти части. →
-        целое | None."""
-        parts = (self._speech() & (self.lvl < float(floor)) & (self.trace > 0.0)).nonzero().flatten()
+        m = self._m
+        if m == 0:
+            return None
+        parts = (self._speech() & (self.lvl[:m] < float(floor)) & (self.trace[:m] > 0.0)).nonzero().flatten()
         if parts.numel() == 0:
             return None
         self.tag[parts] = 0.0
         if parts.numel() == 1:
             return self._key_at[int(parts[0])]
         w = self.trace[parts]
-        ph = np.angle((w.to(self.Z.dtype)[:, None] * self.Z[parts]).sum(0).cpu().numpy()).astype(float) % TWO_PI
+        # Суперпозиция целого взвешена силой звука и обратной частотой слова (heft / √wt), чтобы редкие смысловые слова
+        # («отлив», «костры», «пушкин») определяли фазу целого, а не служебные хабы («у», «в», «и», «не»)!
+        heft = self._heft(parts)
+        sal = w * heft / self.wt[parts].clamp(min=0.25).sqrt()
+        ph = np.angle((sal.to(self.Z.dtype)[:, None] * self.Z[parts]).sum(0).cpu().numpy()).astype(float) % TWO_PI
         key = self._meet(CHUNK, ph, floor, False)
         r = self._row[key]
+        is_new_chunk = (r not in self._members) or not self._members.get(r)
         self.lvl[r] = float(floor)
-        self.C[r, parts] += w
+        # Фиксируем отмотанную волну `H_fwd` в 10D кристалл MC только для НОВОЙ сборки (чтобы короткий вопрос
+        # вроде «Почему у меори плоские лодки?» не перезаписывал собой уже выученный факт из книги!)
+        if is_new_chunk:
+            self.snapshot_echo(r)
+        self.H_echo.zero_()
+        self._echo_has = False
+        self._echo_grains = 0
+        # Помечаем время окончания wrap, чтобы только что свёрнутый чанк не влил себя в H_play на следующем зерне
+        self._just_wrapped_r = r
+        d = self._members.setdefault(r, {})
+        if is_new_chunk:
+            for pt, wv in zip(parts.tolist(), w.tolist()):
+                d[int(pt)] = d.get(int(pt), 0.0) + float(wv)
         if not float(self.span[r]) > 0.0:
             self.span[r] = self.span[parts].sum()
         self._restructure()
@@ -114,26 +156,28 @@ class BeliefCore(Core):
         return key
 
     def wake_at(self, t: float, slept: float = 0.0) -> None:
-        """Пробуждение в час мира `t` после `slept` с сна: часы сна проходят по лестнице синапсов (L11); активность и входы
-        погасли."""
         if slept > 0.0:
             self._sleep(slept)
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
         self.H.zero_()
+        self.H_echo.zero_()
+        self.H_play.zero_()
+        self._echo_has = False
+        self._echo_grains = 0
+        self._play_active = False
+        self._just_wrapped_r = -1
+        self._EM.zero_()
         for name in _ACTIVE:
             getattr(self, name).zero_()
         self.last.fill_(-1.0)
 
     def now(self):
-        """Снимок мига — всё, что органы, рот и судьи берут у среды (`memory/readings.Now`)."""
         from memory.readings import Now
         return Now(self)
 
     # ── законы входа ──
     def _meet(self, area: int, phases, floor, view: bool) -> str:
-        """Начало входа объясняется (L3): припомнившийся точный код — та же сборка (захвачена); иначе — и всякий вид (`view`)
-        — новая, ребёнок ведущей своей долей (знакомость из покоя; дальше связь ведёт время держания, L9). → сборка."""
         lead, e, known = self.explain(area, phases, floor)
         if lead is not None and known and not view:
             self.tag[self._r(lead)] = 0.0
@@ -144,15 +188,12 @@ class BeliefCore(Core):
         return key
 
     def _name(self, form: str, wave) -> None:
-        """Совместное внимание: форма ложится в СОБСТВЕННОЕ имя вещи под глазом (имя, текущее по связи, — чтение рту, не
-        учёба: иначе имя родни сливалось бы с её), у безымянной — в имя, членом которого форма уже была, иначе в новое;
-        названная вещь захвачена; глаз ни на чём — ничего."""
         now = self.now()
         thing = now.driven(THING)
         if thing is None:
             return
         self.tag[self._r(thing)] = 0.0
-        self._new.discard(thing)                                   # названная — вещь сразу, не эпизод
+        self._new.discard(thing)
         own, share = now.name_after(thing)
         lex = own if share > HALF_SATURATED else now.lexeme_of(form)
         r = self._r(lex) if lex is not None else self._row[self._recruit("имя:", wave)]
@@ -161,13 +202,18 @@ class BeliefCore(Core):
         self.lex[r] += self._z(wave)
         self.wt[r] += 1.0
         self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
-        self.C[r, m] += 1.0
+        d = self._members.setdefault(r, {})
+        d[m] = d.get(m, 0.0) + 1.0
+        r_th = self._r(thing)
+        self._bond_write(self.ME[0], self._row_phase(r_th), self.Z[m])
+        self._bond_write(self._ME_tot, self._row_phase(r_th), self.Z[m])
         self.tag[r] = self.tag[m] = 0.0
+        # Впекаем волну формы слова в 10D кристалл MC за лексемой `имя:*` (чтобы имена тоже жили в волне MC!)
+        self._bond_write(self.MC, self._row_phase(r), self.Z[m])
+        self._mc_active = True
         self._restructure()
 
     def _sound(self, key: str, phases, t0: float, t1: float, dream: bool) -> None:
-        """Вход сборки звучит с `t0` до `t1`: продолжение длит его и несёт вид, что он предъявляет сейчас; новый — новое
-        событие; `phases` None — её волна; `dream` — ночной проигрыш, не мир."""
         r = self._r(key)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
         k1 = max(k0 + 1, int(round(float(t1) / GRAIN_S)))
@@ -186,38 +232,28 @@ class BeliefCore(Core):
         self._src.append([r, k0, k1, None if phases is None else self._z(phases), bool(dream)])
 
     def _driving(self, area: int) -> "str | None":
-        """Вход мира области, что идёт сейчас или кончился, но держится; нет — None."""
         k = self._last[area] if area in self._last else None
         if k is None or k not in self:
             return None
         r = self._r(k)
         return k if any(s[0] == r and s[1] <= self._k and (self._k <= s[2] or float(self.x[r]) > 0.0) for s in self._src) else None
 
-    # ── строение ──
+    # ── строение (ТОЛЬКО векторы узлов и волны (cap, n), 0 матриц cap × cap!) ──
     def _alloc_tensors(self, cap: int) -> None:
         torch, dev = torch_device()
         k = 0 if self.Z is None else self.Z.shape[0]
         new = {name: torch.zeros(cap, dtype=torch.float32, device=dev) for name in _ROWS}
         new["last"].fill_(-1.0)
         new.update({name: torch.zeros((cap, self.n), dtype=torch.complex64, device=dev) for name in _WAVES})
-        new.update({name: torch.zeros((cap, cap), dtype=torch.float32, device=dev) for name in _LINKS})
-        new.update({name: torch.zeros((LADDER - 1, cap, cap), dtype=torch.float32, device=dev) for name in _DEEP})
         new["area"] = torch.full((cap,), OTHER, dtype=torch.int64, device=dev)
         new["live"] = torch.zeros(cap, dtype=torch.bool, device=dev)
         for name, t in new.items():
             if k:
-                src = getattr(self, name)
-                if name in _LINKS:
-                    t[:k, :k] = src
-                elif name in _DEEP:
-                    t[:, :k, :k] = src
-                else:
-                    t[:k] = src
+                t[:k] = getattr(self, name)
             setattr(self, name, t)
         self._restructure()
 
     def _alloc(self, key: str, phases) -> int:
-        """Новая строка с волной `phases`; тело — этаж −1."""
         if self._free:
             r = self._free.pop()
         else:
@@ -244,41 +280,47 @@ class BeliefCore(Core):
         return key is not None and self._key(key) in self._row
 
     def _release(self, rows) -> None:
-        """Строки уходят — с ними связи, метки и псевдонимы; кого ушедшая объясняла, того объясняет то, что объясняло её
-        (долей через неё) — сирот нет. Ребёнок, чей вид вещи кора днём не узнала, уходит ЭПИЗОДОМ гиппокампа (`episodes`, L12):
-        впитанная волна ⊕ клетка места, с которой он держался сильнее всех (со-возбуждение K)."""
+        from house.laws import TWO_SIGMA
         torch, dev = torch_device()
         rows = sorted(set(int(r) for r in rows))
         if not rows:
             return
-        place = (self.live & (self.area == PLACE)).to(self.K.dtype)
+        m = self._m
+        pl_rows = (self.live[:m] & (self.area[:m] == PLACE)).nonzero().flatten()
         for r in rows:
             if self._key_at[r] in self._new:
                 self._new.discard(self._key_at[r])
                 if int(self.area[r]) == THING and float(self.wt[r]) > 0.0:
-                    co = self.K[r] * place
-                    at = self._key_at[int(co.argmax())] if bool((co > 0.0).any()) else None
+                    at = None
+                    if pl_rows.numel() > 0:
+                        y = self._bond_read(self._MK_tot, self._row_phase(r))
+                        sc = (self.Z[pl_rows].conj() @ y).real / self.n
+                        j = int(sc.argmax())
+                        if float(sc[j]) > TWO_SIGMA / float(np.sqrt(2.0 * self.n)):
+                            at = self._key_at[int(pl_rows[j])]
                     self.episodes.append((np.angle(self.Z[r].cpu().numpy()).astype(float) % TWO_PI, at, 0.0))
         ix = torch.as_tensor(rows, device=dev)
         for name in _ROWS + _WAVES:
             getattr(self, name)[ix] = 0
         self.last[ix] = -1.0
-        for name in _LINKS:
-            getattr(self, name)[ix] = 0
-            getattr(self, name)[:, ix] = 0
-        for name in _DEEP:
-            getattr(self, name)[:, ix] = 0
-            getattr(self, name)[:, :, ix] = 0
         self.live[ix], self.area[ix] = False, OTHER
+        row_set = set(rows)
+        for r in rows:
+            self._members.pop(r, None)
+        for wh in list(self._members):
+            d = self._members[wh]
+            for r in row_set:
+                d.pop(r, None)
+            if not d:
+                self._members.pop(wh, None)
         gone = {}
         for r in rows:
             key, self._key_at[r] = self._key_at[r], None
             self._free.append(r)
             self._row.pop(key)
-            if key in self._labels:
-                self._labels.pop(key)
+            self._labels.pop(key, None)
             gone[key] = self.link[key] if key in self.link else None
-        for _ in range(len(gone)):                                 # объяснявшая ушла — объясняет её объяснявшая
+        for _ in range(len(gone)):
             self.link = {k: (v if v[0] not in gone or gone[v[0]] is None else (gone[v[0]][0], v[1] * gone[v[0]][1]))
                          for k, v in self.link.items()}
         self.link = {k: v for k, v in self.link.items() if k in self._row and v[0] in self._row and v[0] != k}
@@ -286,63 +328,73 @@ class BeliefCore(Core):
         self._restructure()
 
     def _restructure(self) -> None:
-        self._stale, self._ax = True, None
+        self._stale, self._ax, self._Zc, self._feed_cache = True, None, None, None
 
     def _recruit(self, kind: str, phases) -> str:
-        """Новая сборка, помеченная, — падает, пока её не захватит второй вход."""
         key = f"{kind}#{self._born}"
         self._born += 1
-        r = self._alloc(key, phases)                       # вместилище может вырасти — строку берём до метки
+        r = self._alloc(key, phases)
         self.tag[r] = 1.0
         return key
 
     def _sweep(self) -> None:
-        """Помеченная сборка падает, когда не держится, не в следе и мир её не звучит."""
         torch, dev = torch_device()
-        busy = (self.x > 0) | (self.trace > 0)
+        m = self._m
+        if m == 0:
+            return
+        busy = (self.x[:m] > 0) | (self.trace[:m] > 0)
         if self._src:
-            busy[torch.as_tensor([s[0] for s in self._src], device=dev)] = True
-        self._release((self.live & (self.tag > 0) & ~busy).nonzero().flatten().tolist())
+            busy[torch.as_tensor([s[0] for s in self._src if s[0] < m], device=dev, dtype=torch.long)] = True
+        self._release((self.live[:m] & (self.tag[:m] > 0) & ~busy).nonzero().flatten().tolist())
 
     def _flow(self) -> None:
-        """Строение под потоком: перекрытия кодов своего этажа против оси, целые и части, пары этажа, окна этажей."""
+        """Разреженная структура под потоком: окна этажей и пары (целое → часть) — 0 матриц M×M!"""
         if not self._stale:
             return
-        torch, _dev = torch_device()
-        V = (self.C > 0).to(self.E.dtype)
-        live = self.live.to(self.x.dtype)
-        Zc = (self.Z - self._axes()) * live[:, None]
-        floor = self.lvl[:, None] == self.lvl[None, :]
-        G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0) * floor
-        G.fill_diagonal_(0.0)
-        whole = V + torch.diag(V.amax(1))
-        same = (floor & self.live[:, None] & self.live[None, :]).to(self.E.dtype)
-        same.fill_diagonal_(0.0)
+        torch, dev = torch_device()
+        m = self._m
+        live = self.live[:m].to(self.x.dtype)
+        wh_list, pt_list, wc_list, pc_list = [], [], [], []
+        has_child = torch.zeros(m, dtype=torch.float32, device=dev)
+        for wh, parts in self._members.items():
+            if wh < m and self.live[wh]:
+                is_chunk = int(self.area[wh]) == CHUNK
+                for pt in parts:
+                    if pt < m and self.live[pt]:
+                        wh_list.append(wh)
+                        pt_list.append(pt)
+                        has_child[wh] = 1.0
+                        if is_chunk:
+                            wc_list.append(wh)
+                            pc_list.append(pt)
+        V_idx = (torch.tensor([wh_list, pt_list], dtype=torch.long, device=dev)
+                 if wh_list else torch.zeros((2, 0), dtype=torch.long, device=dev))
+        Vc_idx = (torch.tensor([wc_list, pc_list], dtype=torch.long, device=dev)
+                  if wc_list else torch.zeros((2, 0), dtype=torch.long, device=dev))
         own, above = self._windows()
-        geo = dict(live=live, Zc=Zc, G=G, V=V, whole=whole, whole_n=whole.sum(0).clamp_min(1.0), same=same,
-                   drive=live * (1.0 - V.amax(1)),
-                   place=live * (self.area == PLACE).to(live.dtype),
-                   ckeep=torch.exp(-GRAIN_S / own), tkeep=torch.exp(-GRAIN_S / above))
-        old = self._geo
-        if old is None or any(getattr(old, k).shape != v.shape for k, v in geo.items()):
-            self._geo, self._law = SimpleNamespace(**geo), None
-        else:
-            for k, v in geo.items():
-                getattr(old, k).copy_(v)
+        self._geo = SimpleNamespace(
+            live=live, V_idx=V_idx, Vc_idx=Vc_idx,
+            drive=live * (1.0 - has_child * (self.area[:m] == CHUNK).to(live.dtype)),
+            place=live * (self.area[:m] == PLACE).to(live.dtype),
+            ckeep=torch.exp(-GRAIN_S / own), tkeep=torch.exp(-GRAIN_S / above),
+        )
+        self._axes()
         self._stale = False
 
     def _windows(self):
-        """Этажи времени: окно этажа — `TAU_S` во столько раз дольше, во сколько прожитая длина звука его речи длиннее
-        слова; не короче окна под ним (Hasson et al. 2008). → (окно своего этажа, окно этажа над), с."""
         torch, dev = torch_device()
-        lv = self.lvl.round().long()
+        m = self._m
+        if m == 0:
+            z = torch.zeros(0, dtype=torch.float32, device=dev)
+            return z, z
+        lv = self.lvl[:m].round().long()
         lo, hi = int(lv.min()), int(lv.max()) + 1
-        has = (self._speech() & (self.span > 0)).to(self.span.dtype)
+        has = (self._speech() & (self.span[:m] > 0)).to(self.span.dtype)
         mean = []
         for f in range(lo, hi + 1):
             sel = has * (lv == f).to(has.dtype)
             n = float(sel.sum())
-            mean.append(float((self.span * sel).sum()) / n if n > 0 else None)
+            mean.append(float((self.span[:m] * sel).sum()) / n if n > 0 else None)
         s0 = mean[-lo]
         tau = [TAU_S * max(1.0, s / s0) if s is not None and s0 is not None else TAU_S for s in mean]
         for i in range(1, len(tau)):
@@ -351,30 +403,31 @@ class BeliefCore(Core):
         return tau[lv - lo], tau[(lv - lo + 1).clamp(max=hi - lo)]
 
     def _speech(self):
-        """Речь — живые слова и их целые (вид и место целого не складывают)."""
-        return self.live & ((self.area == WORD) | (self.area == CHUNK))
+        m = self._m
+        return self.live[:m] & ((self.area[:m] == WORD) | (self.area[:m] == CHUNK))
 
     def _heft(self, rows):
-        """Сила звука входа: длина его звука против средней своей популяции (служебное короче — толкает меньше)."""
         torch, _dev = torch_device()
-        pop = (self.live & (self.span > 0)).to(self.span.dtype)
-        same = ((self.area[None, :] == self.area[rows][:, None])
-                & (self.lvl[None, :] == self.lvl[rows][:, None])).to(self.span.dtype) * pop[None, :]
-        mean = (same @ self.span) / same.sum(1).clamp_min(1.0)
+        m = self._m
+        pop = (self.live[:m] & (self.span[:m] > 0)).to(self.span.dtype)
+        same = ((self.area[None, :m] == self.area[rows][:, None])
+                & (self.lvl[None, :m] == self.lvl[rows][:, None])).to(self.span.dtype) * pop[None, :]
+        mean = (same @ self.span[:m]) / same.sum(1).clamp_min(1.0)
         return torch.where(mean > 0, self.span[rows] / mean.clamp_min(1e-12), torch.ones_like(mean))
 
     def _inside(self, area: int):
-        """Что держит поток (мысль), а не вход мира."""
         torch, dev = torch_device()
-        m = self.live & (self.area == area) & (self.x > 0)
-        on = [s[0] for s in self._src if s[1] <= self._k]
+        m = self._m
+        if m == 0:
+            return torch.zeros(0, dtype=torch.long, device=dev)
+        mask = self.live[:m] & (self.area[:m] == area) & (self.x[:m] > 0)
+        on = [s[0] for s in self._src if s[1] <= self._k and s[0] < m]
         if on:
-            m[torch.as_tensor(on, device=dev)] = False
-        return m.nonzero().flatten()
+            mask[torch.as_tensor(on, device=dev, dtype=torch.long)] = False
+        return mask.nonzero().flatten()
 
     @property
     def x_min(self) -> float:
-        """Пол слышимости: флуктуация n осцилляторов, 1/√n."""
         return 1.0 / float(np.sqrt(self.n))
 
     @property
@@ -385,69 +438,89 @@ class BeliefCore(Core):
     def lived_to(self) -> float:
         return self._k * GRAIN_S
 
-    # ── связка ──
-    _MATS = (("edges", "E"), ("assoc", "A"), ("unfold", "C"), ("coexcite", "K"))
-    _VECS = (("floors", "lvl"), ("weights", "wt"), ("spans", "span"))
+    # ── связка (чистая волновая память 10D кристалла ME/MA/MK + узлы Z/lex) ──
+    _VECS = (("floors", "lvl"), ("weights", "wt"), ("spans", "span"), ("place_wt", "place_wt"))
 
     def to_dict(self) -> dict:
         rows = [r for r, k in enumerate(self._key_at) if k is not None]
-        keep, key = set(rows), self._key_at
-        ph, lex, tag = np.angle(self.Z.cpu().numpy()), self.lex.cpu().numpy(), self.tag.cpu().numpy()
-        out = {"n_units": self.n, "seed": self._seed,
-               "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
-               "sums": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if np.any(lex[r])},
-               "tagged": [key[r] for r in rows if tag[r] > 0],
-               "labels": {k: v for k, v in self._labels.items() if k in self._row},
-               "links": [[k, v[0], float(v[1])] for k, v in self.link.items()],
-               "born": int(self._born),
-               "new": sorted(k for k in self._new if k in self._row),
-               "episodes": [[np.round(ph, 6).tolist(), at, float(age)] for ph, at, age in self.episodes]}
-        for name, attr in self._MATS:
-            M = getattr(self, attr).cpu().numpy()
-            out[name] = [[key[i], key[j], float(M[i, j])] for i, j in np.argwhere(M > 0)
-                         if i in keep and j in keep and (attr not in ("A", "K") or i <= j)]
+        key = self._key_at
+        ph = np.angle(self.Z[: self._m].cpu().numpy())
+        lex = self.lex[: self._m].cpu().numpy()
+        tag = self.tag[: self._m].cpu().numpy()
+        unfold = [[key[wh], key[pt], float(w)] for wh, parts in self._members.items() if wh < self._m and key[wh]
+                  for pt, w in parts.items() if pt < self._m and key[pt]]
+        out = {
+            "n_units": self.n, "seed": self._seed, "k_bonds": self._lat.k,
+            "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
+            "sums": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if np.any(lex[r])},
+            "tagged": [key[r] for r in rows if tag[r] > 0],
+            "labels": {k: v for k, v in self._labels.items() if k in self._row},
+            "links": [[k, v[0], float(v[1])] for k, v in self.link.items()],
+            "unfold": unfold,
+            "born": int(self._born),
+            "mass": float(self._mass_acc),
+            "new": sorted(k for k in self._new if k in self._row),
+            "episodes": [[np.round(p, 6).tolist(), at, float(age)] for p, at, age in self.episodes],
+            # Сырые комплексные массивы 10D кристалла — упаковщик `.baddle` кладёт их прямо в бинарные `.npy`!
+            "crystal_ME": self.ME.cpu().numpy(),
+            "crystal_MA": self.MA.cpu().numpy(),
+            "crystal_MK": self.MK.cpu().numpy(),
+            "crystal_MC": self.MC.cpu().numpy(),
+            "crystal_MM": self.MM.cpu().numpy(),
+        }
         for name, attr in self._VECS:
-            v = getattr(self, attr).cpu().numpy()
+            v = getattr(self, attr)[: self._m].cpu().numpy()
             out[name] = {key[r]: (int(v[r]) if attr == "lvl" else float(v[r])) for r in rows if v[r] > 0}
-        out["deep"] = {}
-        for attr in _DEEP:
-            D = getattr(self, attr).cpu().numpy()
-            out["deep"][attr] = [[key[i], key[j], int(s), float(D[s, i, j])] for s, i, j in np.argwhere(D > 0)
-                                 if i in keep and j in keep and (attr not in ("Adeep", "Kdeep") or i <= j)]
         return out
 
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
-        inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]))
+        inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]),
+                   k_bonds=int(d["k_bonds"]) if "k_bonds" in d else K_BONDS)
         torch, dev = torch_device()
         for k, ph in d["nodes"].items():
             inst._alloc(str(k), ph)
         row = inst._row
-        for name, attr in cls._MATS:
-            M = getattr(inst, attr)
-            for a, b, w in d[name]:
-                M[row[str(a)], row[str(b)]] = float(w)
-                if attr in ("A", "K"):
-                    M[row[str(b)], row[str(a)]] = float(w)
-        for attr in _DEEP:
-            D = getattr(inst, attr)
-            for a, b, s, w in d["deep"][attr]:
-                D[int(s), row[str(a)], row[str(b)]] = float(w)
-                if attr in ("Adeep", "Kdeep"):
-                    D[int(s), row[str(b)], row[str(a)]] = float(w)
+        for a, b, w in d["unfold"]:
+            inst._members.setdefault(row[str(a)], {})[row[str(b)]] = float(w)
         for name, attr in cls._VECS:
-            for k, v in d[name].items():
-                getattr(inst, attr)[row[str(k)]] = float(v)
+            if name in d:
+                for k, v in d[name].items():
+                    getattr(inst, attr)[row[str(k)]] = float(v)
         for k, (re, im) in d["sums"].items():
             inst.lex[row[str(k)]] = torch.as_tensor(np.asarray(re) + 1j * np.asarray(im), dtype=torch.complex64, device=dev)
         for k in d["tagged"]:
             inst.tag[row[str(k)]] = 1.0
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
-        inst._bond()
         inst.link = {str(k): (str(lead), float(e)) for k, lead, e in d["links"]}
         inst._born = int(d["born"])
+        inst._mass_acc = float(d["mass"])
         inst._new = {str(k) for k in d["new"]}
         inst.episodes = [(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
                          for ph, at, age in d["episodes"]]
+        for cname, attr in (("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
+                            ("crystal_MC", "MC"), ("crystal_MM", "MM")):
+            if cname in d and d[cname] is not None:
+                arr = d[cname]
+                if isinstance(arr, dict) and "__z16__" in arr:
+                    import base64
+                    import zlib
+                    raw = zlib.decompress(base64.b64decode(arr["__z16__"]))
+                    f16 = np.frombuffer(raw, dtype=np.float16).reshape(arr["shape"]).astype(np.float32)
+                    arr = f16[..., 0] + 1j * f16[..., 1]
+                elif isinstance(arr, dict) and "__b64__" in arr:
+                    import base64
+                    raw = base64.b64decode(arr["__b64__"])
+                    f16 = np.frombuffer(raw, dtype=np.float16).reshape(arr["shape"]).astype(np.float32)
+                    arr = f16[..., 0] + 1j * f16[..., 1]
+                elif isinstance(arr, list):
+                    arr = np.asarray(arr[0], dtype=np.float32) + 1j * np.asarray(arr[1], dtype=np.float32)
+                getattr(inst, attr).copy_(torch.as_tensor(arr, dtype=torch.complex64, device=dev))
+        inst._ME_tot = inst._water(inst.ME)
+        inst._MA_tot = inst._water(inst.MA)
+        inst._MK_tot = inst._water(inst.MK)
+        inst._mk_active = bool((inst._MK_tot.abs() > 0).any())
+        inst._mc_active = bool((inst.MC.abs() > 0).any())
+        inst._mm_active = bool((inst.MM.abs() > 0).any())
         inst._restructure()
         return inst

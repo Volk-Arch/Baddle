@@ -42,9 +42,51 @@ async function loadChatThread() {
   } catch (e) { /* idle */ }
 }
 
-eventBus.on('thought', (e) => { loadChatThread(); if (e && e.text) { try { playSubstrateVoice(e.text, { skipIfBusy: true }); } catch (_) {} } });
+eventBus.on('thought', (e) => {
+  loadChatThread();
+  if (!e) return;
+  try {
+    if (e.mode === 'phonemes') playCortexAudio('/api/voice/phoneme_thought', { skipIfBusy: true });
+    else if (e.mode === 'wave') playCortexAudio('/api/voice/wave_audio', { skipIfBusy: true });
+    else if (e.text) playSubstrateVoice(e.text, { skipIfBusy: true });
+  } catch (_) {}
+});
+
+// ── Живой 10D рентген (кристалл + внутренний образ V1 + активные сборки) ──
+async function refreshMindVisuals() {
+  if (document.visibilityState !== 'visible') return;
+  const ts = Date.now();
+  const cImg = document.getElementById('mind-crystal-img');
+  const vImg = document.getElementById('mind-imagery-img');
+  const dImg = document.getElementById('drive-imagery-stream');
+  if (typeof currentTab === 'undefined' || currentTab === 'assistant') {
+    if (cImg) cImg.src = '/api/mind/crystal.jpg?t=' + ts;
+    if (vImg) vImg.src = '/api/mind/imagery.jpg?t=' + ts;
+    try {
+      const st = await (await fetch('/api/mind/state')).json();
+      if (st && st.ok) {
+        const meta = document.getElementById('mind-meta-asm');
+        if (meta) meta.textContent = `${st.assemblies} сб. · V1: ${st.visual_traces} · сон: ${st.sleep_pressure.toFixed(2)}`;
+        const th = document.getElementById('mind-theme-text');
+        if (th) th.textContent = (st.theme && st.theme.length) ? st.theme.join(' · ') : '—';
+        const bars = document.getElementById('mind-held-bars');
+        if (bars) {
+          bars.innerHTML = (st.held || []).slice(0, 6).map((it) =>
+            `<div class="mh-row"><span class="mh-lbl">${escapeHtml(it.label)}</span>` +
+            `<div class="mh-track"><div class="mh-fill" style="width:${Math.min(100, Math.max(4, Math.round(it.val * 100)))}%"></div></div>` +
+            `<span class="mh-val">${it.val.toFixed(2)}</span></div>`
+          ).join('') || '<div class="muted" style="font-size:11px">покой — поле ждёт стимул</div>';
+        }
+      }
+    } catch (e) { /* idle */ }
+  } else if (currentTab === 'drive') {
+    if (dImg) dImg.src = '/api/mind/imagery.jpg?t=' + ts;
+  }
+}
 
 loadChatThread();
 setInterval(loadChatThread, 30000);
 refreshLlmStatus();
 refreshSaveStatus();
+refreshMindVisuals();
+setInterval(refreshMindVisuals, 1400);

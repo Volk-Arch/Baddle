@@ -29,6 +29,7 @@ class Runtime(PersistenceMixin):
         self.substrate = Substrate.fresh()
         # прогон, что кормит двери чувств и держит часы мира; объявляет себя сам, стартуя (харнесс — свой поток)
         self.drive_run = None
+        self.radio_feed = None                         # потоковый слуховой вход (радио / аудиофайл — `world.radio.RadioFeed`)
         # мысль — чтение потока среды: бой зажиганий (`memory.thought`)
         from memory.thought import Thought
         self.thought = Thought()
@@ -41,7 +42,22 @@ class Runtime(PersistenceMixin):
         self._pressure: float = 0.0                     # давление сна: им делится приём потока мысли
         self._fed_at = float("-inf")                    # с мира, когда двери чувств кормили дом последний раз
         from hearing.ear import Ear
+        from hearing.cortex import AuditoryCortex
         self.ear = Ear()                                # слух: код и время звука слова; в фазы проецирует среда
+        bc_init = self.substrate.belief_core
+        # Режим речи и памяти (можно переключать на лету из UI без перезапуска):
+        #   • use_text_labels: True — читать текстовые бирки `_labels` (для LLM и старых сборок);
+        #                      False — игнорировать `_labels` и расшифровывать мысли ТОЛЬКО через 10D кристалл MC_ph!
+        #   • speech_mode: "llm" (текстом в LLM → озвучка),
+        #                  "phonemes" (без LLM и без текста: фонемный 10D кристалл MC_ph → напрямую в рот piper),
+        #                  "wave" (сырая волна H(t) → обратная кохлея M_aud → живой звук волны)
+        self.use_text_labels: bool = True
+        self.speech_mode: str = "llm"
+        bc_init._use_labels = True
+        self.cortex = AuditoryCortex(n=bc_init.n, seed=bc_init.seed, k_bonds=bc_init._lat.k)   # слухо-моторная кора (фонемный MC_ph + обратная кохлея M_aud)
+        from vision.imagery import VisualCortex
+        self.imagery = VisualCortex(n=bc_init.n)                       # обратная сетчатка V1 (внутренние визуальные образы M_vis)
+        bc_init._cortex = self.cortex                                  # резервный безтекстовый декодер для Now.voice()
         self.llm_gateway = LLMGateway(LLMConfig())
         # часы мира: держит источник кадров (`drive_run`) или стенка
         self._clock: float = 0.0
@@ -277,24 +293,35 @@ class Runtime(PersistenceMixin):
             self.voice_thread.start()
 
     def _say(self, itog: list, act) -> None:
-        """Что прошёл бой → фраза рта (`speech.language.phrase`) → лента и событие. В поле своё слово не входит, и ухо его
-        не учит: копия акта речи предсказывает его звук целиком, удивиться нечему (von Holst & Mittelstaedt 1950; Houde et
-        al. 2002; Eliades & Wang 2008), акт длится своим синтезом (`mouth.act_s`). Рот взял другой акт (круг разговора), пока
-        шёл вызов, — своя фраза отпадает (`Talk.said`); упавший вызов рот отпускает."""
+        """Что прошёл бой → автоматический вывод по выбранному `speech_mode`:
+          • "llm":      фраза рта через LLM (`speech.language.phrase`) → текст + озвучка;
+          • "phonemes": без LLM и без текста — фонемный кристалл `MC_ph` (`speak_wave_phonemes`) → поток IPA;
+          • "wave":     сырая волна `bc.H` → обратная кохлея `M_aud` (фронт сам играет `/api/voice/wave_audio`)."""
         from speech.language import phrase
         from speech.mouth import act_s
         T = 0.0
+        mode = str(self.speech_mode)
+        ipa = ""
         try:
             gist = ", ".join(itog)
-            text = phrase(self.llm_gateway, gist, self.held()) if self.llm_gateway.active() else gist
-            T = act_s(text)
+            if mode == "phonemes":
+                ipa, sr, wav = self.speak_wave_phonemes()
+                text = f"/{ipa}/" if ipa else gist
+                T = (wav.size / float(sr)) if wav.size else act_s(gist)
+            elif mode == "wave":
+                sr, wav = self.hear_wave_thought(n_iter=15)
+                text = f"〰 волна H(t) · {gist}" if gist else "〰 волна H(t)"
+                T = (wav.size / float(sr)) if wav.size else 0.7
+            else:
+                text = phrase(self.llm_gateway, gist, self.held()) if self.llm_gateway.active() else gist
+                T = act_s(text)
         finally:
             with self._core:
                 spoke = self.talk.said(act, self._clock + T)
         if not spoke:
             return
         self.talk.record("baddle", text, via="settled_thought")
-        self.emit("thought", {"text": text, "itog": itog})
+        self.emit("thought", {"text": text, "itog": itog, "mode": mode, "ipa": ipa})
 
     def theme(self, k: int = 64) -> list:
         """О чём мысль — ЗВЕЗДА держимого (`BeliefCore.star`: держимое потоком слово весом своей роли — соседи по
@@ -307,7 +334,7 @@ class Runtime(PersistenceMixin):
         """Что дом держит сейчас — рту (`LLMGateway.chat`), под замком ядра: только присутствующее в среде, не рассказ о
         состоянии (`docs/principles.md`, «не нарративом в промпте»): тема — звезда держимого (`theme`); тело — его
         сборки, что среда держит, адресом своего чувства (`тело:бок` → «бок»); место — знакомость вида, градуированно;
-        вещь — имя ведомой глазом и её азимут от тела."""
+        вещь — имя ведомой глазом (её самой или её рода) и её азимут от тела."""
         with self._core:
             now = self.substrate.belief_core.now()
             return {"name": self.substrate.name, "theme": now.theme(),
@@ -315,10 +342,160 @@ class Runtime(PersistenceMixin):
                     "where": self.place.where_am_i(),
                     "looking": self.thing.looking_at(self.law)}
 
+    def speak_wave_phonemes(self, target=None) -> tuple[str, int, "np.ndarray"]:
+        """Способ 1 (без текста!): разворачивает мысль/чанк/держимые сборки через фонемный 10D кристалл
+        `AuditoryCortex.MC_ph` (`H_play`) в поток моторных IPA-фонем и озвучивает напрямую голосом `piper`
+        (`phoneme_type="text"`), даже если `bc._labels` полностью пуст!
+        `target`: ключ сборки (`chunk:#...` / `слово:#...`), список ключей или None (берёт текущее держимое).
+        → (ipa_text, sr, wav_float32)."""
+        import numpy as _np
+        from memory.core import CHUNK, WORD
+        from speech import mouth as piper_voice
+        with self._core:
+            bc = self.substrate.belief_core
+            now = bc.now()
+            keys: list[str] = []
+            if isinstance(target, str):
+                keys = list(now.members(target)) if target.startswith("chunk:") else [target]
+            elif isinstance(target, (list, tuple)):
+                for k in target:
+                    keys.extend(now.members(k) if str(k).startswith("chunk:") else [str(k)])
+            else:
+                for k, _x in now.held():
+                    ks = str(k)
+                    if ks.startswith("chunk:"):
+                        keys.extend(now.members(ks))
+                    elif ks.startswith("слово:"):
+                        keys.append(ks)
+                    if len(keys) >= 12:
+                        break
+            seen: set[str] = set()
+            ipa_words: list[str] = []
+            for k in keys:
+                if k in seen or k not in bc:
+                    continue
+                seen.add(k)
+                r = bc._row[k]
+                if int(bc.area[r]) not in (WORD, CHUNK):
+                    continue
+                ipa = self.cortex.decode_phonemes(bc.Z[r])
+                if ipa:
+                    ipa_words.append(ipa)
+        ipa_text = " ".join(ipa_words)
+        if not ipa_text:
+            return "", 22050, _np.zeros(0, dtype=_np.float32)
+        sr, wav = piper_voice.synthesize_ipa(ipa_text)
+        return ipa_text, sr, wav
+
+    def hear_wave_thought(self, wave=None, n_iter: int = 40) -> tuple[int, "np.ndarray"]:
+        """Способ 2 (без текста и без фонем!): прямая обратная кохлея `M_aud` проецирует текущую 10D волну `bc.H`
+        (или суперпозицию активных сборок / переданную волну `wave`) в спектрограмму и живой звук `.wav`."""
+        with self._core:
+            bc = self.substrate.belief_core
+            if wave is None:
+                # Берём живую комплексую волну H(t); если тишина (H≈0) — суперпозицию держимых сборок x·Z
+                h_nrm = float(bc.H.abs().sum().item())
+                if h_nrm > 1e-4:
+                    w = bc.H.clone()
+                else:
+                    m = bc._m
+                    w = (bc.x[:m].to(bc.Z.dtype)[:, None] * bc.Z[:m]).sum(dim=0) if m > 0 else bc.H.clone()
+            elif isinstance(wave, str) and wave in bc:
+                w = bc.Z[bc._row[wave]].clone()
+            else:
+                w = wave
+            return self.cortex.decode_audio(w, n_iter=n_iter)
+
+    def imagine_wave(self, wave=None) -> "np.ndarray":
+        """Внутренний визуальный образ V1 (`VisualCortex`): проецирует живую 10D волну `bc.H`
+        (или активные сборки `вещь:*`/`место:*`) обратно в RGB-картинку `(32, 32, 3)`."""
+        with self._core:
+            bc = self.substrate.belief_core
+            if wave is None:
+                # Берём живую волну H(t), усиленную активными зрительными сборками (если есть)
+                h_nrm = float(bc.H.abs().sum().item())
+                if h_nrm > 1e-4:
+                    w = bc.H.clone()
+                else:
+                    m = bc._m
+                    w = (bc.x[:m].to(bc.Z.dtype)[:, None] * bc.Z[:m]).sum(dim=0) if m > 0 else bc.H.clone()
+            elif isinstance(wave, str) and wave in bc:
+                w = bc.Z[bc._row[wave]].clone()
+            else:
+                w = wave
+            return self.imagery.imagine(w)
+
+    def imagine_jpeg(self, wave=None, out_size: int = 192) -> bytes:
+        """Внутренний визуальный образ из 10D волны → JPEG для веб-интерфейса."""
+        with self._core:
+            bc = self.substrate.belief_core
+            if wave is None:
+                h_nrm = float(bc.H.abs().sum().item())
+                w = bc.H.clone() if h_nrm > 1e-4 else (
+                    (bc.x[: bc._m].to(bc.Z.dtype)[:, None] * bc.Z[: bc._m]).sum(dim=0) if bc._m > 0 else bc.H.clone()
+                )
+            elif isinstance(wave, str) and wave in bc:
+                w = bc.Z[bc._row[wave]].clone()
+            else:
+                w = wave
+            return self.imagery.imagine_jpeg(w, out_size=out_size)
+
+    def crystal_jpeg(self, size: int = 240) -> bytes:
+        """Живая 2D-проекция 10D квазикристалла Z[τ]¹⁰ (H, H_play, H_echo) → JPEG."""
+        with self._core:
+            bc = self.substrate.belief_core
+            return self.imagery.crystal_jpeg(bc.H, bc.H_play, bc.H_echo, size=size)
+
+    def strip_text_labels(self) -> int:
+        """Удаляет все текстовые ярлыки `bc._labels` (перевод памяти в 100% безтекстовый режим:
+        расшифровка мыслей работает только через фонемный кристалл `MC_ph` и обратную кохлею `M_aud`)."""
+        with self._core:
+            n_del = len(self.substrate.belief_core._labels)
+            self.substrate.belief_core._labels.clear()
+            return n_del
+
     def hear(self, text: str, source: str = "book", max_sentences: "int | None" = None) -> dict:
         """Текст звучит дому дверью текста (`speech.conversation.read_into_field`): книга, реплика."""
         from speech.conversation import read_into_field
         return read_into_field(self, text, source=source, max_sentences=max_sentences)
+
+    def hear_audio(self, wav, sr: int = 22050, source: str = "radio", live_out: bool = True) -> dict:
+        """ЕДИНЫЙ СЛУХОВОЙ ТРАКТ (без текста!): принимает сырой звук (радио, микрофон, WAV/MP3) →
+        улитка + VAD (`Ear.hear_audio_events`) → 10D фазы в `BeliefCore` (`WORD` → `H_echo` → `wrap(1)` на паузах)
+        + одновременное впекание звука в обратную кохлею `AuditoryCortex.M_aud` (0 строк текста!).
+        → {events, episodes, end}."""
+        from memory.field import GRAIN_S, WORD
+        from speech.conversation import _sentence_heard
+        events = self.ear.hear_audio_events(wav, sr=sr)
+        laid = {"events": len(events), "episodes": [], "end": float(self._clock)}
+        if not events:
+            return laid
+        bc0 = self.substrate.belief_core
+        projected = [(bc0.project(ev["code"]), ev["dur"], ev["wav"], ev["pause_after"]) for ev in events]
+        with self._core:
+            bc = self.substrate.belief_core
+            t = max(self.talk.voice_end(source), float(self._clock) + GRAIN_S)
+            for ph, dur, w_seg, pause_after in projected:
+                k_word = bc.input(WORD, ph, t, t + dur, label=None)
+                self.cortex.imprint(k_word, ph, ipa="", wav=w_seg)
+                t += dur
+                if pause_after:
+                    self.at(t, lambda: _sentence_heard(self, source, laid))
+                    t += GRAIN_S
+            self.at(t, lambda: self.substrate.belief_core.wrap(2))
+            t += GRAIN_S
+            self.talk.sounds(source, t)
+            laid["end"] = t
+        if live_out:
+            self.hear_out(laid["end"])
+        return laid
+
+    def motor_step(self, channels: list[str], cue=None, reward: float = 0.0, explore: float = 0.25) -> dict[str, float]:
+        """Универсальный 10D моторный шаг (`BeliefCore.motor_step`): принимает произвольное число моторных каналов
+        (`рука_Л`, `рука_П`, `нога`, `шея`, …) и сигнал 3-факторной пластичности `reward ∈ [-1, 1]` (боль/награда).
+        → {channel: тяга ∈ [-1, 1]}."""
+        with self._core:
+            return self.substrate.belief_core.motor_step(channels, cue=cue, reward=reward, explore=explore)
 
     # ── разговор ──
 

@@ -13,8 +13,10 @@
 круга 3, на 5 % · ⓑ особи согласны — один ответ у всех трёх на ≥ 90 % вещей, что видели все на круге 5 · ⓒ своё на каждом
 круге ≥ 1 — в ≥ половине встреч с названными, на круге 5 не меньше, чем на круге 1 · ⓓ ложных ≤ 1 % взглядов на неназванные
 на каждом круге · ⓔ место на круге 5 — ИМЕНА: тело в клетке круга 0 того же места мира в ≥ 7 из 8 визитов; УЛИЦА: узнанная
-клетка рождена в 3 м от тела в ≥ 85 % видов, дальше — ≤ 5 %.
-Печать по кругам: сборки вещей ⊕ мест, своё, ложные, место, ответов, сменившихся с прошлого круга.
+клетка рождена в 3 м от тела в ≥ 85 % видов, дальше — ≤ 5 %. Пере-рег. ⓓ 10-28 (Игорь: «лес на любых деревьях —
+нормально»): рот говорит, чьё имя (`looking_at`: вещи — припоминанием, рода — знакомостью); ложное — имя вещи на
+неназванной или имя рода не её рода (род — род вещи мира имён, семья фасада улицы); имя рода её рода — верно, печать.
+Печать по кругам: сборки вещей ⊕ мест, своё, ложные (родом), место, ответов, сменившихся с прошлого круга.
 """
 from __future__ import annotations
 
@@ -77,7 +79,8 @@ def _names(seed: int) -> list:
         if lap:
             rt.sleep(NIGHT_S)
         way = np.random.default_rng(1000 * WORLD_SEED + lap)      # траектория круга — одна у всех особей
-        out = {"own": 0, "named_enc": 0, "false": 0, "looks_unnamed": 0, "place_ok": 0, "visits": 0, "answers": {}}
+        out = {"own": 0, "named_enc": 0, "false": 0, "kind": 0, "looks_unnamed": 0, "place_ok": 0, "visits": 0,
+               "answers": {}}
         for p in range(PLACES):
             frame(None, None, False, p, True, lap)                 # граница места: событие мира
             for _ in range(TRANSIT_FRAMES - 1):
@@ -97,21 +100,23 @@ def _names(seed: int) -> list:
                             while rt._clock < laid["end"]:            # учитель говорит, пока глаз держит вещь
                                 frame(world.view(i, lap), th["at"], False, p, False, lap, walk=False)
                         if lap:
-                            said[i].append(rt.thing.looking_at(rt.law)[0])
+                            said[i].append(rt.thing.looking_at(rt.law))
             if not lap:
                 continue
             cur = rt.place.where()
             out["visits"] += 1
             out["place_ok"] += int(cur is not None and cur in born_at and born_at[cur] == (p, 0))
             for i in idx:
-                word, words = world.things[i].get("word"), [s for s in said[i] if s]
-                out["answers"][i] = _answer(said[i])
+                word, words = world.things[i].get("word"), [s for s, _az, _item in said[i] if s]
+                out["answers"][i] = _answer([s for s, _az, _item in said[i]])
                 if word is not None:
                     out["named_enc"] += 1
                     out["own"] += int(word in words)
                 else:
                     out["looks_unnamed"] += len(said[i])
-                    out["false"] += len(words)
+                    kin = [not item and world.kind_of(s) == world.things[i]["kind"] for s, _az, item in said[i] if s]
+                    out["kind"] += sum(kin)
+                    out["false"] += len(kin) - sum(kin)
         out["built"] = _built(rt)
         laps.append(out)
     return laps
@@ -128,6 +133,7 @@ def _street(seed: int) -> list:
     world = Street(WORLD_SEED)
     cam = Camera(world)
     words = world.houses.word
+    owner = {w: h for h, w in words.items()}                       # слово → дом, чьё оно (истина судьи)
     fix = [0]
     look = rt.gaze.now
 
@@ -145,7 +151,8 @@ def _street(seed: int) -> list:
             rt.sleep(NIGHT_S)
         light, sun = LAP_SUN[lap % len(LAP_SUN)]
         lane = LAP_LANE[lap % len(LAP_LANE)]
-        out = {"own": 0, "named_enc": 0, "false": 0, "looks_unnamed": 0, "place_own": 0, "place_far": 0, "place_n": 0}
+        out = {"own": 0, "named_enc": 0, "false": 0, "kind": 0, "looks_unnamed": 0, "place_own": 0, "place_far": 0,
+               "place_n": 0}
         seen, enc = {}, {}
         while int(s // world.lap_m) == lap:
             a = 0.0 if t < STAND_S or v >= SPEED else ACC
@@ -180,7 +187,7 @@ def _street(seed: int) -> list:
                         near = float(np.hypot(x - bx, y - by)) <= NEAR_M
                         out["place_own"] += int(near)
                         out["place_far"] += int(not near)
-            said = rt.thing.looking_at(rt.law)[0]
+            said, _az, item = rt.thing.looking_at(rt.law)
             if lap == 0 and truth in words and truth not in taught and run["n"] >= HOLD:
                 chat.read_into_field(rt, words[truth], "user_message")
                 rt.hear_out()
@@ -191,7 +198,10 @@ def _street(seed: int) -> list:
                     enc.setdefault((fix[0], truth), []).append(said)
                 else:
                     out["looks_unnamed"] += 1
-                    out["false"] += int(said is not None)
+                    if said is not None:
+                        kin = not item and said in owner and int(world.houses.fam[owner[said]]) == int(world.houses.fam[truth])
+                        out["kind"] += int(kin)
+                        out["false"] += int(not kin)
             s += v * DT
             t += DT
             k += 1
@@ -210,11 +220,11 @@ def _bars(title: str, res: dict, place) -> list:
     for s, L in res.items():
         rows = " · ".join(f"{o['built']['вещь']}+{o['built']['место']}" for o in L)
         own = " · ".join(f"{o['own']}/{o['named_enc']}" for o in L[1:])
-        false = " · ".join(f"{o['false']}/{o['looks_unnamed']}" for o in L[1:])
+        false = " · ".join(f"{o['false']}/{o['looks_unnamed']} ({o['kind']})" for o in L[1:])
         moved = " · ".join(str(sum(1 for i, a in o["answers"].items() if i in q["answers"] and q["answers"][i] != a))
                            for q, o in zip(L[1:], L[2:]))
         bars += [Bar(f"{title} · особь {s}: вещей+мест по кругам 0…5", rows, "", None),
-                 Bar(f"{title} · особь {s}: круги 1…5 — своё | ложных | место", f"{own}  |  {false}  |  "
+                 Bar(f"{title} · особь {s}: круги 1…5 — своё | ложных (родом) | место", f"{own}  |  {false}  |  "
                      + " · ".join(place(o)[0] for o in L[1:]), "", None),
                  Bar(f"{title} · особь {s}: ответов сменилось с прошлого круга (2…5)", moved, "", None)]
     total = {s: [o["built"]["вещь"] + o["built"]["место"] for o in L] for s, L in res.items()}

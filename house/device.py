@@ -16,10 +16,11 @@ def host_threads() -> None:
 
 
 def torch_device() -> tuple:
-    """(torch, устройство) — раз на процесс."""
+    """(torch, устройство) — раз на процесс (отключаем autograd глобально: WaveCore работает на чистых волнах, без backprop)."""
     global _T
     if _T is None:
         import torch
+        torch.set_grad_enabled(False)
         _T = (torch, torch.device("cuda" if torch.cuda.is_available() else "cpu"))
     return _T
 

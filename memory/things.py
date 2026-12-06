@@ -5,7 +5,7 @@
 Földiák 1991; Li & DiCarlo 2008) и каждый миг объясняется снова — узнают, подержав и впитав (Игорь 10-22); законы тождества,
 впитывания и имени — у среды. Код вида даёт кора (`memory/perirhinal`). Орган держит лишь, ГДЕ вещи: направление последнего
 входа каждой, которое везёт стоячее поле, как всякую цель взгляда; мысль зовёт взгляд ШАБЛОНОМ (`template`; Desimone & Duncan
-1995); рту — имя вещи под глазом и её азимут (`looking_at`)."""
+1995); рту — имя вещи под глазом (её самой — припоминанием, её рода — знакомостью) и её азимут (`looking_at`)."""
 from __future__ import annotations
 
 import numpy as np
@@ -68,9 +68,10 @@ class ThingFloor:
         with self.rt._core:
             return bc.tuned(THING, bc.project_rows(self.cortex.codes(views)))
 
-    def looking_at(self, law) -> "tuple[str | None, float | None]":
-        """Рту → (слово, азимут): вещь, которую глаз ведёт сейчас, — её имя (`Now.name_of`: своё или того, что её объясняет,
-        долей объяснения); безымянное не выдумывается; глаз ни на чём — (None, None): и когда вход вещи кончился, её
+    def looking_at(self, law) -> "tuple[str | None, float | None, bool]":
+        """Рту → (слово, азимут, вещь ли): вещь, которую глаз ведёт сейчас, — её имя (`Now.name_of`: своё или того, что её
+        объясняет, долей объяснения): пришло припоминанием — имя самой вещи («тот самый лес»), знакомостью — имя её рода
+        («лес»); безымянное не выдумывается; глаз ни на чём — (None, None, False): и когда вход вещи кончился, её
         направление отпущено, а мысль снова подняла её (держит мысль, не глаз). Азимут — от ТЕЛА, рад (вправо +):
         направление последнего входа вещи (голова) ⊕ шея закона источника `law` (без шеи голова и есть тело) — величина, не
         слово стороны."""
@@ -78,10 +79,11 @@ class ThingFloor:
         now = self.rt.substrate.belief_core.now()
         key, at = now.driven(THING), self._directions(now)
         if key not in at:
-            return None, None
-        nm = now.name_of(key)[0]
+            return None, None, False
+        nm, _share, item = now.name_of(key)
         neck = float(law["neck"]) if law is not None and "neck" in law else 0.0
-        return ((now.label(nm) if nm is not None else None), math.remainder(at[key][0] + neck, 2.0 * math.pi))
+        return ((now.label(nm) if nm is not None else None), math.remainder(at[key][0] + neck, 2.0 * math.pi),
+                bool(nm is not None and item))
 
     def to_dict(self) -> dict:
         """Кора вещи для связки (вещь — сборка среды; её сумма — в среде)."""

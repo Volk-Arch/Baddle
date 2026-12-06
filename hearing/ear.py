@@ -21,11 +21,11 @@ from memory.field import GRAIN_S, TAU_S
 #:   речи 30 дБ (French & Steinberg 1947; ANSI S3.5), шум комнаты на 15…20 дБ ниже разговорной речи (Pearsons, Bennett &
 #:   Fidell 1977); шёпот и крик звучат одним законом
 KNEE = 10.0 ** (-30.0 / 20.0)
-#: банк утечек огибающей — K постоянных лог-шагом от зерна уха (тоньше ухо не различает) до окна, в котором среда держит
-#:   слово (`TAU_S`: дольше история слова в среде не живёт); масштабно-инвариантная история (Shankar & Howard 2012; клетки
-#:   с разными постоянными адаптации после начала звука — Westerman & Smith 1984); K — устройство банка, как полосы улитки
+#: клетки времени Поста (Shankar & Howard 2012, Eq. 5): K окон лог-шагом от зерна уха до окна слова (`TAU_S/3 ≈ 0.5 с`,
+#:   порядок n = 4: пик на τ_k, ширина σ/τ = 1/√n — узкие локализованные окна во времени вместо перекрывающихся хвостов)
 K = 8
-_TAU = GRAIN_S * (TAU_S / GRAIN_S) ** (np.arange(K) / (K - 1.0))
+_ORDER = 4
+_TAU = GRAIN_S * ((TAU_S / 3.0) / GRAIN_S) ** (np.arange(K) / (K - 1.0))
 
 
 class Ear:
@@ -39,6 +39,8 @@ class Ear:
         self._dur: dict = {}                         # сказанное ртом → время звука, с
         self._voice_n = 0                            # свой голос: слов прожито ⊕ сумма их откликов банка
         self._voice_sum = None
+        self._last_wav: dict = {}                    # транзиентный буфер звука только что услышанных слов (для AuditoryCortex)
+        self._last_ipa: dict = {}                    # транзиентный поток моторных фонем только что услышанных слов
 
     # ── чтение ──
     def read(self, text: str) -> list:
@@ -93,15 +95,17 @@ class Ear:
 
     @staticmethod
     def _bank(E: np.ndarray) -> np.ndarray:
-        """Банк утечек от начала звука: постоянная τ копит огибающую (форма) и её ход (движение — порядок звуков) с весом
-        exp(−t/τ) по времени звука от начала — короткая держит начало, длинная — слово целиком (преобразование Лапласа
-        звука от начала: Shankar & Howard 2012); пул каждой постоянной нормирован делительно (Carandini & Heeger 2012):
-        шёпот и крик — одно слово. → (K, 2·каналы) — форма ⊕ движение по постоянным."""
-        t = np.arange(E.shape[0]) * FRAME_S
-        W = np.exp(-t[None, :] / _TAU[:, None])
-        form = W @ E
-        move = W[:, 1:] @ unit_rows(np.diff(E, axis=0))
-        return np.concatenate([unit_rows(form), unit_rows(move)], axis=1)
+        """Клетки времени Поста (Shankar & Howard 2012, Eq. 5: w_k(t) ∝ (t/τ_k)^n·exp(−n·t/τ_k)) от начала и от конца слова
+        поверх латерального торможения улитки (Δf — форманты) и движения во времени (Δt — переходы согласных); пул каждой
+        клетки нормирован делительно (Carandini & Heeger 2012): шёпот и крик — одно слово. → (K, 4·каналы−2)."""
+        t = np.arange(E.shape[0]) * FRAME_S + 0.5 * FRAME_S
+        u = t[None, :] / _TAU[:, None]
+        W = (u ** _ORDER) * np.exp(-_ORDER * (u - 1.0))
+        W[0] = np.exp(-t / _TAU[0])
+        Ef = np.diff(E, axis=1)
+        Et = np.diff(E, axis=0)
+        return np.concatenate([unit_rows(W @ Ef), unit_rows(W @ Ef[::-1]),
+                               unit_rows(W[:, 1:] @ unit_rows(Et)), unit_rows(W[:, 1:] @ unit_rows(Et[::-1]))], axis=1)
 
     def _learn_from_mouth(self, words: list) -> int:
         """Рот говорит партию, ухо кладёт код и время звука каждого: звучащее короче зерна уха не различается; свой голос
@@ -110,8 +114,8 @@ class Ear:
         if not piper_voice.available():
             return 0
         grain = int(round(GRAIN_S / FRAME_S))
-        heard = {w: E for w, wav in piper_voice.say_words(list(words)).items() for E in [self._sounding(wav)]
-                 if E.shape[0] >= grain}
+        wavs, ipas = piper_voice.say_words_with_ipa(list(words))
+        heard = {w: E for w, wav in wavs.items() for E in [self._sounding(wav)] if E.shape[0] >= grain}
         if not heard:
             return 0
         banks = {w: self._bank(E) for w, E in heard.items()}
@@ -121,17 +125,96 @@ class Ear:
         for w, b in banks.items():
             self._codes[w] = self._own(b)
             self._dur[w] = heard[w].shape[0] * FRAME_S
+            if w in wavs:
+                self._last_wav[w] = wavs[w]
+            if w in ipas:
+                self._last_ipa[w] = ipas[w]
         return len(banks)
+
+    def pop_sensory(self, word: str) -> tuple["np.ndarray | None", str]:
+        """Забирает транзиентный акустический звук и IPA-фонемы только что услышанного слова для слуховой коры
+        (`AuditoryCortex.imprint`), не оставляя текстовых копий в памяти уха."""
+        w = str(word or "").strip().lower()
+        return self._last_wav.pop(w, None), self._last_ipa.pop(w, "")
+
+    # ── ЕДИНЫЙ СЛУХОВОЙ ТРАКТ (сырой звук: радио, микрофон, WAV/MP3, синтезированный голос) ──
+    def hear_audio_events(self, wav: np.ndarray, sr: int = 22050) -> list[dict]:
+        """Превращает непрерывный сырой звук (радио / микрофон / аудиофайл) в поток звуковых событий БЕЗ текста:
+          1. Ресемплинг на частоту улитки `SR` (22050 Гц).
+          2. Улитка (`cochlea.envelope_frames`) + адаптивный VAD по колену `KNEE`:
+             вырезает звучащие сегменты (слоги/слова, ≥ 60 мс), разделённые паузами;
+             длинная пауза (≥ 0.45 с) помечает конец фразы (`wrap=True`) — ровно как точка в речи!
+          3. Каждый сегмент проходит тот же банк клеток Поста `_bank → _own` и возвращает:
+             `[{"code": np.ndarray, "dur": float, "wav": np.ndarray, "pause_after": bool}]`."""
+        from hearing.cochlea import SR
+        x = np.asarray(wav, dtype=np.float32).reshape(-1)
+        if x.size == 0:
+            return []
+        if int(sr) != SR and x.size > 1:
+            n_out = max(1, int(round(x.size * (SR / float(sr)))))
+            idx = np.linspace(0.0, x.size - 1.0, n_out, dtype=np.float32)
+            x = np.interp(idx, np.arange(x.size, dtype=np.float32), x).astype(np.float32)
+        env = envelope_frames(x)
+        L = float(env.mean(axis=1).max()) if env.size else 0.0
+        if not L > 1e-6:
+            return []
+        E = np.log1p(env / (KNEE * L))
+        active = E.mean(axis=1) > np.log(2.0)
+        hop_samples = max(1, int(round(SR * FRAME_S)))
+        min_seg = max(3, int(round(2.0 * GRAIN_S / FRAME_S)))      # событие ≥ 60 мс (2 зерна уха)
+        gap_merge = max(2, int(round(0.09 / FRAME_S)))             # смычка внутри слова ≤ 90 мс не рвёт слово
+        phrase_gap = max(8, int(round(0.45 / FRAME_S)))            # пауза ≥ 450 мс = конец фразы (wrap)
+
+        # Группируем активные кадры с учётом коротких смычек
+        segs: list[list[int]] = []
+        i, n_f = 0, int(active.size)
+        while i < n_f:
+            if not active[i]:
+                i += 1
+                continue
+            j = i
+            while j < n_f and active[j]:
+                j += 1
+            if segs and (i - segs[-1][1]) <= gap_merge:
+                segs[-1][1] = j
+            else:
+                segs.append([i, j])
+            i = j
+
+        events: list[dict] = []
+        for idx_s, (a, b) in enumerate(segs):
+            if (b - a) < min_seg:
+                continue
+            # Слишком длинный непрерывный поток (музыка/скороговорка > 1.0 с) делим окнами по ~0.55 с
+            max_frames = int(round(0.60 / FRAME_S))
+            sub_ranges = [(s0, min(b, s0 + max_frames)) for s0 in range(a, b, max_frames)]
+            for k_sub, (s0, s1) in enumerate(sub_ranges):
+                if (s1 - s0) < min_seg:
+                    continue
+                E_seg = E[s0:s1]
+                bank = self._bank(E_seg)
+                self._voice_n += 1
+                self._voice_sum = bank if self._voice_sum is None else self._voice_sum + bank
+                code = self._own(bank)
+                dur = (s1 - s0) * FRAME_S
+                wav_seg = x[s0 * hop_samples: min(x.size, s1 * hop_samples)]
+                is_last_sub = (k_sub == len(sub_ranges) - 1)
+                next_gap = (segs[idx_s + 1][0] - b) if (idx_s + 1 < len(segs)) else phrase_gap
+                events.append({
+                    "code": code,
+                    "dur": float(dur),
+                    "wav": wav_seg,
+                    "pause_after": bool(is_last_sub and next_gap >= phrase_gap),
+                })
+        return events
 
     def _own(self, b: np.ndarray) -> np.ndarray:
         """ПРИВЫКАНИЕ к своему голосу: отклик банка за вычетом прожитого своего голоса — среднего откликов сказанного, сжатого
-        к нулю на шум своей выборки (James & Stein 1961: среднее N откликов мощности 2K несёт шум 2K/N; голос, не стоящий над
-        ним, не вычитается — первое слово остаётся собой): общее тождества не несёт — его гасят до проекции (`rejected.md`
-        «несвязанные 0.51»); форма и движение поровну."""
+        к нулю на шум своей выборки (James & Stein 1961: среднее N откликов мощности 4K несёт шум 4K/N; голос, не стоящий над
+        ним, не вычитается — первое слово остаётся собой): общее тождества не несёт — его гасят до проекции."""
         m = self._voice_sum / self._voice_n
-        g = b - m * stein(2.0 * K / self._voice_n, max(float((m * m).sum()), 1e-12))
-        c = g.shape[1] // 2
-        return np.concatenate([unit(g[:, :c], float), unit(g[:, c:], float)]) / np.sqrt(2.0)
+        g = b - m * stein(4.0 * K / self._voice_n, max(float((m * m).sum()), 1e-12))
+        return unit(g, float)
 
     # ── связка ──
     def to_dict(self) -> dict:
