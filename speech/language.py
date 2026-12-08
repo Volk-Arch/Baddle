@@ -46,9 +46,17 @@ def recalled(substrate, episodes, keep_known=()) -> list[str]:
     waves = [np.exp(1j * now.phases(k)) for k in episodes if now.key(k) is not None]
     besides = [k for k in episodes if k not in keep_known]
     lines: list[str] = []
+    kept_waves: list[np.ndarray] = []
     for whole, _v in (bc.surfaced(np.sum(waves, axis=0), 1, besides) if waves else []):
         if whole not in hc:
             continue
+        ph_w = now.phases(whole)
+        if ph_w is not None:
+            z_w = np.exp(1j * ph_w)
+            # Волновая дедупликация: почти-дубликаты (cos > 0.65) не съедают слоты у других нужных фактов
+            if any(float(np.real(np.vdot(z_w, prev)) / z_w.size) > 0.65 for prev in kept_waves):
+                continue
+            kept_waves.append(z_w)
         text = " ".join(w for k in now.members(whole) for w in [now.voice(k)] if w)
         if not text:
             continue
@@ -83,6 +91,26 @@ class LLMGateway:
 
     def __init__(self, config: LLMConfig):
         self.config = config
+        self._auto_model: str = ""
+
+    def _resolve_model(self) -> str:
+        """Если имя модели не задано в конфиге — один раз подхватывает активную модель с `/v1/models`."""
+        if self.config.model:
+            return self.config.model
+        if self._auto_model:
+            return self._auto_model
+        try:
+            url = f"{self.config.api_url.rstrip('/')}/v1/models"
+            headers = {"Authorization": f"Bearer {self.config.api_key}"} if self.config.api_key else {}
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            items = data.get("data") or []
+            if items and isinstance(items[0], dict) and items[0].get("id"):
+                self._auto_model = str(items[0]["id"])
+        except Exception:
+            swallowed()
+        return self._auto_model
 
     def active(self) -> bool:
         """Рот есть: локальный сервер или удалённый с ключом."""
@@ -135,7 +163,7 @@ class LLMGateway:
         """POST /v1/chat/completions → assistant content; RuntimeError on a failed request."""
         url = f"{self.config.api_url.rstrip('/')}/v1/chat/completions"
         payload = {
-            "model": self.config.model,
+            "model": self._resolve_model(),
             "messages": messages,
             "temperature": _TEMPERATURE,
             "max_tokens": self.config.max_tokens,

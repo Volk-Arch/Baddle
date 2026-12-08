@@ -190,6 +190,216 @@ class Core:
         u = self._lat.hop(src_wave)
         return ((M1 + M2) * u[self._lat.nbr]).sum(dim=1) / float(self._lat.k)
 
+    # ── Префронтальная кора (PFC) на 10D кристалле: 1) ролевой binding, 2) абстрактные правила MR, 3) целеудержание H_goal ──
+
+    def _role_bind(self, wave, pos: int):
+        """Унитарный фазовый ролевой оператор `Φ_role^(pos+1) ⊙ wave` — связывает содержимое с позицией/ролью
+        («субъект» ≠ «объект», VSA/HRR phase binding; перестановка ролей даёт ортогональный отпечаток)."""
+        p = int(pos) + 1
+        phi_p = self._role_cache.get(p)
+        if phi_p is None:
+            phi_p = self._role_phi ** p
+            self._role_cache[p] = phi_p
+        return wave * phi_p
+
+    def role_signature(self, keys: list[str], role_weight: float = 0.866):
+        """Собирает ролевую волну последовательности ключей (семантическое ядро + `Φ_role^pos ⊙ Z[k]`)."""
+        torch, dev = torch_device()
+        rows = [self._r(k) for k in keys if k in self]
+        if not rows:
+            return torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        sem = self.Z[rows].sum(dim=0)
+        sem_u = sem / torch.linalg.vector_norm(sem).clamp_min(1e-12)
+        role = torch.zeros_like(sem)
+        for pos, r in enumerate(rows):
+            role = role + self._role_bind(self.Z[r], pos)
+        role_u = role / torch.linalg.vector_norm(role).clamp_min(1e-12)
+        rw = float(np.clip(role_weight, 0.0, 1.0))
+        sw = float(np.sqrt(max(0.0, 1.0 - rw * rw)))
+        comb = sw * sem_u + rw * role_u
+        return comb * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(comb).clamp_min(1e-12))
+
+    def _context_wave(self, key: str):
+        """Дистрибутивный контекстный отпечаток сборки в 10D кристалле: какие слова/контексты с ней со-встречаются (`MA + ME`).
+        Две сборки из одного функционального класса (напр. «волк» и «заяц», встречавшиеся в общих контекстах),
+        имеют резонирующие контекстные волны даже при совершенно ортогональных акустических кодах `Z`!"""
+        torch, dev = torch_device()
+        if key not in self:
+            return torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        z = self.Z[self._r(key)]
+        y = self._bond_read_sum(self._MA_tot, self._ME_tot, z)
+        nrm = float(torch.linalg.vector_norm(y))
+        if nrm <= 1e-6:
+            return z
+        return y * (float(np.sqrt(self.n)) / nrm)
+
+    def bind_rule(self, premise_keys: list[str], conclusion_key: str, weight: float = 1.0) -> None:
+        """2-й кортикальный этаж (`MR`): записывает абстрактное правило `контекстный класс(premise) → conclusion`.
+        Ключом в `MR` служит дистрибутивная контекстная волна `ctx(x)` из `MA + ME`: новое слово из того же
+        контекстного класса автоматически наследует правило без общих звуков."""
+        if conclusion_key not in self:
+            return
+        torch, _dev = torch_device()
+        z_dst = self.Z[self._r(conclusion_key)] * float(weight)
+        wrote = False
+        for pk in premise_keys:
+            if pk not in self:
+                continue
+            c_wave = self._context_wave(pk)
+            if float(torch.linalg.vector_norm(c_wave)) > 1e-6:
+                self._bond_write(self.MR, c_wave, z_dst)
+                wrote = True
+        if wrote:
+            self._mr_active = True
+
+    def infer_rule(self, cue_key: str, area: int = WORD, top_k: int = 5) -> list[tuple[str, float]]:
+        """Применяет абстрактные правила 2-го этажа `MR` к слову `cue_key`: `ctx(cue) → MR → следствия`."""
+        if not self._mr_active or cue_key not in self:
+            return []
+        torch, _dev = torch_device()
+        c_wave = self._context_wave(cue_key)
+        if float(torch.linalg.vector_norm(c_wave)) <= 1e-6:
+            return []
+        y = self._bond_read(self.MR, c_wave)
+        y_nrm = float(torch.linalg.vector_norm(y))
+        if y_nrm <= 1e-9:
+            return []
+        m = self._m
+        pop = (self.live[:m] & (self.area[:m] == int(area))).nonzero().flatten()
+        if pop.numel() == 0:
+            return []
+        rows, w = self._decode_wave(y, pop, floor_min=0.05)
+        if rows.numel() == 0:
+            Zc = self.Z[pop] - self._axes()[pop]
+            sc = (Zc.conj() @ y).real / (self.n * max(y_nrm / float(np.sqrt(self.n)), 1e-9))
+            thr = 3.0 / float(np.sqrt(2.0 * self.n))
+            keep = (sc > thr).nonzero().flatten()
+            if keep.numel() == 0:
+                return []
+            order = torch.argsort(sc[keep], descending=True)[:int(top_k)]
+            return [(self._key_at[int(pop[keep[i]])], float(sc[keep[i]])) for i in order.tolist()]
+        order = torch.argsort(w, descending=True)[:int(top_k)]
+        return [(self._key_at[int(rows[i])], float(w[i])) for i in order.tolist()]
+
+    def infer_rule_confident(self, cue_key: str, area: int = WORD, threshold: float = 0.5, top_k: int = 5) -> dict:
+        """`infer_rule` с отказом по видности `(s1 - s2) / s1` (visibility-based abstain, без температуры)."""
+        from house.laws import visibility
+        top = self.infer_rule(cue_key, area=area, top_k=max(2, int(top_k)))
+        if not top:
+            return {"answer": None, "confidence": 0.0, "abstain": True, "top": []}
+        s1 = float(top[0][1])
+        s2 = float(top[1][1]) if len(top) > 1 else 0.0
+        vis = visibility(s1, s2)
+        abstain = vis < float(threshold)
+        return {
+            "answer": None if abstain else top[0][0],
+            "confidence": round(vis, 4),
+            "abstain": abstain,
+            "top": top[:int(top_k)],
+        }
+
+    def set_goal(self, goal_key: "str | None") -> bool:
+        """Префронтальный буфер цели (`H_goal`): удерживает целевую сборку защищённой от вытеснения,
+        подсвечивая ведущие к ней пути в потоке мысли и многошаговом выводе `goal_plan`."""
+        if goal_key is None or goal_key not in self:
+            self.H_goal.zero_()
+            self._goal_active = False
+            self._goal_target_r = -1
+            return False
+        r = self._r(goal_key)
+        self.H_goal.copy_(self.Z[r])
+        self._goal_active = True
+        self._goal_target_r = r
+        return True
+
+    def clear_goal(self) -> None:
+        """Сбрасывает префронтальную цель."""
+        self.H_goal.zero_()
+        self._goal_active = False
+        self._goal_target_r = -1
+
+    def goal_plan(self, start_key: str, goal_key: str, max_hops: int = 8, area: int = WORD) -> dict:
+        """Многошаговый целенаправленный вывод в 10D кристалле (`start → … → goal`) под защищённым буфером цели `H_goal`:
+        на каждом шаге прямая волна `ME` (+ правила `MR`) порождает кандидатов, а `H_goal` наводит выбор
+        (прямой резонанс + 1-шаговое заглядывание вперёд в кристалле) до достижения цели, после чего буфер гасится."""
+        from house.laws import visibility
+        torch, _dev = torch_device()
+        if start_key not in self or goal_key not in self:
+            return {"reached": False, "path": [], "goal_held_during": False, "goal_cleared": True, "min_visibility": 0.0}
+        self.set_goal(goal_key)
+        m = self._m
+        pop = (self.live[:m] & (self.area[:m] == int(area))).nonzero().flatten()
+        if pop.numel() == 0:
+            self.clear_goal()
+            return {"reached": False, "path": [], "goal_held_during": False, "goal_cleared": True, "min_visibility": 0.0}
+        Z_pop = self.Z[pop]
+        r_goal = self._r(goal_key)
+        cur_r = self._r(start_key)
+        path = [start_key]
+        visited = {cur_r}
+        reached = (cur_r == r_goal)
+        min_vis = 1.0
+        for _ in range(int(max_hops)):
+            if reached:
+                break
+            z_cur = self.Z[cur_r]
+            y_fwd = self._bond_read(self._ME_tot, z_cur)
+            if self._mr_active:
+                c_w = self._context_wave(self._key_at[cur_r])
+                y_fwd = y_fwd + 0.5 * self._bond_read(self.MR, c_w)
+            n_f = float(torch.linalg.vector_norm(y_fwd))
+            if n_f <= 1e-9:
+                break
+            sc_fwd = ((Z_pop.conj() @ y_fwd).real / (self.n * max(n_f / float(np.sqrt(self.n)), 1e-9))).clamp(min=0.0)
+            thr = 2.5 / float(np.sqrt(2.0 * self.n))
+            cand_mask = sc_fwd > thr
+            for vr in visited:
+                cand_mask &= (pop != vr)
+            cand_idx = cand_mask.nonzero().flatten()
+            if cand_idx.numel() == 0:
+                break
+            top_k = min(6, int(cand_idx.numel()))
+            top_loc = cand_idx[torch.topk(sc_fwd[cand_idx], top_k).indices]
+            best_r, best_score, second_score = -1, -1.0, 0.0
+            direct_hit = False
+            for idx_p in top_loc.tolist():
+                cand_r = int(pop[idx_p])
+                base_s = float(sc_fwd[idx_p])
+                if cand_r == r_goal:
+                    best_r, best_score, direct_hit = cand_r, 1e9, True
+                    break
+                direct_g = max(0.0, float(torch.real(self.H_goal.conj() @ self.Z[cand_r]).item()) / self.n)
+                y_next = self._bond_read(self._ME_tot, self.Z[cand_r])
+                nn = float(torch.linalg.vector_norm(y_next))
+                look_g = (max(0.0, float(torch.real(self.H_goal.conj() @ y_next).item())
+                              / (self.n * max(nn / float(np.sqrt(self.n)), 1e-9))) if nn > 1e-9 else 0.0)
+                score = base_s + 0.8 * direct_g + 1.4 * look_g
+                if score > best_score:
+                    second_score = best_score if best_score > 0.0 else 0.0
+                    best_score, best_r = score, cand_r
+                elif score > second_score:
+                    second_score = score
+            if best_r < 0:
+                break
+            if not direct_hit and top_loc.numel() >= 2:
+                min_vis = min(min_vis, visibility(best_score, second_score))
+            cur_r = best_r
+            visited.add(cur_r)
+            path.append(self._key_at[cur_r])
+            if cur_r == r_goal:
+                reached = True
+                break
+        goal_held = bool(self._goal_active)
+        if reached:
+            self.clear_goal()
+        return {
+            "reached": reached,
+            "path": path,
+            "goal_held_during": goal_held,
+            "goal_cleared": not self._goal_active,
+            "min_visibility": round(min_vis, 4) if len(path) > 1 else 0.0,
+        }
+
     # ── Универсальная адаптивная моторика прямо в 10D кристалле `MM` (любое число конечностей/суставов!) ──
     # Каждый моторный канал `<name>` имеет в кристалле пару ортогональных полярных фаз `мотор:<name>+` / `мотор:<name>-`
     # (агонист / антагонист — сгибатель / разгибатель). Никакого жёсткого списка конечностей: мир может подключать,
@@ -634,6 +844,15 @@ class Core:
                 feed = feed + hit_p
             else:
                 self._play_active = False
+        # 5) Префронтальный буфер цели `H_goal`: мягкий направленный подпор цели в живом потоке мысли,
+        #    пока цель не достигнута (автоматически гасится, когда целевая сборка сама вошла в `x > 0.5`).
+        if self._goal_active:
+            if 0 <= self._goal_target_r < m and float(self.x[self._goal_target_r]) > 0.5:
+                self.clear_goal()
+            else:
+                sc_g = ((self.Z[:m].conj() @ self.H_goal).real / self.n).clamp(min=0.0)
+                thr_g = 3.0 / float(np.sqrt(2.0 * self.n))
+                feed = feed + torch.where(sc_g > thr_g, (sc_g - thr_g) * 0.35, torch.zeros_like(sc_g))
         return feed
 
     def _step_grain(self, k: int, ci, Zs, Gi, free, aff, new_alpha, is_first: bool, expl, pressure: float):

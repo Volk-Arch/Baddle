@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 from house.device import torch_device
-from house.laws import HALF_SATURATED
+from house.laws import HALF_SATURATED, visibility
 from memory.core import LADDER, NAME, WORD
 
 
@@ -67,12 +67,24 @@ class Now:
                 best_pt = max(parts.items(), key=lambda pw: pw[1] * (float(bc.x[pw[0]]) + bc.x_min))[0]
                 k = bc._key_at[best_pt]
             elif bc._mc_active:
-                # Чисто волновое чтение формы лексемы из кристалла `MC` (без `_members`!)
+                # Чисто волновое чтение формы лексемы из кристалла `MC` (без `_members`!) с отказом по видности
+                torch, _dev = torch_device()
                 y_nm = bc._bond_read(bc.MC, bc._row_phase(r_nm))
                 w_pop = (bc.live[:bc._m] & (bc.area[:bc._m] == WORD)).nonzero().flatten()
                 if w_pop.numel() > 0:
                     sc = (bc.Z[w_pop].conj() @ y_nm).real / bc.n
-                    k = bc._key_at[int(w_pop[int(sc.argmax())])]
+                    if w_pop.numel() >= 2:
+                        top2 = torch.topk(sc, 2)
+                        s1, s2 = float(top2.values[0]), float(top2.values[1])
+                        if s1 <= 0.0 or visibility(s1, s2) < 0.35:
+                            return None
+                        k = bc._key_at[int(w_pop[int(top2.indices[0])])]
+                    else:
+                        if float(sc[0]) <= 0.0:
+                            return None
+                        k = bc._key_at[int(w_pop[0])]
+                else:
+                    return None
             else:
                 return None
         if bc._use_labels and k in bc._labels:

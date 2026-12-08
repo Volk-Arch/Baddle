@@ -55,6 +55,15 @@ def stein(noise, power):
     return 0.5 * (y + abs(y))
 
 
+def visibility(s1: float, s2: float = 0.0) -> float:
+    """Интерферометрическая видность пика над вторым кандидатом: `(s1 - max(0, s2)) / s1 ∈ [0, 1]`.
+    Без параметра температуры; мера зазора сигнала над шумом суперпозиции (visibility-based abstain)."""
+    a = float(s1)
+    if a <= 1e-9:
+        return 0.0
+    return max(0.0, (a - max(0.0, float(s2))) / a)
+
+
 def out_of_ordinary(v, lower: bool = False) -> float:
     """Бар «из ряда вон» — один на дом: медиана ⊕ `OUT_OF_ORDINARY`·MAD (нижний — медиана − …), без пола и без нормы
     выборки: свой счёт сторожит зовущий (Hampel 1974; Leys et al. 2013)."""

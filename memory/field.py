@@ -57,16 +57,26 @@ class BeliefCore(Core):
         self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.H_echo = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.H_play = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        # Префронтальный буфер цели (PFC working-goal gate): защищённая волна удержания цели для многошагового вывода
+        self.H_goal = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self._goal_active = False
+        self._goal_target_r: int = -1
         self._echo_has = False
         self._echo_grains = 0
         self._play_active = False
         self._just_wrapped_r = -1
+        # Диагональный унитарный оператор ролевого связывания `Φ_role` (различает позиции/роли слов в предложении)
+        _rgen = torch.Generator(device=dev).manual_seed((self._seed * 2654435761 ^ 0x51A7F3) & 0x7FFFFFFFFFFFFFFF)
+        self._role_phi = torch.exp(1j * TWO_PI * torch.rand(self.n, generator=_rgen, device=dev, dtype=torch.float32)).to(torch.complex64)
+        self._role_cache: dict[int, object] = {}
         # Три 5-ступенчатые лестницы Benna–Fusi + структурная волновая память абстракций `MC` прямо на связях 10D кристалла!
         shape = (LADDER, self.n, self._lat.k)
         self.ME = torch.zeros(shape, dtype=torch.complex64, device=dev)
         self.MA = torch.zeros(shape, dtype=torch.complex64, device=dev)
         self.MK = torch.zeros(shape, dtype=torch.complex64, device=dev)
         self.MC = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
+        # 2-й кортикальный этаж: память абстрактных правил/схем `MR` на связях 10D кристалла (роль/контекст A → следствие B)
+        self.MR = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         # Универсальная моторная область `MM` + след пригодности `EM` (3-факторная пластичность дофамин/боль на связях 10D!)
         self.MM = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._EM = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
@@ -79,6 +89,7 @@ class BeliefCore(Core):
         self._mk_active = False
         self._mc_active = False
         self._mm_active = False
+        self._mr_active = False
 
     @property
     def _m(self) -> int:
@@ -127,11 +138,27 @@ class BeliefCore(Core):
         if parts.numel() == 1:
             return self._key_at[int(parts[0])]
         w = self.trace[parts]
-        # Суперпозиция целого взвешена силой звука и обратной частотой слова (heft / √wt), чтобы редкие смысловые слова
-        # («отлив», «костры», «пушкин») определяли фазу целого, а не служебные хабы («у», «в», «и», «не»)!
+        # Суперпозиция целого: семантическое ядро (взвешенное heft / √wt) + ролевой/позиционный фазовый binding
+        # `Φ_role^pos ⊙ Z[part]` по порядку звучания `last`!
+        # Семантическая часть (вес 0.50) сохраняет поиск по смыслу/вопросу в `surfaced()`,
+        # а ролевая часть (вес 0.866) делает перестановку субъекта и объекта («кот ловит лису» vs «лиса ловит кота»)
+        # чётко ниже порога тождества `HALF_SATURATED=0.5`, не склеивая разные роли в один чанк!
         heft = self._heft(parts)
+        torch, _dev = torch_device()
         sal = w * heft / self.wt[parts].clamp(min=0.25).sqrt()
-        ph = np.angle((sal.to(self.Z.dtype)[:, None] * self.Z[parts]).sum(0).cpu().numpy()).astype(float) % TWO_PI
+        sem_wave = (sal.to(self.Z.dtype)[:, None] * self.Z[parts]).sum(0)
+        sem_nrm = float(torch.linalg.vector_norm(sem_wave).clamp_min(1e-12))
+        sem_u = sem_wave / sem_nrm
+        order_idx = torch.argsort(self.last[parts], stable=True)
+        ord_parts = parts[order_idx]
+        ord_sal = sal[order_idx]
+        role_wave = torch.zeros_like(sem_wave)
+        for pos, (pt_r, w_r) in enumerate(zip(ord_parts.tolist(), ord_sal.tolist())):
+            role_wave = role_wave + (float(w_r) * self._role_bind(self.Z[pt_r], pos))
+        role_nrm = float(torch.linalg.vector_norm(role_wave).clamp_min(1e-12))
+        role_u = role_wave / role_nrm
+        comb_wave = 0.50 * sem_u + 0.866 * role_u
+        ph = np.angle(comb_wave.cpu().numpy()).astype(float) % TWO_PI
         key = self._meet(CHUNK, ph, floor, False)
         r = self._row[key]
         is_new_chunk = (r not in self._members) or not self._members.get(r)
@@ -163,6 +190,9 @@ class BeliefCore(Core):
         self.H.zero_()
         self.H_echo.zero_()
         self.H_play.zero_()
+        self.H_goal.zero_()
+        self._goal_active = False
+        self._goal_target_r = -1
         self._echo_has = False
         self._echo_grains = 0
         self._play_active = False
@@ -467,6 +497,7 @@ class BeliefCore(Core):
             "crystal_MK": self.MK.cpu().numpy(),
             "crystal_MC": self.MC.cpu().numpy(),
             "crystal_MM": self.MM.cpu().numpy(),
+            "crystal_MR": self.MR.cpu().numpy(),
         }
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
@@ -499,7 +530,7 @@ class BeliefCore(Core):
         inst.episodes = [(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
                          for ph, at, age in d["episodes"]]
         for cname, attr in (("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
-                            ("crystal_MC", "MC"), ("crystal_MM", "MM")):
+                            ("crystal_MC", "MC"), ("crystal_MM", "MM"), ("crystal_MR", "MR")):
             if cname in d and d[cname] is not None:
                 arr = d[cname]
                 if isinstance(arr, dict) and "__z16__" in arr:
@@ -522,5 +553,6 @@ class BeliefCore(Core):
         inst._mk_active = bool((inst._MK_tot.abs() > 0).any())
         inst._mc_active = bool((inst.MC.abs() > 0).any())
         inst._mm_active = bool((inst.MM.abs() > 0).any())
+        inst._mr_active = bool((inst.MR.abs() > 0).any())
         inst._restructure()
         return inst

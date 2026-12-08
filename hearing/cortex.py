@@ -199,21 +199,30 @@ class AuditoryCortex:
         if wrote:
             self._seen_keys.add(key)
 
-    def decode_phonemes(self, wave, max_phonemes: int = 20, thr: float = 0.45) -> str:
-        """Способ 1: разворачивает 10D волну через `MC_ph` с очисткой (`cleanup`) → чистая строка IPA-фонем."""
+    def decode_phonemes(self, wave, max_phonemes: int = 20, thr: float = 0.45, min_vis: float = 0.20) -> str:
+        """Способ 1: разворачивает 10D волну через `MC_ph` с очисткой (`cleanup`) и отказом по видности → IPA-фонемы."""
         if not self._has_ph or self._Z_ph.shape[0] == 0:
             return ""
+        from house.laws import visibility
         torch, _dev = torch_device()
         z = self._to_wave(wave)
         u = self._dg_key(z)
         cur = (self.MC_ph * u[self._lat.nbr]).sum(dim=1) / float(self._lat.k)
         n_f = float(self.n)
         out: list[str] = []
+        n_ph = int(self._Z_ph.shape[0])
         for _ in range(int(max_phonemes)):
             sims = torch.real(self._Z_ph @ cur.conj()) / n_f
-            mv, mi = float(sims.max()), int(sims.argmax())
-            if mv < thr:
-                break
+            if n_ph >= 2:
+                top2 = torch.topk(sims, 2)
+                mv, s2 = float(top2.values[0]), float(top2.values[1])
+                mi = int(top2.indices[0])
+                if mv < thr or visibility(mv, s2) < min_vis:
+                    break
+            else:
+                mv, mi = float(sims[0]), 0
+                if mv < thr:
+                    break
             out.append(self.phonemes[mi])
             # Вычитаем уже прочитанную фонему (локальный cleanup снижает шум для следующих фонем слова)
             cur = (cur - self._Z_ph[mi]) * self._ph_rot
