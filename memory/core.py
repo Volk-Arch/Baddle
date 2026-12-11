@@ -185,6 +185,16 @@ class Core:
         u = self._lat.hop(src_wave)
         return (M_layer * u[self._lat.nbr]).sum(dim=1) / float(self._lat.k)
 
+    def _bond_read_back(self, M_layer, dst_wave):
+        """Обратное чтение причин из направленного слоя `M_layer (n, k)` без хранения `M^T`!
+        Если в `M` записано `conj(u_src[nbr[i, j]]) * dst[i]`, то `conj(M) * dst[:, None]`,
+        рассеянное по `nbr`, восстанавливает волну `u_src = hop(src)` (облако причин `dst`)."""
+        torch, dev = torch_device()
+        contrib = M_layer.conj() * dst_wave[:, None]
+        out = torch.zeros(self.n, dtype=M_layer.dtype, device=dev)
+        out.scatter_add_(0, self._lat.nbr.reshape(-1), contrib.reshape(-1))
+        return out / float(self._lat.k)
+
     def _bond_read_sum(self, M1, M2, src_wave):
         """Однопроходное чтение суммы (M1 + M2) с одним hop() и одним gather u[nbr] (вдвое меньше VRAM-трафика!)."""
         u = self._lat.hop(src_wave)
@@ -318,6 +328,62 @@ class Core:
         self._goal_active = False
         self._goal_target_r = -1
 
+    def bridge(self, key_a: str, key_b: str, area: int = WORD, top_k: int = 5, directed: bool = True) -> list:
+        """Пересечение двух волновых облаков (мост между мыслями `A` и `B`, 0 обхода графа!):
+        Накачивает облако из `A` (вперёд по `ME` / `ME²`) и облако из `B` (обратно по причинам `ME^T` при
+        `directed=True`, или ассоциативно по `MA` при `directed=False`), и находит сборки `X`, лежащие
+        одновременно в обоих облаках (`sqrt(res_A(X) * res_B(X))`). Всё, что связано только с `A`
+        или только с `B`, обнуляется произведением."""
+        torch, _dev = torch_device()
+        if key_a not in self or key_b not in self:
+            return []
+        m = self._m
+        pop = (self.live[:m] & (self.area[:m] == int(area))).nonzero().flatten()
+        if pop.numel() == 0:
+            return []
+        ra, rb = self._r(key_a), self._r(key_b)
+        za, zb = self.Z[ra], self.Z[rb]
+        Z_pop = self.Z[pop]
+        if directed:
+            y_a1 = self._bond_read(self._ME_tot, za)
+            na1 = float(torch.linalg.vector_norm(y_a1))
+            if na1 <= 1e-9:
+                return []
+            y_a2 = self._bond_read(self._ME_tot, y_a1 * (float(np.sqrt(self.n)) / na1))
+            na2 = float(torch.linalg.vector_norm(y_a2))
+            cloud_a = y_a1 / (na1 / float(np.sqrt(self.n)))
+            if na2 > 1e-9:
+                cloud_a = cloud_a + 0.35 * (y_a2 / (na2 / float(np.sqrt(self.n))))
+            u_b = self._bond_read_back(self._ME_tot, zb)
+            nb = float(torch.linalg.vector_norm(u_b))
+            if nb <= 1e-9:
+                return []
+            cloud_b = u_b / (nb / float(np.sqrt(self.n)))
+            sa = ((Z_pop.conj() @ cloud_a).real / self.n).clamp(min=0.0)
+            nbr = self._lat.nbr
+            wh = self._lat.w_hop.to(Z_pop.dtype)
+            U_pop = (Z_pop[:, nbr] * wh[None, :, :]).sum(dim=2)
+            U_pop = U_pop / U_pop.abs().clamp_min(1e-9)
+            sb = ((U_pop.conj() @ cloud_b).real / self.n).clamp(min=0.0)
+        else:
+            y_a1 = self._bond_read_sum(self._MA_tot, self._ME_tot, za)
+            y_b1 = self._bond_read_sum(self._MA_tot, self._ME_tot, zb)
+            na, nb = float(torch.linalg.vector_norm(y_a1)), float(torch.linalg.vector_norm(y_b1))
+            if na <= 1e-9 or nb <= 1e-9:
+                return []
+            cloud_a = y_a1 / (na / float(np.sqrt(self.n)))
+            cloud_b = y_b1 / (nb / float(np.sqrt(self.n)))
+            sa = ((Z_pop.conj() @ cloud_a).real / self.n).clamp(min=0.0)
+            sb = ((Z_pop.conj() @ cloud_b).real / self.n).clamp(min=0.0)
+        both = torch.sqrt((sa * sb).clamp(min=0.0))
+        thr = 2.0 / float(np.sqrt(2.0 * self.n))
+        valid = (sa > thr) & (sb > thr) & (pop != ra) & (pop != rb)
+        idx = valid.nonzero().flatten()
+        if idx.numel() == 0:
+            return []
+        vals, locs = torch.topk(both[idx], min(int(top_k), int(idx.numel())))
+        return [(self._key_at[int(pop[idx[i]])], round(float(vals[j]), 4)) for j, i in enumerate(locs.tolist())]
+
     def goal_plan(self, start_key: str, goal_key: str, max_hops: int = 8, area: int = WORD) -> dict:
         """Многошаговый целенаправленный вывод в 10D кристалле (`start → … → goal`) под защищённым буфером цели `H_goal`:
         на каждом шаге прямая волна `ME` (+ правила `MR`) порождает кандидатов, а `H_goal` наводит выбор
@@ -335,6 +401,9 @@ class Core:
         Z_pop = self.Z[pop]
         r_goal = self._r(goal_key)
         cur_r = self._r(start_key)
+        u_goal_bwd = self._bond_read_back(self._ME_tot, self.H_goal)
+        ng_bwd = float(torch.linalg.vector_norm(u_goal_bwd))
+        u_goal_bwd = (u_goal_bwd / (ng_bwd / float(np.sqrt(self.n)))) if ng_bwd > 1e-9 else None
         path = [start_key]
         visited = {cur_r}
         reached = (cur_r == r_goal)
@@ -368,12 +437,24 @@ class Core:
                 if cand_r == r_goal:
                     best_r, best_score, direct_hit = cand_r, 1e9, True
                     break
-                direct_g = max(0.0, float(torch.real(self.H_goal.conj() @ self.Z[cand_r]).item()) / self.n)
-                y_next = self._bond_read(self._ME_tot, self.Z[cand_r])
+                z_cand = self.Z[cand_r]
+                direct_g = max(0.0, float(torch.real(self.H_goal.conj() @ z_cand).item()) / self.n)
+                y_next = self._bond_read(self._ME_tot, z_cand)
                 nn = float(torch.linalg.vector_norm(y_next))
-                look_g = (max(0.0, float(torch.real(self.H_goal.conj() @ y_next).item())
-                              / (self.n * max(nn / float(np.sqrt(self.n)), 1e-9))) if nn > 1e-9 else 0.0)
-                score = base_s + 0.8 * direct_g + 1.4 * look_g
+                look1_g = (max(0.0, float(torch.real(self.H_goal.conj() @ y_next).item())
+                               / (self.n * max(nn / float(np.sqrt(self.n)), 1e-9))) if nn > 1e-9 else 0.0)
+                look2_g = 0.0
+                if nn > 1e-9:
+                    y_next2 = self._bond_read(self._ME_tot, y_next * (float(np.sqrt(self.n)) / nn))
+                    nn2 = float(torch.linalg.vector_norm(y_next2))
+                    if nn2 > 1e-9:
+                        look2_g = max(0.0, float(torch.real(self.H_goal.conj() @ y_next2).item())
+                                      / (self.n * max(nn2 / float(np.sqrt(self.n)), 1e-9)))
+                bwd_g = 0.0
+                if u_goal_bwd is not None:
+                    u_cand = self._lat.hop(z_cand)
+                    bwd_g = max(0.0, float(torch.real(u_cand.conj() @ u_goal_bwd).item()) / self.n)
+                score = base_s + 0.8 * direct_g + 1.4 * look1_g + 1.1 * look2_g + 0.7 * bwd_g
                 if score > best_score:
                     second_score = best_score if best_score > 0.0 else 0.0
                     best_score, best_r = score, cand_r
@@ -844,8 +925,10 @@ class Core:
                 feed = feed + hit_p
             else:
                 self._play_active = False
-        # 5) Префронтальный буфер цели `H_goal`: мягкий направленный подпор цели в живом потоке мысли,
-        #    пока цель не достигнута (автоматически гасится, когда целевая сборка сама вошла в `x > 0.5`).
+        # 5) Префронтальный буфер цели `H_goal` + ЭМЕРДЖЕНТНОЕ ПЕРЕСЕЧЕНИЕ ОБЛАКОВ В ПОТОКЕ МЫСЛИ!
+        #    Пока цель удерживается, текущее облако `y` (вперёд от активных мыслей) само пересекается
+        #    с обратным облаком причин цели `ME^T(H_goal)`: узлы-мосты, ведущие к цели через 1–2 шага,
+        #    получают естественный приток без явного вызова планировщика — и гаснут, как только цель достигнута.
         if self._goal_active:
             if 0 <= self._goal_target_r < m and float(self.x[self._goal_target_r]) > 0.5:
                 self.clear_goal()
@@ -853,6 +936,20 @@ class Core:
                 sc_g = ((self.Z[:m].conj() @ self.H_goal).real / self.n).clamp(min=0.0)
                 thr_g = 3.0 / float(np.sqrt(2.0 * self.n))
                 feed = feed + torch.where(sc_g > thr_g, (sc_g - thr_g) * 0.35, torch.zeros_like(sc_g))
+                # Эмерджентный двусторонний мост в живом потоке: пересечение облака активной мысли `sc` и причин цели `ME^T(H_goal)`
+                if bool((sc > 0.0).any()):
+                    u_gb = self._bond_read_back(self._ME_tot, self.H_goal)
+                    ngb = float(torch.linalg.vector_norm(u_gb))
+                    if ngb > 1e-9:
+                        cand_b = (sc > 0.0).nonzero().flatten()
+                        if cand_b.numel() > 0:
+                            Zb = self.Z[cand_b]
+                            wh = self._lat.w_hop.to(Zb.dtype)
+                            Ub = (Zb[:, self._lat.nbr] * wh[None, :, :]).sum(dim=2)
+                            Ub = Ub / Ub.abs().clamp_min(1e-9)
+                            sb_g = ((Ub.conj() @ (u_gb / (ngb / float(np.sqrt(self.n))))).real / self.n).clamp(min=0.0)
+                            br_hit = torch.sqrt((sc[cand_b] * sb_g).clamp(min=0.0))
+                            feed.index_add_(0, cand_b, br_hit * 0.45)
         return feed
 
     def _step_grain(self, k: int, ci, Zs, Gi, free, aff, new_alpha, is_first: bool, expl, pressure: float):

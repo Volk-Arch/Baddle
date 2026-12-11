@@ -109,7 +109,11 @@ def main() -> int:
     assert "болото" not in path_lbl, f"Свернул в ложную ветку: {path_lbl}"
     assert plan["goal_held_during"] and plan["goal_cleared"], f"Нарушен цикл H_goal: {plan}"
     assert plan["min_visibility"] > 0.0, f"Ожидалась положительная видность шагов: {plan}"
-    print(f"3) Целеудержание H_goal + многошаговый вывод PASS: {' → '.join(path_lbl)} | min_vis={plan['min_visibility']:.3f} | cleared={plan['goal_cleared']}")
+    # Мост между двумя мыслями (пересечение облака следствий A и облака причин B без обхода графа!)
+    br = [(bc._labels.get(k, k), s) for k, s in bc.bridge(k_by_lbl["берег"], k_by_lbl["маяк"], directed=True)]
+    assert br and br[0][0] in ("лодка", "пролив"), f"Мост берег..маяк не нашёл пролив/лодку: {br}"
+    assert not any(w == "болото" for w, _ in br[:1]), f"Мост попал в тупиковое болото: {br}"
+    print(f"3) Целеудержание H_goal + 2-hop goal_plan + bridge PASS: {' → '.join(path_lbl)} | min_vis={plan['min_visibility']:.3f} | bridge={br[:2]} | cleared={plan['goal_cleared']}")
 
     # 4) Персистентность MR + живой гейт H_goal
     bc2 = BeliefCore.from_dict(bc.to_dict())
