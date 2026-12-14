@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import math
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -73,6 +75,7 @@ def crystal(box, r: float, shift=None) -> np.ndarray:
 def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: float = OMEGA_RAD_S, order: int = 6):
     """Кэшированный 10D золотой квазикристалл Z[τ]¹⁰ (4 толстых + 6 тонких осей) на устройстве среды."""
     from house.device import torch_device
+    from house.swallow import swallowed
     torch, dev = torch_device()
     n, k_bonds = int(n), min(int(k_bonds), int(n) - 1)
     key = (n, k_bonds, round(float(dt), 6), round(float(omega), 6), str(dev))
@@ -85,51 +88,75 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     geom_key = ('geom', n, k_bonds, str(dev))
     geom = _LATTICE_CACHE.get(geom_key)
     if geom is None:
-        r, L = (1.62, 1.7) if n <= 2000 else ((1.82, 2.4) if n <= 8000 else ((1.98, 3.2) if n <= 18000 else (2.06, 3.5)))
-        while True:
-            pts = crystal([(-L, L)] * 4 + [(-1.0, 1.0)] * 6, r)
-            if len(pts) >= n:
-                break
-            r += 0.12
-            L += 0.35
-        pts = pts[np.argsort(np.linalg.norm(pts, axis=1))[:n]].astype(np.float64)
-        pts -= pts.mean(axis=0, keepdims=True)
+        cache_dir = Path.home() / ".baddle" / "cache"
+        cache_path = cache_dir / f"lattice_{n}x{k_bonds}.npz"
+        loaded = False
+        if cache_path.is_file():
+            try:
+                with np.load(cache_path) as data:
+                    h_idx = data["h_idx"]
+                    h_val = data["h_val"]
+                    i_nn = data["i_nn"]
+                    w_raw = data["w_raw"]
+                if h_idx.shape[0] == n and i_nn.shape == (n, k_bonds):
+                    loaded = True
+            except Exception:
+                swallowed()
+                loaded = False
+        if not loaded:
+            r, L = (1.62, 1.7) if n <= 2000 else ((1.82, 2.4) if n <= 8000 else ((1.98, 3.2) if n <= 18000 else (2.06, 3.5)))
+            while True:
+                pts = crystal([(-L, L)] * 4 + [(-1.0, 1.0)] * 6, r)
+                if len(pts) >= n:
+                    break
+                r += 0.12
+                L += 0.35
+            pts = pts[np.argsort(np.linalg.norm(pts, axis=1))[:n]].astype(np.float64)
+            pts -= pts.mean(axis=0, keepdims=True)
 
-        dists, idxs = cKDTree(pts).query(pts, k=k_bonds + 1)
-        d_nn, i_nn = dists[:, 1:], idxs[:, 1:]
-        d0 = max(float(np.median(d_nn[:, 0])), 1e-6)
-        w_raw = np.exp(-((d_nn / d0) - 1.0))
+            dists, idxs = cKDTree(pts).query(pts, k=k_bonds + 1)
+            d_nn, i_nn = dists[:, 1:], idxs[:, 1:]
+            d0 = max(float(np.median(d_nn[:, 0])), 1e-6)
+            w_raw = np.exp(-((d_nn / d0) - 1.0)).astype(np.float32)
 
-        # В 10D гамильтониане достаточно 12 ближайших соседей (быстрый GPU gather, k_bonds=96 идёт на 3.15M связей памяти!)
-        k_h = min(12, k_bonds)
-        rows, cols, vals = [], [], []
-        for j in range(k_h):
-            ri, ci, wi = np.arange(n), i_nn[:, j], w_raw[:, j]
-            rows.extend([ri, ci])
-            cols.extend([ci, ri])
-            vals.extend([wi, wi])
-        H = sparse.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tocsr()
-        H = H.maximum(H.T).tocsr()
-        v = np.ones(n, dtype=np.float64) / math.sqrt(n)
-        lam = 1.0
-        for _ in range(30):
-            v = H @ v
-            lam = float(np.linalg.norm(v))
-            v /= max(lam, 1e-12)
-        H_norm = (H / max(lam, 1e-12)).tocsr()
-        # Пакуем симметричный разреженный H в плотную таблицу соседей `(n, d_max)` — один быстрый GPU gather
-        # вместо `torch.sparse.mm` (в 6× быстрее на GPU и без бета-предупреждений PyTorch CSR!).
-        deg = np.diff(H_norm.indptr)
-        d_max = int(deg.max())
-        h_idx = np.zeros((n, d_max), dtype=np.int64)
-        h_val = np.zeros((n, d_max), dtype=np.float32)
-        for i in range(n):
-            a, b_i = int(H_norm.indptr[i]), int(H_norm.indptr[i + 1])
-            ln = b_i - a
-            if ln > 0:
-                h_idx[i, :ln] = H_norm.indices[a:b_i]
-                h_val[i, :ln] = H_norm.data[a:b_i]
-        h_idx_t = torch.as_tensor(h_idx, device=dev)
+            # В 10D гамильтониане достаточно 12 ближайших соседей (быстрый GPU gather, k_bonds=96 идёт на 1.57M связей памяти!)
+            k_h = min(12, k_bonds)
+            rows, cols, vals = [], [], []
+            for j in range(k_h):
+                ri, ci, wi = np.arange(n), i_nn[:, j], w_raw[:, j]
+                rows.extend([ri, ci])
+                cols.extend([ci, ri])
+                vals.extend([wi, wi])
+            H = sparse.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tocsr()
+            H = H.maximum(H.T).tocsr()
+            v = np.ones(n, dtype=np.float64) / math.sqrt(n)
+            lam = 1.0
+            for _ in range(30):
+                v = H @ v
+                lam = float(np.linalg.norm(v))
+                v /= max(lam, 1e-12)
+            H_norm = (H / max(lam, 1e-12)).tocsr()
+            # Пакуем симметричный разреженный H в плотную таблицу соседей `(n, d_max)` — один быстрый GPU gather
+            # вместо `torch.sparse.mm` (в 6× быстрее на GPU и без бета-предупреждений PyTorch CSR!).
+            deg = np.diff(H_norm.indptr)
+            d_max = int(deg.max())
+            h_idx = np.zeros((n, d_max), dtype=np.int32)
+            h_val = np.zeros((n, d_max), dtype=np.float32)
+            for i in range(n):
+                a, b_i = int(H_norm.indptr[i]), int(H_norm.indptr[i + 1])
+                ln = b_i - a
+                if ln > 0:
+                    h_idx[i, :ln] = H_norm.indices[a:b_i]
+                    h_val[i, :ln] = H_norm.data[a:b_i]
+            i_nn = i_nn.astype(np.int32)
+            try:
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                tmp = cache_path.with_suffix(".tmp.npz")
+                np.savez(tmp, h_idx=h_idx, h_val=h_val, i_nn=i_nn, w_raw=w_raw)
+                os.replace(tmp, cache_path)
+            except OSError:
+                swallowed()
+        h_idx_t = torch.as_tensor(h_idx.astype(np.int64), device=dev)
         h_val_t = torch.as_tensor(h_val, dtype=torch.float32, device=dev)
 
         nbr = torch.as_tensor(i_nn.astype(np.int64), device=dev)

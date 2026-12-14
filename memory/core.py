@@ -200,6 +200,59 @@ class Core:
         u = self._lat.hop(src_wave)
         return ((M1 + M2) * u[self._lat.nbr]).sum(dim=1) / float(self._lat.k)
 
+    def _mk_deep_background(self) -> tuple[float, float, bool]:
+        """Калибрует фоновый отклик (mu, sd) глубоких слоёв MA[1..4] + MK[1..4] по 12 нуль-зондам."""
+        if self._mk_bg_cache is not None:
+            return self._mk_bg_cache
+        torch, dev = torch_device()
+        C_deep = torch.as_tensor(2.0 ** np.arange(1, LADDER), dtype=torch.float32, device=dev)
+        deep_stack = self.MA[1:] + self.MK[1:]
+        m_deep = torch.tensordot(C_deep, deep_stack.real, dims=([0], [0])) + 1j * torch.tensordot(
+            C_deep, deep_stack.imag, dims=([0], [0])
+        )
+        if float(m_deep.abs().amax()) <= 1e-9:
+            self._mk_bg_cache = (0.0, 1e-6, False)
+            return self._mk_bg_cache
+        vals = []
+        for i in range(self._null_probes.shape[0]):
+            zp = self._null_probes[i]
+            yp = self._bond_read(m_deep, zp)
+            vals.append(float((zp.conj() @ yp).real) / self.n)
+        arr = np.asarray(vals, dtype=np.float64)
+        mu = float(arr.mean())
+        sd = max(float(arr.std()), 1e-5)
+        self._mk_bg_cache = (mu, sd, True)
+        return self._mk_bg_cache
+
+    def familiarity(self, wave) -> dict:
+        """Степень узнавания («дежавю») волны по 5 ступеням Benna–Fusi в 10D кристалле `MA + MK`."""
+        torch, dev = torch_device()
+        z = wave if isinstance(wave, torch.Tensor) else self._z(wave)
+        z = z.to(device=dev, dtype=torch.complex64)
+        nrm = float(torch.linalg.vector_norm(z))
+        if nrm > 1e-12:
+            z = z * (float(np.sqrt(self.n)) / nrm)
+        by_level = []
+        weighted = []
+        C = [float(2 ** i) for i in range(LADDER)]
+        for i in range(LADDER):
+            yi = self._bond_read_sum(self.MA[i], self.MK[i], z)
+            v = float((z.conj() @ yi).real) / self.n
+            by_level.append(round(v, 5))
+            weighted.append(round(C[i] * v, 5))
+        deep_val = float(sum(weighted[1:]))
+        mu, sd, has_deep = self._mk_deep_background()
+        z_score = (deep_val - mu) / sd if has_deep else 0.0
+        return {
+            "total": round(float(sum(weighted)), 5),
+            "deep": round(deep_val, 5),
+            "background": round(mu, 5),
+            "z_score": round(float(z_score), 2),
+            "deja_vu": bool(has_deep and z_score >= 4.0 and deep_val > 0.0),
+            "by_level": by_level,
+            "weighted_by_level": weighted,
+        }
+
     # ── Префронтальная кора (PFC) на 10D кристалле: 1) ролевой binding, 2) абстрактные правила MR, 3) целеудержание H_goal ──
 
     def _role_bind(self, wave, pos: int):
@@ -1046,6 +1099,7 @@ class Core:
                     self._bond_write_sym_both(self.MK[0], self._MK_tot, w_p_n, rp * wh_val)
                     self.place_wt[rh] += wh_val
             self._mk_active = True
+            self._mk_bg_cache = None
 
         # L6: усталость и депрессия
         spent = x.clone()
@@ -1075,6 +1129,13 @@ class Core:
         if self._play_active:
             decay_p = 0.65 if ext_hearing else float(np.exp(-GRAIN_S / 4.0))
             self.H_play.copy_(self._lat_echo.step(self.H_play, backward=False) * decay_p)
+        # В L8 пишем также авто-след самой сборки в MA[0] с малым весом (0.15 — не зашумляет _MK_tot и _presence,
+        # но сохраняет волновую тень сборки в глубоких слоях MA[1..4] после сна для дежавю / savings in relearning!)
+        if bool((alpha > 0.0).any()):
+            a_idx = (alpha > 0.0).nonzero().flatten()
+            w_self = (alpha[a_idx].to(self.Z.dtype)[:, None] * self.Z[a_idx]).sum(dim=0)
+            self._bond_write_both(self.MA[0], self._MA_tot, w_self, w_self * 0.15)
+            self._mk_bg_cache = None
         if bool((alpha > 0.0).any()):
             for r_j in (alpha > 0.0).nonzero().flatten().tolist():
                 # В эхо предложения вписываются только речевые события этажа ниже CHUNK (WORD / NAME),
@@ -1363,6 +1424,7 @@ class Core:
         self._MA_tot = self._water(self.MA)
         self._MK_tot = self._water(self.MK)
         self._mk_active = bool((self._MK_tot.abs() > 0).any())
+        self._mk_bg_cache = None
         # Масса стареет тем же полным законом сохранения воды на лестнице (а не только 1-го сосуда phi[0,0]!),
         # чтобы после сна масса пробуждения отражала полную накопленную воду и не вызывала ложный авто-сон на первом предложении!
         C = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=phi.device)

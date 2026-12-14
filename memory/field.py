@@ -90,6 +90,10 @@ class BeliefCore(Core):
         self._mc_active = False
         self._mm_active = False
         self._mr_active = False
+        # 12 нуль-зондов на GPU для самокалибровки фона глубоких слоёв MK[1..4] (дежавю / savings in relearning)
+        _ngen = torch.Generator(device=dev).manual_seed((self._seed * 11400714819323198485 ^ 0xD3A7B1) & 0x7FFFFFFFFFFFFFFF)
+        self._null_probes = torch.exp(1j * TWO_PI * torch.rand((12, self.n), generator=_ngen, device=dev, dtype=torch.float32)).to(torch.complex64)
+        self._mk_bg_cache = None
 
     @property
     def _m(self) -> int:
@@ -364,7 +368,13 @@ class BeliefCore(Core):
         key = f"{kind}#{self._born}"
         self._born += 1
         r = self._alloc(key, phases)
-        self.tag[r] = 1.0
+        # Экономия при переучивании («дежавю» Эббингауза): если забытая после сна сборка
+        # всё ещё имеет глубокую волновую тень в MA[1..4]/MK[1..4] (z_score >= 4.0), она сразу
+        # захватывается (`tag = 0.0`) без повторного вымывания!
+        if self.familiarity(phases)["deja_vu"]:
+            self.tag[r] = 0.0
+        else:
+            self.tag[r] = 1.0
         return key
 
     def _sweep(self) -> None:

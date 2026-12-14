@@ -128,7 +128,31 @@ def main() -> int:
     assert not bc2._goal_active, "Цель не погасла после достижения!"
     print(f"4) Персистентность MR и живой гейт H_goal PASS: reload={inf_lynx2[:1]}, H_goal авто-сброшен")
 
-    print("\nВСЕ 4/4 ПРОВЕРКИ ПРЕФРОНТАЛЬНОЙ КОРЫ (PFC) ПРОШЛИ!")
+    # 5) 2-hop транзитивность в Now.after(steps=2) + Дежавю (экономия при переучивании из глубоких слоёв MK[1..4])
+    after2 = [(bc._labels.get(k, k), round(v, 3)) for k, v in bc.now().after(k_by_lbl["берег"], WORD, steps=2)]
+    assert after2 and any(w in ("пролив", "маяк", "тупик") for w, _ in after2), f"2-hop after() не сработал: {after2}"
+
+    # Проверка дежавю: пишем сборку в MK[0], спим 8ч (переток в глубокие MK[1..4]), освобождаем из живого списка
+    # и снова рекрутируем ту же волну — _recruit должен сразу поймать дежавю (tag = 0.0)!
+    bc_dv = BeliefCore(seed=77)
+    ph_old = rng.uniform(0.0, 2.0 * np.pi, bc_dv.n)
+    ph_new = rng.uniform(0.0, 2.0 * np.pi, bc_dv.n)
+    k_old = bc_dv.input(WORD, ph_old, 0.0, 0.30, label="забытый_факт")
+    bc_dv.live_to(0.60)
+    bc_dv.wake_at(1.0, slept=8.0 * 3600.0)
+    bc_dv._release([bc_dv._r(k_old)])
+    assert k_old not in bc_dv, "Старая сборка должна быть выгружена из живых строк"
+    fam_old = bc_dv.familiarity(ph_old)
+    fam_new = bc_dv.familiarity(ph_new)
+    assert fam_old["deja_vu"] and fam_old["z_score"] >= 4.0, f"Дежавю не сработало на забытой волне: {fam_old}"
+    assert not fam_new["deja_vu"], f"Ложное дежавю на новой волне: {fam_new}"
+    k_re = bc_dv._recruit("слово:", ph_old)
+    k_fr = bc_dv._recruit("слово:", ph_new)
+    assert float(bc_dv.tag[bc_dv._r(k_re)]) == 0.0, "Забытая волна с дежавю должна сразу захватываться (tag=0)"
+    assert float(bc_dv.tag[bc_dv._r(k_fr)]) == 1.0, "Новая волна должна оставаться лабильной (tag=1)"
+    print(f"5) 2-hop after() + Дежавю MK[1..4] PASS: after2={after2[:3]} | deja_vu z={fam_old['z_score']:.1f} vs new z={fam_new['z_score']:.2f}")
+
+    print("\nВСЕ 5/5 ПРОВЕРКИ ПРЕФРОНТАЛЬНОЙ КОРЫ И ВОЛНОВОЙ ПАМЯТИ ПРОШЛИ!")
     return 0
 
 

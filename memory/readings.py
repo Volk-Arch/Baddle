@@ -171,7 +171,7 @@ class Now:
         return self.voices([key for key, _w in self.star()])[:k]
 
     # ── граф (читается прямо из волновой памяти 10D кристалла ME[0] через разреженный LCA!) ──
-    def after(self, key, area: int) -> list:
+    def after(self, key, area: int, steps: int = 1) -> list:
         bc = self.bc
         k = self.key(key)
         if k is None:
@@ -180,8 +180,14 @@ class Now:
         pop = (bc.live[:m] & (bc.area[:m] == area)).nonzero().flatten()
         if pop.numel() == 0:
             return []
+        torch, _dev = torch_device()
         y = bc._bond_read(bc._ME_tot, bc.Z[bc._row[k]])
-        rows, w = bc._decode_wave(y, pop, floor_min=0.12)
+        for _ in range(max(1, int(steps)) - 1):
+            yn = float(torch.linalg.vector_norm(y))
+            if yn <= 1e-12:
+                return []
+            y = bc._bond_read(bc._ME_tot, y * (float(np.sqrt(bc.n)) / yn))
+        rows, w = bc._decode_wave(y, pop, floor_min=0.12 if steps <= 1 else 0.05)
         tot = float(w.sum())
         if not tot > 0.0:
             return []

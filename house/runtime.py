@@ -356,15 +356,15 @@ class Runtime(PersistenceMixin):
             now = bc.now()
             keys: list[str] = []
             if isinstance(target, str):
-                keys = list(now.members(target)) if target.startswith("chunk:") else [target]
+                keys = list(now.concrete(target)) if target.startswith("chunk:") else [target]
             elif isinstance(target, (list, tuple)):
                 for k in target:
-                    keys.extend(now.members(k) if str(k).startswith("chunk:") else [str(k)])
+                    keys.extend(list(now.concrete(k)) if str(k).startswith("chunk:") else [str(k)])
             else:
                 for k, _x in now.held():
                     ks = str(k)
                     if ks.startswith("chunk:"):
-                        keys.extend(now.members(ks))
+                        keys.extend(list(now.concrete(ks)))
                     elif ks.startswith("слово:"):
                         keys.append(ks)
                     if len(keys) >= 12:
