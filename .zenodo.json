@@ -1,0 +1,29 @@
+{
+  "title": "Baddle (WaveCore 10D): Wave-Based Cognitive Substrate on a 10D Golden Quasicrystal",
+  "description": "Embodied wave-based cognitive architecture built on a 10D golden quasicrystal (Z[tau]^10) unifying working memory, 5-level Benna-Fusi sleep consolidation, bidirectional cloud bridging, deja-vu relearning, log-polar vision with inverse V1 imagery, unified hearing/radio with textless phoneme cortex, and 3-factor 10D motor adaptation.",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "GPL-3.0-only",
+  "version": "1.0.0",
+  "creators": [
+    {
+      "name": "Kriusov, Igor"
+    }
+  ],
+  "keywords": [
+    "cognitive architecture",
+    "quasicrystal",
+    "golden ratio",
+    "holographic memory",
+    "Benna-Fusi consolidation",
+    "wave computing",
+    "embodied agent"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/Volk-Arch/Baddle",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

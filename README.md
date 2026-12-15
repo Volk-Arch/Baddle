@@ -54,5 +54,9 @@ python run.py
 
 ## Лицензия
 
-AGPL-3.0 для открытого использования, коммерческая — по запросу: [LICENSE](LICENSE) ·
-[LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md).
+Этот проект распространяется под лицензией **GNU GPLv3** для открытых исследований и open-source проектов (полный текст: [LICENSE](LICENSE), атрибуция: [NOTICE](NOTICE)).
+
+Если вы хотите использовать архитектуру или код в закрытых коммерческих проектах без раскрытия исходного кода, свяжитесь с автором: `kriusovia@gmail.com` (условия: [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)).
+
+> **English:** This project is distributed under the **GNU GPLv3** license for open research and open-source projects ([LICENSE](LICENSE), [NOTICE](NOTICE)). If you want to use the architecture or code in closed-source commercial projects without disclosing source code, please contact the author at `kriusovia@gmail.com` ([LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)).
+

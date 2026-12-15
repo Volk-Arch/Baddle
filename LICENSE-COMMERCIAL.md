@@ -10,16 +10,14 @@
 
 ## 1. When You Need This License
 
-The default license for Baddle is AGPLv3 (see [LICENSE-AGPL.txt](LICENSE-AGPL.txt)).
+The default license for Baddle is GNU GPLv3 (see [LICENSE](LICENSE)).
 A commercial license is required if **any** of the following applies:
 
 - You embed Baddle in a closed-source commercial product.
-- You operate Baddle as a hosted service (SaaS) for third parties
-  without open-sourcing your modifications under AGPLv3.
-- You distribute a proprietary fork.
-- You want to rebrand / resell a derivative work as your own product.
+- You distribute a proprietary / closed-source fork without disclosing source code under GNU GPLv3.
+- You want to rebrand / resell a derivative work as your own closed-source product.
 
-If none of the above applies — you can use Baddle under AGPLv3 for free.
+If none of the above applies — you can use Baddle under GNU GPLv3 for free.
 
 ---
 
@@ -31,7 +29,7 @@ Subject to payment of the applicable fee, Licensor grants Licensee a
 - use the Software in closed-source commercial products,
 - modify the Software without obligation to publish modifications,
 - distribute the Software as part of a proprietary larger work,
-- operate the Software as a hosted service without AGPL-triggered
+- operate the Software as a hosted or embedded product without GPLv3-triggered
   source disclosure,
 - (if specifically granted) rebrand and resell derivative works.
 

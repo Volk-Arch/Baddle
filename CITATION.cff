@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software or architecture, please cite this repository."
+title: "Baddle (WaveCore 10D): Wave-Based Cognitive Substrate on a 10D Golden Quasicrystal"
+type: software
+authors:
+  - family-names: "Kriusov"
+    given-names: "Igor"
+    email: "kriusovia@gmail.com"
+repository-code: "https://github.com/Volk-Arch/Baddle"
+url: "https://github.com/Volk-Arch/Baddle"
+version: "1.0.0"
+date-released: "2026-12-15"
+license: "GPL-3.0-only"
+keywords:
+  - cognitive architecture
+  - quasicrystal
+  - golden ratio
+  - holographic memory
+  - Benna-Fusi consolidation
+  - wave computing
+  - embodied agent
+  - phoneme speech
