@@ -18,9 +18,69 @@ async function loadConfig() {
     if (mtEl && d.max_tokens != null) mtEl.value = d.max_tokens;
     const nameEl = document.getElementById('cfg-self-name');
     if (nameEl && typeof d.name === 'string') nameEl.value = d.name;
+    syncMindControls(d);
     return d;
   } catch (e) { console.error(e); return null; }
 }
+
+function syncMindControls(d) {
+  if (!d) return;
+  const cb = document.getElementById('toggle-text-labels');
+  const hint = document.getElementById('labels-mode-hint');
+  const pill = document.getElementById('mind-status');
+  const useLabels = d.use_text_labels !== false;
+  const mode = d.speech_mode || 'llm';
+  if (cb) cb.checked = useLabels;
+  if (hint) hint.textContent = useLabels ? `вкл (${d.labels_count || 0} ярл.)` : `ВЫКЛ — чистый 10D (${d.cortex_phonemes || 0} фонем)`;
+  document.querySelectorAll('.mind-mode-btn').forEach((b) => {
+    b.classList.toggle('is-active', b.dataset.mode === mode);
+  });
+  if (pill) {
+    const modeTxt = { llm: 'LLM', phonemes: 'фонемы MC_ph', wave: 'волна H(t)' }[mode] || mode;
+    pill.querySelector('.status-text').textContent = `10D · ${useLabels ? 'метки' : 'без текста'} · ${modeTxt}`;
+    pill.classList.toggle('status-ok', !useLabels || mode !== 'llm');
+  }
+}
+
+async function updateMindSettings(patch) {
+  try {
+    const d = await (await fetch('/api/config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    })).json();
+    syncMindControls(d);
+  } catch (e) { console.error(e); }
+}
+
+(() => {
+  const cb = document.getElementById('toggle-text-labels');
+  if (cb) cb.addEventListener('change', () => updateMindSettings({ use_text_labels: cb.checked }));
+  document.querySelectorAll('.mind-mode-btn').forEach((b) => {
+    b.addEventListener('click', () => updateMindSettings({ speech_mode: b.dataset.mode }));
+  });
+  const bp = document.getElementById('btn-play-phonemes');
+  if (bp) bp.addEventListener('click', () => playCortexAudio('/api/voice/phoneme_thought', { force: true }));
+  const bw = document.getElementById('btn-play-wave');
+  if (bw) bw.addEventListener('click', () => playCortexAudio('/api/voice/wave_audio', { force: true }));
+  const rStart = document.getElementById('radio-start-btn');
+  const rStop = document.getElementById('radio-stop-btn');
+  const rStatus = document.getElementById('radio-status');
+  if (rStart) rStart.addEventListener('click', async () => {
+    const src = (document.getElementById('radio-source') || {}).value || '';
+    if (!src.trim()) { if (rStatus) rStatus.textContent = '⚠ укажи URL или путь к файлу'; return; }
+    if (rStatus) rStatus.textContent = 'подключаю…';
+    try {
+      const d = await (await fetch('/api/radio/start', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({source: src.trim()}) })).json();
+      if (rStatus) rStatus.textContent = d.ok ? '📻 радио играет прямо в ухо 10D' : ('⚠ ' + (d.error || 'ошибка'));
+    } catch (e) { if (rStatus) rStatus.textContent = '⚠ ' + e.message; }
+  });
+  if (rStop) rStop.addEventListener('click', async () => {
+    try {
+      const d = await (await fetch('/api/radio/stop', { method: 'POST' })).json();
+      if (rStatus) rStatus.textContent = `■ остановлено (событий: ${d.events_heard || 0})`;
+    } catch (e) { if (rStatus) rStatus.textContent = '⚠ ' + e.message; }
+  });
+})();
 
 // Своё «Я»: имя — то, на что откликается (якорь личности в промпте). ⊗ 09-16: поле «чем ты себя ощущаешь»
 // снято — строка хранилась и никуда не входила (поведение идёт из оптики и поля, не из текста).
@@ -62,9 +122,11 @@ async function refreshLlmStatus() {
   if (!pill) return;
   try {
     const d = await (await fetch('/api/config')).json();
+    syncMindControls(d);
     const txt = pill.querySelector('.status-text');
     pill.classList.remove('status-ok', 'status-warn', 'status-err', 'status-unknown');
-    if (d.api_url && d.api_key_set) { pill.classList.add('status-ok'); if (txt) txt.textContent = 'LLM ready'; }
+    const local = /localhost|127\.0\.0\.1/.test(d.api_url || '');
+    if (d.api_url && (d.api_key_set || local)) { pill.classList.add('status-ok'); if (txt) txt.textContent = 'LLM ready'; }
     else if (d.api_url) { pill.classList.add('status-warn'); if (txt) txt.textContent = 'LLM no key'; }
     else { pill.classList.add('status-err'); if (txt) txt.textContent = 'LLM —'; }
   } catch (e) { pill.classList.add('status-err'); }
@@ -77,9 +139,9 @@ async function refreshSaveStatus() {
   try {
     const d = await (await fetch('/api/persistence')).json();
     renderSessions(d);
-    btn.classList.remove('is-saving', 'is-saved', 'is-error', 'is-dirty');
+    btn.classList.remove('is-error');
     if (d.last_error) { btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + d.last_error; return; }
-    if (d.last_save_age_seconds != null) { btn.classList.add('is-saved'); status.textContent = '✓'; btn.title = `Сохранено в этой сессии → ${d.path}`; }
+    if (d.last_save_age_seconds != null) { status.textContent = '✓'; btn.title = `Сохранено в этой сессии → ${d.path}`; }
     else if (d.exists) { status.textContent = '↻'; btn.title = `Файл существует, не сохранялся в этой сессии → ${d.path}`; }
     else { status.textContent = '—'; btn.title = `Не сохранено → ${d.path}`; }
   } catch (e) { btn.classList.add('is-error'); status.textContent = '⚠'; }
@@ -89,19 +151,16 @@ async function saveSoul() {
   const btn = document.getElementById('save-soul');
   const status = document.getElementById('save-status');
   if (!btn || !status) return;
-  btn.classList.remove('is-saved', 'is-error', 'is-dirty');
-  btn.classList.add('is-saving');
+  btn.classList.remove('is-error');
   status.textContent = '…';
   try {
     const d = await (await fetch('/api/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' })).json();
-    btn.classList.remove('is-saving');
     if (d.ok) {
-      btn.classList.add('is-saved');
       status.textContent = '✓';
       btn.title = `Сохранено: ${d.path}`;
       setTimeout(refreshSaveStatus, 2500);
     } else { btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + (d.error || 'unknown'); }
-  } catch (e) { btn.classList.remove('is-saving'); btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + e.message; }
+  } catch (e) { btn.classList.add('is-error'); status.textContent = '⚠'; btn.title = 'Ошибка: ' + e.message; }
 }
 
 // Сессии — переключение сохранённых бандлов на лету.
@@ -142,11 +201,11 @@ async function loadSession(path, name) {
 
 async function saveAsSession() {
   const inp = document.getElementById('session-name');
-  let name = ((inp && inp.value) || '').trim().replace(/\.json$/i, '');
+  let name = ((inp && inp.value) || '').trim().replace(/\.(json|baddle|npz)$/i, '');
   name = name.replace(/[^\wА-Яа-яЁё \-]+/g, '').replace(/\s+/g, '_');
   if (!name) { alert('Введи имя сессии'); return; }
   try {
-    const d = await (await fetch('/api/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ path: _sessionDir + name + '.json' }) })).json();
+    const d = await (await fetch('/api/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ path: _sessionDir + name + '.baddle' }) })).json();
     if (d && d.ok) { if (inp) inp.value = ''; refreshSaveStatus(); } else alert('Не удалось сохранить: ' + ((d && d.error) || 'unknown'));
   } catch (e) { alert('Ошибка: ' + e.message); }
 }

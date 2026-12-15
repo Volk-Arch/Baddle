@@ -38,108 +38,6 @@ if (audioBtn) {
 
 // audio-volume slider value is read live by playSubstrateVoice — no binding needed here.
 
-// ── Microphone input → the ear ───────────────────────────────────────────
-//
-// getUserMedia → ScriptProcessor → every 4096-sample block goes over the
-// /ws/audio WebSocket at 22050 Hz; the substrate hears the continuous stream.
-
-const micState = {
-  stream: null, ctx: null, source: null,
-  proc: null, running: false,
-};
-
-async function startMic() {
-  const btn = document.getElementById('mic-toggle');
-  const icon = document.getElementById('mic-icon');
-  btn.classList.remove('is-error');
-  try {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error('getUserMedia не поддерживается');
-    }
-    micState.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
-    });
-    const Ctor = window.AudioContext || window.webkitAudioContext;
-    // 22050 so the continuous capture is already at the cochlear rate (no resample
-    // seams). Falls back to the device rate if the browser ignores the hint.
-    try { micState.ctx = new Ctor({ sampleRate: 22050 }); }
-    catch (e) { micState.ctx = new Ctor(); }
-    micState.source = micState.ctx.createMediaStreamSource(micState.stream);
-    // WebSocket — continuous mic stream: ~5 blocks/s → substrate hears spectral
-    // evolution real-time, не chunked-and-aggregated snapshots.
-    try {
-      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      micState.ws = new WebSocket(`${wsProto}//${location.host}/ws/audio`);
-      micState.ws.binaryType = 'arraybuffer';
-      micState.ws.onclose = () => { micState.ws = null; };
-    } catch (e) {
-      console.warn('WS audio init failed', e);
-      micState.ws = null;
-    }
-    // Continuous capture — ScriptProcessor delivers EVERY sample in order, no gaps
-    // (the analyser was 100 ms snapshots — кусочки that hurt vosk + the voice portrait).
-    // NOT echo-gated: baddle HEARS its own voice (biological — the brain hears itself,
-    // its inner voice); the BACKEND recognises self (efference copy + voice portrait)
-    // and doesn't react to it, rather than muting the ear.
-    let sendCount = 0;
-    micState.proc = micState.ctx.createScriptProcessor(4096, 1, 1);
-    micState.proc.onaudioprocess = (ev) => {
-      if (!micState.ws || micState.ws.readyState !== 1) return;
-      const data = ev.inputBuffer.getChannelData(0);   // 4096 @ 22050, contiguous
-      try {
-        micState.ws.send(new Float32Array(data).buffer);
-        sendCount++;
-        if (sendCount % 5 === 0) {                      // ~1 s at ~5 blocks/s
-          btn.classList.add('is-sending');
-          setTimeout(() => btn.classList.remove('is-sending'), 180);
-        }
-      } catch (e) { /* skip frame */ }
-    };
-    micState.source.connect(micState.proc);
-    micState.proc.connect(micState.ctx.destination);    // keep the node alive
-    micState.running = true;
-    icon.textContent = '🎤';
-    btn.classList.add('is-on');
-    btn.title = 'Substrate слышит микрофон — клик чтобы выключить';
-  } catch (e) {
-    btn.classList.add('is-error');
-    icon.textContent = '🚫';
-    btn.title = 'Ошибка: ' + e.message;
-    console.error('mic start failed', e);
-  }
-}
-
-function stopMic() {
-  const btn = document.getElementById('mic-toggle');
-  const icon = document.getElementById('mic-icon');
-  if (micState.proc) {
-    try { micState.proc.disconnect(); } catch (e) {}
-    micState.proc.onaudioprocess = null; micState.proc = null;
-  }
-  if (micState.ws) {
-    try { micState.ws.close(); } catch (e) {}
-    micState.ws = null;
-  }
-  if (micState.stream) {
-    micState.stream.getTracks().forEach(t => t.stop());
-    micState.stream = null;
-  }
-  if (micState.ctx) { micState.ctx.close(); micState.ctx = null; }
-  micState.source = null;
-  micState.running = false;
-  icon.textContent = '🎙';
-  btn.classList.remove('is-on');
-  btn.title = 'Передать звук микрофона substrate';
-}
-
-async function toggleMic() {
-  if (micState.running) stopMic();
-  else await startMic();
-}
-
-const micBtn = document.getElementById('mic-toggle');
-if (micBtn) micBtn.addEventListener('click', toggleMic);
-
 // ── Глаз — вид на то, что видит субстрат (POV хоста) ─────────────────────
 
 // Признак пары — единственное место, где о нём говорят пользователю. Молчать нельзя: одноглазый
@@ -152,7 +50,7 @@ function showPairState(paired) {
   el.style.color = paired ? '#7fb89a' : '#d08a6a';
 }
 
-// ── SERVER drive — the world↔substrate loop lives in the SERVER process (process/drive_runner);
+// ── SERVER drive — the world↔substrate loop lives in the SERVER process (world/sources);
 // the browser is a VIEWER: poll /api/sim/drive/state ~2Гц, draw the POV jpeg.
 // No frames cross HTTP in the control loop — the audit measured that transport stole ~390ms
 // of every 503ms browser-driven frame. Водит всегда субстрат.
@@ -162,12 +60,7 @@ const srvState = { on: false, pollId: null, say: '' };
 // server-side session (esp. the substrate's own autonomous ride) never floods the browser in the
 // background. Igor 2026-07-12: the tab «захлёбывалось» because it streamed a ride nobody opened.
 function driveTabActive() {
-  // ⊗ ЗДЕСЬ СТОЯЛО ИМЯ СНЕСЁННОГО АКТА. Вождение и зрение сведены в один акт «глаз», и гейт,
-  //   сравнивавший с `'drive'`, стал ложным ВСЕГДА: прогон шёл, кадр отдавался (200, 136 КБ), а
-  //   тянущая петля не запускалась ни разу — картинки «что видит» не было при исправном тракте.
-  return (typeof currentTab !== 'undefined' && currentTab === 'drive'
-          && (typeof currentAct === 'undefined' || currentAct === 'eye')     // на чужом действии не тянем
-          && document.visibilityState === 'visible');
+  return (typeof currentTab !== 'undefined' && currentTab === 'drive' && document.visibilityState === 'visible');
 }
 async function startServerDrive(opts) {
   opts = opts || {};
@@ -237,7 +130,31 @@ function attachServerDriveView() {
       // ⊙ ПАРА ПОКАЗЫВАЕТСЯ ПРИ СЕРВЕРНОМ ИСТОЧНИКЕ — у симулятора, записи и стереокамеры,
       //   то есть ровно у тех источников, ради которых контракт и заводился.
       if (res.paired !== undefined && res.paired !== null) showPairState(!!res.paired);
-      if (status) status.textContent = (srvState.say || '🏎 субстрат едет') +
+      let extra = '';
+      const tttPanel = document.getElementById('ttt-panel');
+      if (res.mode === 'ttt') {
+        const s = res.stats || {};
+        extra = ` · побед X:${s.win || 0} · O:${s.lose || 0} · ничьих:${s.draw || 0} · ходов:${s.legal || 0}` + (s.last ? ' · ' + s.last : '');
+        if (tttPanel) {
+          tttPanel.hidden = false;
+          const cells = res.cells || [];
+          tttPanel.querySelectorAll('.ttt-cell').forEach((btn) => {
+            const c = cells[Number(btn.dataset.cell)] || 0;
+            btn.textContent = c === 1 ? '✕' : (c === 2 ? '◯' : '');
+            btn.disabled = !res.human || c !== 0 || res.turn !== 2;
+          });
+          const info = document.getElementById('ttt-info');
+          if (info) info.textContent = res.human ? (res.turn === 2 ? 'Твой ход (◯): кликни свободную клетку' : 'Ход Baddle (✕) — смотрит глазом…') : 'Авто-игра: Baddle (✕) против бота (◯)';
+        }
+      } else {
+        if (tttPanel) tttPanel.hidden = true;
+        if (res.mode === 'dot' && res.stats) {
+          extra = ` · ${res.stats.phase || ''} · приездов: ${res.stats.arrivals || 0} · ударов: ${res.stats.blows || 0}`;
+        } else if (res.mode === 'mini_city' && res.stats) {
+          extra = ` · ход ${res.stats.speed || 0} м/с · проехал ${(res.stats.dist || 0).toFixed(1)} м · ${res.stats.on_road ? 'на дороге' : 'вне дороги'} · касаний: ${res.stats.hits || 0}`;
+        }
+      }
+      if (status) status.textContent = (srvState.say || '🏎 субстрат едет') + extra +
         (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
     } catch (e) { /* keep polling */ }
   }, 500);
@@ -266,10 +183,34 @@ setInterval(async () => {
 //    «запись» кнопкой, а камера с видео жили в ДРУГОЙ вкладке — то есть один и тот же вход был
 //    разложен по четырём разным местам в двух формах. Вход один; это способы его подать.
 const SOURCES = {
-  'src-camera':    { body: { source: 'camera' },                      say: 'живая стереопара' },
+  'src-mini-city': { body: { source: 'mini_city' },                    say: 'мини-город (без CARLA)' },
+  'src-ttt':       { body: { source: 'ttt', human: false },            say: 'крестики-нолики (авто)' },
+  'src-ttt-human': { body: { source: 'ttt', human: true },             say: 'игра с Baddle (ты — ◯)' },
+  'src-dot':       { body: { source: 'dot' },                          say: 'точка (рука)' },
+  'src-camera':    { body: { source: 'camera' },                       say: 'живая стереопара' },
   'src-carla':     { body: {},                                         say: 'CARLA' },
-  'src-record':    { body: { source: 'record' },                      say: 'запись' },
 };
+document.querySelectorAll('.ttt-cell').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/sim/ttt/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cell: Number(btn.dataset.cell) }),
+      });
+    } catch (e) {}
+  });
+});
+const tttResetBtn = document.getElementById('ttt-reset');
+if (tttResetBtn) {
+  tttResetBtn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/sim/ttt/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reset: true }),
+      });
+    } catch (e) {}
+  });
+}
 Object.keys(SOURCES).forEach((id) => {
   const b = document.getElementById(id);
   if (!b) return;
@@ -293,86 +234,7 @@ async function startSource(id) {
 }
 
 
-// ── Push-to-talk — speak WORDS to baddle (vosk transcribes → grounded reply) ──
-//
-// The mic button (🎙) feeds the substrate raw audio (timbre/resonance, continuous).
-// This (🗣) is a SPOKEN TURN: hold, say a phrase, release → the whole utterance goes
-// to /api/voice/listen, which decodes the words (vosk, the word-teacher), reads the
-// speaker's voice-identity, and replies through the SAME grounded path typed text
-// takes — then the reply is spoken back (Piper). Captures raw PCM via Web Audio so
-// the backend gets a clean utterance (not the downsampled resonance stream).
-const talkState = { ctx: null, stream: null, node: null, src: null, chunks: [], recording: false };
-
-async function startTalk() {
-  if (talkState.recording) return;
-  const btn = document.getElementById('talk-toggle');
-  try {
-    talkState.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
-    });
-    const Ctor = window.AudioContext || window.webkitAudioContext;
-    talkState.ctx = new Ctor();
-    talkState.src = talkState.ctx.createMediaStreamSource(talkState.stream);
-    talkState.node = talkState.ctx.createScriptProcessor(4096, 1, 1);
-    talkState.chunks = [];
-    talkState.node.onaudioprocess = (e) => {
-      talkState.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-    };
-    talkState.src.connect(talkState.node);
-    talkState.node.connect(talkState.ctx.destination);
-    talkState.recording = true;
-    if (btn) { btn.classList.add('is-recording'); btn.title = 'Слушаю… отпусти, когда скажешь'; }
-  } catch (e) {
-    if (btn) { btn.classList.add('is-error'); btn.title = 'Ошибка микрофона: ' + e.message; }
-    console.error('talk start failed', e);
-  }
-}
-
-async function stopTalk() {
-  if (!talkState.recording) return;
-  talkState.recording = false;
-  const btn = document.getElementById('talk-toggle');
-  const sr = talkState.ctx ? talkState.ctx.sampleRate : 48000;
-  try { talkState.node && talkState.node.disconnect(); } catch (e) {}
-  try { talkState.src && talkState.src.disconnect(); } catch (e) {}
-  try { talkState.stream && talkState.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
-  try { talkState.ctx && talkState.ctx.close(); } catch (e) {}
-  if (btn) { btn.classList.remove('is-recording'); btn.title = 'Говорить с baddle — нажми и держи, скажи фразу, отпусти'; }
-  // Assemble the captured PCM.
-  const len = talkState.chunks.reduce((a, c) => a + c.length, 0);
-  if (len < sr * 0.25) { talkState.chunks = []; return; }   // too short — a click, not speech
-  const buf = new Float32Array(len);
-  let off = 0;
-  for (const c of talkState.chunks) { buf.set(c, off); off += c.length; }
-  talkState.chunks = [];
-  if (btn) btn.classList.add('is-thinking');
-  try {
-    const r = await fetch('/api/voice/listen', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ waveform: Array.from(buf), sr }),
-    });
-    const d = await r.json();
-    if (d && d.reply) {
-      if (typeof loadChatThread === 'function') loadChatThread();
-      if (typeof playSubstrateVoice === 'function') playSubstrateVoice(d.reply);
-    }
-  } catch (e) {
-    console.error('talk send failed', e);
-  } finally {
-    if (btn) btn.classList.remove('is-thinking');
-  }
-}
-
-const talkBtn = document.getElementById('talk-toggle');
-if (talkBtn) {
-  // Press-and-hold (mouse + touch). Release anywhere ends the turn.
-  talkBtn.addEventListener('mousedown', (e) => { e.preventDefault(); startTalk(); });
-  document.addEventListener('mouseup', () => { if (talkState.recording) stopTalk(); });
-  talkBtn.addEventListener('touchstart', (e) => { e.preventDefault(); startTalk(); }, { passive: false });
-  talkBtn.addEventListener('touchend', (e) => { e.preventDefault(); stopTalk(); }, { passive: false });
-}
-
-// ── SSE event bus — the substrate pushes events (thought, chunk_named, …); subscribers handle
+// ── SSE event bus — the substrate pushes events (thought); subscribers handle
 // each kind via eventBus.on(kind, fn). Auto-reconnects через browser EventSource retry hint от server.
 
 const eventBus = {
@@ -475,9 +337,9 @@ function fb2ToParagraphs(xmlStr) {
   return paras;
 }
 
-// Markdown → paragraphs for self-ingest. Light strip: drop fence markers (keep the
+// Markdown → paragraphs (.md books). Light strip: drop fence markers (keep the
 // equations inside), peel heading / list / quote markers, inline code, link URLs —
-// the substrate ingests the PROSE of its own physics, not the markup.
+// the substrate ingests the PROSE, not the markup.
 function mdToParagraphs(raw) {
   return raw
     .replace(/^```.*$/gm, '')                    // code-fence markers (content kept)
@@ -503,14 +365,13 @@ function mdToParagraphs(raw) {
 }
 
 // Load a book file → parse → LIVE it through the wave straight away, in batches —
-// no textarea middleman. .fb2 = FictionBook XML; .txt = paragraphs split on blank
-// lines. source label = the filename (stem). Progress shown in #book-status.
-async function feedBookFile(file, opts = {}) {
+// no textarea middleman. .fb2 = FictionBook XML; .md = its prose (mdToParagraphs); .txt = paragraphs
+// split on blank lines. source label = the typed label, else the filename (stem). Progress shown in #book-status.
+async function feedBookFile(file) {
   const statusEl = document.getElementById('book-status');
   const sourceEl = document.getElementById('book-source');
   const stem = file.name.replace(/\.[^/.]+$/, '').trim() || 'book';
-  const source = opts.sourcePrefix ? opts.sourcePrefix + stem
-    : ((sourceEl?.value || '').trim() || stem);
+  const source = (sourceEl?.value || '').trim() || stem;
   if (statusEl) statusEl.textContent = `↓ читаю ${file.name}…`;
   let paras;
   try {
@@ -553,26 +414,8 @@ const bookFileInput = document.getElementById('book-file');
 if (bookFileBtn && bookFileInput) {
   bookFileBtn.addEventListener('click', () => bookFileInput.click());
   bookFileInput.addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (file) await feedBookFile(file);
-    bookFileInput.value = '';  // reset so the same file can be re-loaded
-  });
-}
-
-// Self-ingest — feed the substrate its OWN physics docs (.md); the source is prefixed `self:`.
-const selfIngestBtn = document.getElementById('self-ingest-btn');
-const selfIngestInput = document.getElementById('self-ingest-file');
-if (selfIngestBtn && selfIngestInput) {
-  selfIngestBtn.addEventListener('click', () => selfIngestInput.click());
-  selfIngestInput.addEventListener('change', async (e) => {
-    const files = Array.from(e.target.files || []);
-    const statusEl = document.getElementById('book-status');
-    for (let i = 0; i < files.length; i++) {
-      if (statusEl) statusEl.textContent = `🧠 self-ingest: ${files[i].name}…`;
-      await feedBookFile(files[i], {sourcePrefix: 'self:'});
-    }
-    if (statusEl && files.length) statusEl.textContent = '✓ self-ingest готово — прожито как self_physics';
-    selfIngestInput.value = '';  // reset so the same files can be re-loaded
+    for (const file of Array.from(e.target.files || [])) await feedBookFile(file);   // по очереди, книга за книгой
+    bookFileInput.value = '';  // reset so the same files can be re-loaded
   });
 }
 

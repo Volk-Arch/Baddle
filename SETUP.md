@@ -2,12 +2,12 @@
 
 ## Требования
 
-- Python 3.10+
-- OpenAI-совместимый LLM endpoint (локальный или удалённый)
+- Python 3.10+ (проверено на Python 3.14 + PyTorch CUDA)
+- Рекомендуется GPU с ≥ 8 ГБ VRAM (на 16 ГБ VRAM WaveCore 10D `16 384 × 96` занимает ~1.4 ГБ рядом с локальной Qwen3-8B ~5 ГБ)
+- `ffmpeg` в `PATH` — нужен для декодирования MP3/потоков **Радио** (`world/radio.py`) и сборки демо-видео
+- Опционально: OpenAI-совместимый LLM endpoint (LM Studio, llama-server, Ollama, OpenAI и т.д.) — нужен для режима `speech_mode = "llm"`; в режимах `"phonemes"` (0-текстовые фонемы `MC_ph`) и `"wave"` (обратная кохлея `M_aud`) Baddle работает **без LLM**.
 
-Baddle сам не загружает модели — вся генерация через API. Это делает установку
-тривиальной и позволяет использовать любой endpoint: LM Studio, llama-server,
-Ollama, OpenAI, Groq, Together и т.д.
+Baddle сам не загружает веса LLM — вся литературная генерация идёт через HTTP API. При первом запуске автоматически подхватывается готовый начитанный мозг `data/v2/baddle.baddle` (если присутствует), либо создаётся чистый `16 384 × 96` 10D квазикристалл.
 
 ---
 
@@ -16,12 +16,6 @@ Ollama, OpenAI, Groq, Together и т.д.
 ```bash
 git clone https://github.com/Volk-Arch/Baddle
 cd Baddle
-python setup.py        # установит flask + numpy
-```
-
-Или вручную:
-
-```bash
 pip install -r requirements.txt
 ```
 
@@ -36,9 +30,9 @@ pip install -r requirements.txt
 3. Во вкладке **Local Server** нажми **Start Server**. URL обычно `http://localhost:1234`
 4. Запусти Baddle, зайди в **Settings** и укажи:
    - `api_url`: `http://localhost:1234`
-   - `api_model`: имя чат-модели из LM Studio (например `qwen/qwen3-8b`)
+   - `model`: имя чат-модели из LM Studio (например `qwen/qwen3-8b`)
 5. Рот — piper: положи `piper.exe` и один голос `*.onnx` в `%LOCALAPPDATA%/baddle_piper`
-   (`piper/piper.exe` ⊕ `voices/ru_RU-irina-medium.onnx`; см. `process/piper_voice.py`). Без рта
+   (`piper/piper.exe` ⊕ `voices/ru_RU-irina-medium.onnx`; см. `speech/mouth.py`). Без рта
    субстрат не читает слов (рот учит ухо их звуку) и не говорит.
 
 ### Альтернативные endpoints
@@ -64,7 +58,7 @@ pip install -r requirements.txt
 | Qwen3-14B | ~9 GB | не тестирована | Если хватает VRAM |
 | Llama-3.1-8B | ~5 GB | не тестирована | Альтернатива Qwen |
 
-> **Рекомендация:** Qwen3-8B (Q4_K_M). Протестирована, работает стабильно с циклом generate→merge→elaborate→doubt.
+> **Рекомендация:** Qwen3-8B (Q4_K_M). Протестирована, работает стабильно.
 
 ---
 
@@ -75,37 +69,23 @@ python run.py                 # веб-интерфейс на http://localhost:
 python run.py --port 8080     # другой порт
 ```
 
-Браузер откроется автоматически.
-
 Как использовать → [README](README.md)
 
 ---
 
 ## Структура проекта
 
-```
-baddle/
-├── run.py               # точка входа (Flask app из api.app)
-├── requirements.txt     # зависимости
-├── api/                 # HTTP-слой: app.py + routes/ (чат, сенсоры, память) ⊕ Runtime
-├── core/                # S1-субстрат: волна, химия, belief_core, phase_memory,
-│                        #   suppression_posterior, felt_sense…
-├── process/             # разговор, рот (llm_gateway), слух, ночь, миры (CARLA, запись)
-├── memory/              # символьный неокортекс (graph.py)
-├── adapters/            # глаз, стоячее поле, вещи и места, улитка, текст → фазы
-├── scripts/             # пробы — каждая с вопросом и баром (docs/probes.md)
-├── data/                # 🔒 gitignored — бандл (душа, граф, органы чувств, тело)
-└── docs/                # документация
-```
+Пакет — раздел карты мозга, файл — орган: строение — [docs/README.md](docs/README.md), «Строение». В корне: `run.py` —
+точка входа (Flask app из `api.app`), `requirements.txt` — зависимости, `scripts/` — приборы, каждый с вопросом и баром
+(`docs/probes.md`), `docs/` — документация, `data/` — 🔒 gitignored связка (душа, органы, тело).
 
-**При первом запуске** `data/` создаётся автоматически; runtime-состояние субстрата
-(душа, граф, органы) пишется туда и в git не попадает.
+**При первом запуске** `data/` создаётся автоматически; связка субстрата пишется туда и в git не попадает.
 
 ---
 
 ## Устранение проблем
 
-**"API not configured"** — открой Settings в UI, заполни api_url и api_model, сохрани.
+**"API not configured"** — открой Settings в UI, заполни api_url и model, сохрани.
 
 **"Connection refused"** — проверь что LM Studio запущен и сервер включён
 (Local Server → Start).

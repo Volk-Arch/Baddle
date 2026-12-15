@@ -1,0 +1,244 @@
+"""Взгляд — верхние бугорки: одно поле карты (`Gaze.u`), держимая цель (`held`), прошлый взгляд (`eye`) и слой торможения
+возврата (`ior`). Миг взгляда две половины: куда глаз смотрит сейчас (`now`: навстречу голове — VOR — или туда, куда
+разрядилось поле) и куда смотреть дальше (`next`: побуждение ⊕ разрыв ⊕ покой входят в поле карты, оно оседает за миг и
+разряжается, когда клетка накопления перешла порог). ВАЖНОЕ — то, что держит мысль, и то, где продолжение порвалось: сверху
+место ПРЕДСКАЗЫВАЕТ раскладку (`PlaceFloor.mismatch`), мысль даёт ШАБЛОН — усиление кандидатов по их виду (`template`), открытость
+пути зовёт одним профилем лучей (`path_rest`), акт держит свою цель (`Acts.wanted`), копия своего акта гасит свой разрыв
+(`Acts.mine`). Всё это взгляду ДАНО домом (`house/moment`): сам он читает лишь снимок мига. Взгляд держит саму цель; глаз —
+её зажатый носитель в орбите: за орбитой глаз ждёт у упора, цель доносит голова (Guitton & Volle 1987). Тело идёт за
+головой, голова — за взглядом (цепь звеньев, `body.acts`)."""
+from __future__ import annotations
+
+import numpy as np
+
+from house.laws import out_of_ordinary
+
+
+#: таяние торможения возврата, с мира — названо биологией: IOR сходит за ~3 с (Posner & Cohen 1984; Klein 2000;
+#: Samuel & Kat 2003)
+IOR_TAU_S = 1.0
+
+
+def _spot(eye) -> np.ndarray:
+    """Пятно клетки карты по кольцам, рад: шириной своей клетки, не уже фовеи."""
+    return np.maximum(float(eye.thf), np.diff(np.asarray(eye.edge, dtype=float)))
+
+
+def saccade_field(sight, field, mem=None) -> tuple:
+    """→ (блуждание, разрыв), (RINGS, SPOKES). Блуждание — энергия формы у фовеи ⊕ остаток против памяти места (`mem`),
+    долями средних по видимым клеткам. Разрыв — остаток поля сверх обычного этого шага (медиана ⊕ два робастных разброса),
+    долей среднего — делительная нормировка: на ходу вспышка тонет в течении мира (Rensink, O'Regan & Clark 1997); свой
+    канал: держимое им не держится, тяги покоя с ним не растут."""
+    z = np.asarray(sight.z)
+    seen = np.asarray(sight.seen, dtype=bool)
+    zz = np.abs(z).sum(axis=2)
+    # форма зовёт лишь у фовеи: E₂/(E₂ + e), как чистота цвета (Lennie, Haake & Williams 1991); периферия — переменой
+    from vision.eye import default_eye
+    thf = float(default_eye().thf)
+    form = zz * (thf / (thf + np.asarray(sight.ecc, dtype=float)))[:, None]
+    # форма — долей своего среднего, остаток памяти — долей энергии, в которой его мерили
+    e = float(form[seen].mean()) if seen.any() else 0.0
+    er = float(zz[seen].mean()) if seen.any() else 0.0
+    if e <= 1e-12:
+        return np.zeros_like(zz), np.zeros_like(zz)
+    sal = np.where(seen, form / e, 0.0)                             # невидимое не манит
+    col_a = np.abs(field.coarse_col())                              # цвет-оппонентность (Itti & Koch 2001): объект на сером фоне
+    col_a = np.where(np.isfinite(col_a) & seen, col_a, 0.0)
+    cm = float(col_a[seen].mean()) if seen.any() else 0.0
+    if cm > 1e-6:
+        sal = sal + np.where(seen, col_a / cm, 0.0)
+    if mem is not None:
+        sal = sal + np.where(seen, mem / er, 0.0)
+    r = np.where(seen, field.residual(), 0.0)
+    v = r[seen]
+    m = float(v.mean())
+    return sal, (np.clip(r - out_of_ordinary(v), 0.0, None) / m if m > 1e-12 else np.zeros_like(r))
+
+
+def path_rest(sight, reading, going, ahead: float, width) -> np.ndarray:
+    """ПУТЬ ЗОВЁТ ВЗГЛЯД ОДНИМ ПРОФИЛЕМ (поле безопасного хода — Gibson & Crooks 1938; смотрят туда, куда идут — Wilkie &
+    Wann 2003, Lappi 2014): открытость лучей хода (`rays` · `opened` показания пути — стоящее ⊕ края в их прожитом смысле;
+    лишь видимые лучи) зовёт сверх обычного видимых лучей, а луч, по которому тело идёт (`way`), — ещё темпом (`going`,
+    `Acts.going`) × своей открытостью, профилем фовеи вокруг хода (гаусс в полфовеи). Каждая клетка карты читает профиль в
+    своём поле — шириной `width` (не уже фовеи, как пятно клетки карты) наибольшим откликом (Riesenhuber & Poggio 1999; Lampl
+    и др. 2004), на высоте покоя глаза; раздельные просветы разводит поле карты (`Gaze.next`), не разрез пути. `ahead` —
+    куда идёт тело в голове, рад (`Head.feel`): луч хода t лежит в голове на t + `ahead`. Тела нет (`going` None) или путь
+    не прочитан — не зовёт. → (RINGS, SPOKES) в доле открытого."""
+    from vision.eye import EYE_REST_DEG, cell_dirs, default_eye
+    cx, cy = cell_dirs(np.asarray(sight.ecc, dtype=float), np.asarray(sight.alpha, dtype=float), sight.gaze)
+    if going is None or reading is None or reading["rays"] is None:
+        return np.zeros_like(cx)
+    r, o, way = np.asarray(reading["rays"], dtype=float), np.asarray(reading["opened"], dtype=float), float(reading["way"])
+    half = 0.5 * float(default_eye().thf)
+    p = np.clip(o - float(o.mean()), 0.0, None) + float(going) * o * np.exp(-(r - way) ** 2 / (2.0 * half * half))
+    a = np.remainder(cx - float(ahead) + np.pi, 2.0 * np.pi) - np.pi                 # клетка в системе хода
+    s = np.broadcast_to(np.asarray(width, dtype=float), cx.shape)
+    h = (p[None, None, :] * np.exp(-(a[..., None] - r[None, None, :]) ** 2 / (2.0 * s[..., None] ** 2))).max(axis=-1)
+    return h * np.exp(-(cy + np.radians(EYE_REST_DEG)) ** 2 / (2.0 * s * s))
+
+
+class Gaze:
+    """Состояние взгляда: держимая цель (`held`), прошлый взгляд (`eye`), поле карты (`u`), слой торможения возврата
+    (`ior`)."""
+
+    def __init__(self):
+        self.held = None                 # держимая цель, рад, система головы (за орбитой — дальше глаза); None — не держит
+        self.eye = None                  # рад, система головы; None — ещё не смотрел
+        self.jump = 0.0                  # прыжок глаза на следующий миг, рад (дальше фовеи — саккада)
+        self.taken = 0.0                 # сколько вида под фовеей холст уже впитал
+        self.u = None                    # мембрана поля карты (кольца × спицы), в обычном побуждении; None — в покое
+        self.ior = None                  # слой торможения возврата на мелких клетках (кольца × спицы); None — пуст
+        self._ior_at = None              # взгляд, на котором слой лежит, рад, система головы
+        self._map = None                 # ядро поля карты ⊕ крупная клетка над каждой мелкой — раз на глаз
+
+    def now(self, turn, flip: bool) -> tuple:
+        """Куда глаз смотрит в этот миг → (взгляд, рад, система головы; поворот глаза за миг; саккада ли). Держимая цель —
+        навстречу голове (VOR: `turn` — её поворот за шаг, рад); держать нечего — глаз стоит (сначала — в покое
+        `EYE_REST_DEG`); голова обернулась или вернулась (`flip`) — взгляд заново, поле карты в покое. Глаз — зажатый носитель
+        цели в орбите (`EYE_ORBIT_DEG`: тела, не кадра): за орбитой глаз ждёт у упора, цель доносит голова — медленная часть
+        сдвига взгляда головой (Guitton & Volle 1987; Freedman & Sparks 1997), и VOR возвращает глаз внутрь. Саккада — прыжок
+        глаза за фовею: вид сменился (копия команды — тем, кто учится видом)."""
+        from vision.eye import EYE_ORBIT_DEG, EYE_REST_DEG, default_eye
+        orb = float(np.radians(EYE_ORBIT_DEG))
+        rest = (0.0, -float(np.radians(EYE_REST_DEG)))
+        if flip:
+            self.held, self.u, self.taken = None, None, 0.0
+        if self.held is not None:
+            self.held = (self.held[0] - float(turn[0]), self.held[1] - float(turn[1]))     # глаз навстречу голове
+        g = self.held if self.held is not None else rest if flip or self.eye is None else self.eye
+        jump, self.jump = float(self.jump), 0.0
+        c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))   # глаз — у цели или у упора
+        prev = self.eye
+        eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
+        saccade = prev is None or jump > float(default_eye().thf) or bool(flip)
+        self.eye = c
+        return self.eye, eye, saccade
+
+    def _geometry(self) -> tuple:
+        """Геометрия карты, от взгляда не зависит → (K — связь клеток: пятно шириной своей клетки, не уже фовеи,
+        `exp(−d²/2σᵢσⱼ)` — в пятне клетки сотрудничают, дальше соперничают (`1 − K`); крупная клетка над каждой мелкой)."""
+        if self._map is None:
+            from vision.eye import cell_dirs, default_eye, parent_cells, parvo_eye
+            eye, pe = default_eye(), parvo_eye()
+            x, y = (a.ravel() for a in cell_dirs(eye.ecc_of(), eye.alpha))
+            s = np.broadcast_to(_spot(eye)[:, None], (eye.rings, eye.spokes)).ravel()
+            K = np.exp(-((x[:, None] - x[None, :]) ** 2 + (y[:, None] - y[None, :]) ** 2) / (2.0 * s[:, None] * s[None, :]))
+            self._map = (K, parent_cells(eye, pe).ravel())
+        return self._map
+
+    def _inhibition(self, fld, sight, dt: float) -> np.ndarray:
+        """ТОРМОЖЕНИЕ ВОЗВРАТА — один тающий слой карты приоритета (Bisley & Goldberg 2010; Klein 2000), на мелких клетках:
+        его везёт стоячее поле — клетка берёт то, что держала клетка, откуда пришло её содержимое (`InnerEye.shift_at`:
+        поворот ⊕ ход от фокуса; через саккаду — переназначение, Duhamel, Colby & Goldberg 1992), — и он тает необъяснённым
+        (что поле не объяснило, того карта не помнит). Под фовеей растёт шунтирующим законом τ·İ = −I + D·(1 − I) (D = 1 под
+        фовеей; Grossberg 1973): осматриваемое тормозится к половине — это и есть усталость фиксации, — оставленное тает с τ
+        `IOR_TAU_S` (`dt` — шаг мира, с). Мелкие клетки — затем, что метка шириной фовеи в периферии крупных падает между их
+        центрами (⊗ метка полем на клетках головы). → (RINGS, SPOKES) доля торможения крупной клетки — среднее мелких под ней."""
+        from vision.eye import cell_dirs, cell_of, default_eye, parvo_eye
+        pe, eye = parvo_eye(), default_eye()
+        fe = np.asarray(pe.ecc_of(), dtype=float)
+        g = (float(sight.gaze[0]), float(sight.gaze[1]))
+        fx, fy = cell_dirs(fe, pe.alpha, g)
+        ior = np.zeros(fx.shape)
+        par = self._geometry()[1]                                        # крупная клетка над мелкой
+        if self.ior is not None:
+            cx, cy = cell_dirs(np.asarray(fld.ecc), np.asarray(fld.alpha), g)
+            sh = fld.shift_at(np.stack([cx.ravel(), cy.ravel()], axis=1))[par]   # поле везёт крупную клетку целиком
+            r, k, inside = cell_of(pe, fx.ravel() - sh[:, 0] - self._ior_at[0], fy.ravel() - sh[:, 1] - self._ior_at[1])
+            ior = np.where(inside, self.ior[r, k], 0.0).reshape(fx.shape)   # откуда пришло содержимое клетки
+        ior = ior * (1.0 - np.asarray(fld.unexplained, dtype=float).ravel()[par].reshape(fx.shape))
+        D = (fe <= float(eye.thf)).astype(float)[:, None]
+        top = D / (1.0 + D)
+        self.ior = top + (ior - top) * np.exp(-(1.0 + D) * max(0.0, float(dt)) / IOR_TAU_S)
+        self._ior_at = g
+        n = eye.rings * eye.spokes
+        share = np.bincount(par, weights=self.ior.ravel(), minlength=n) / np.maximum(np.bincount(par, minlength=n), 1)
+        return share.reshape(eye.rings, eye.spokes)
+
+    def next(self, m, mem, template, reading, going, wanted, mine, own, dt) -> None:
+        """Куда смотреть дальше — ОДНО ПОЛЕ КАРТЫ каждый миг (нейронное поле — Amari 1977; верхние бугорки — Trappenberg,
+        Dorris, Munoz & Klein 2001): мембрана клетки за миг `MOMENT_S` оседает к своему входу за вычетом торможения
+        активности вне своего пятна (`_geometry`; одно пятно активности тормозит единицей). Вход — побуждение сверх обычного
+        поля (обычное — порог разряда): блуждание (`saccade_field` ⊕ расхождение с местом, которое ждётся, `mem`), разрыв
+        (без того, что предсказала копия своего акта, `mine`), покой — путь одним профилем (`path_rest`: `going` — темп, None —
+        тела нет; `reading` — показание пути) ⊕ акт (`wanted` — его целевая волна), в мере самого заметного; побуждение и
+        разрыв гасит слой торможения возврата (`_inhibition`); за вычетом цены ХОДА — насколько держать глаз там напряжённее,
+        чем там, где он сейчас: разность потенциальной энергии пружины орбиты (Robinson 1964; звено у базы даром — Игорь 09-28),
+        с шеей (`own["neck"]`) — всей цепи: прямо даром, а ход назад к прямому напряжение снимает (возвратная саккада, пила
+        водителя — Lappi & Lehtonen 2013). ЗОНА ФИКСАЦИИ — бугор на держимой цели: фовея у цели ⊕ клетка, что цель вмещает; её держит
+        лишь невзятое полем (`taken`; разрыв не держит) — взятый вид глаз отпускает, — и она тормозит клетки накопления.
+        Держимая цель едет со сдвигом куска под фовеей (`InnerEye.held_shift`); не покрывает видимого — держать нечем.
+        МЫСЛЬ ЗОВЁТ ШАБЛОНОМ: клеткам, что могут разрядиться, `template(коды вида у них с поля)` даёт усиление 0…1 (внимание к
+        признаку — Treue & Martinez-Trujillo 1999; Desimone & Duncan 1995); мысль вещи не держит (`template` None) — поле не
+        смещено, виды кандидатов не читаются. САККАДА — когда клетка накопления (вне зоны)
+        перешла порог; глаз прыгает в популяционный вектор её бугра (Lee, Rohrer & Sparks 1988), разряд тратит поле."""
+        from body.self_motion import EYE_RANGE, HEAD_REACH
+        from house.laws import MOMENT_S
+        from vision.eye import EYE_ORBIT_DEG, VIEW_PARTS, cell_dirs, cell_of, default_eye, view_at
+        fld, sight = m["field"], m["sight"]
+        eye = default_eye()
+        g0 = (float(sight.gaze[0]), float(sight.gaze[1]))                    # где глаз
+        cx, cy = cell_dirs(sight.ecc, sight.alpha, sight.gaze)
+        seen = np.asarray(sight.seen, dtype=bool)
+        free = 1.0 - self._inhibition(fld, sight, own["step_s"])
+        zone = None
+        if self.held is not None:
+            # слежение: цель едет с куском под фовеей; держимое — что сетчатка у цели покрывает: фовея у цели ⊕ клетка, чьё
+            #   поле цель вмещает (за орбитой фовея глаза до цели не достаёт); на пути едет с дорогой, назад — саккадой: пила
+            #   водителя (Lappi & Lehtonen 2013; Authié & Mestre 2011)
+            s, turn = fld.held_shift(), own["turn"]
+            d0 = (float(self.held[0] + s[0] + turn[0]), float(self.held[1] + s[1] + turn[1]))
+            r, k, inside = cell_of(eye, d0[0] - g0[0], d0[1] - g0[1])
+            zone = np.hypot(cx - d0[0], cy - d0[1]) <= float(eye.thf)
+            zone[r, k] |= bool(inside)
+            zone &= seen
+            self.held, zone = (d0, zone) if zone.any() else (None, None)
+        prio, broke = saccade_field(sight, fld, mem)
+        if mine is not None:
+            K = np.sqrt(self._geometry()[0])
+            own_spot = (K * mine.ravel()[None, :]).max(axis=1).reshape(mine.shape)
+            prio = prio * (1.0 - own_spot)
+            broke = broke * (1.0 - own_spot)                   # копия своего акта гасит пятно своей вещи (Sommer & Wurtz 2006)
+        a = prio > 0.0                                         # видящие клетки — нейроны карты
+        if not a.any():
+            self.u = None
+            return
+        ordinary = float((prio + broke)[a].mean())             # обычное побуждение поля — порог разряда
+        width = _spot(eye)[:, None]                            # пятно клетки
+        top = float(prio.max())
+        rest = top * path_rest(sight, reading, going, own["ahead"], width)
+        if wanted is not None and float(wanted.max()) > 0.0:
+            rest = rest + top * wanted / float(wanted.max()) * free
+        def tension(ax, ay):                                   # держать глаз там: пружина орбиты (с шеей — всей цепи)
+            return ((ax / EYE_RANGE) ** 2 + (ay / EYE_RANGE) ** 2 if own["neck"] is None else
+                    (ax + float(own["neck"])) ** 2 / (EYE_RANGE ** 2 + HEAD_REACH ** 2) + (ay / EYE_RANGE) ** 2)
+        cost = tension(cx, cy) - tension(g0[0], g0[1])          # цена хода — разность напряжений
+        drive = prio + broke
+        if zone is not None:
+            # взятое — сколько вида под фовеей холст уже впитал (впитывание во времени, `InnerEye._surface`): новое держит
+            #   глаз ~τ, знакомое отпускает скорее; свой скачок не впитывается — магно гасит его копия
+            self.taken = 1.0 - float(fld.unabsorbed)
+            drive = np.where(zone, prio * (1.0 - self.taken), drive)
+        gain = np.ones_like(prio)
+        can = a & (drive * free + rest > ordinary * (1.0 + cost))           # клетки, что могут разрядиться
+        if template is not None and can.any():
+            codes = view_at(sight, np.stack([cx[can], cy[can]], axis=1), None, fld, VIEW_PARTS)   # узнают с поля, как вещь
+            gain[can] = np.clip(np.asarray(template(codes), dtype=float), 0.0, 1.0)
+        x = np.where(a, (drive * gain * free + rest) / ordinary - cost - 1.0, -1.0)
+        # поле после разряда: клетки накопления — в покое, клетки фиксации — у своего входа (фиксация тонична — Munoz &
+        #   Wurtz 1993)
+        u = self.u if self.u is not None else np.where(zone, x, -1.0) if zone is not None else np.full_like(x, -1.0)
+        K = self._geometry()[0]
+        n = K @ a.ravel().astype(float)
+        f = np.where(a.ravel(), np.clip(u.ravel(), 0.0, None) / np.maximum(n, 1.0), 0.0)   # активность в пятнах
+        inh = (f.sum() - K @ f).reshape(x.shape)
+        u = np.where(a, u + min(1.0, float(dt) / float(MOMENT_S)) * (x - inh - u), -1.0)
+        build = np.clip(u, 0.0, None) * (a if zone is None else a & ~zone)
+        if not build.sum() > 0.0:
+            self.u = u
+            return
+        target = (float((build * cx).sum() / build.sum()), float((build * cy).sum() / build.sum()))
+        # прыжок — глаза, от того, где глаз, до того, куда он встанет (за орбитой — до упора; цель доносит голова)
+        orb = float(np.radians(EYE_ORBIT_DEG))
+        self.jump = float(np.hypot(float(np.clip(target[0], -orb, orb)) - g0[0], float(np.clip(target[1], -orb, orb)) - g0[1]))
+        self.held, self.taken, self.u = target, 0.0, None                   # разряд тратит поле

@@ -80,14 +80,14 @@ print("\n" + ("✓ RECTIFIED — epipolars horizontal, SGBM unblocked" if good
              else "✗ still off — inspect correspondence / poses"))
 print("saved rectify.npz")
 
-# a GOOD fit goes live: process/stereo_calib.npz is what StereoCamera.law reads (fov from KL, baseline from T) —
+# a GOOD fit goes live: world/stereo_calib.npz is what StereoCamera.law reads (fov from KL, baseline from T) —
 # the arc ends here (the manual «copy it over» step used to be the gap between a fit and a
 # working eye). A bad fit must NOT overwrite a working one.
 if good:
     live = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                        "process", "stereo_calib.npz")
+                        "world", "stereo_calib.npz")
     np.savez(live, KL=KL, DL=DL, KR=KR, DR=DR, R=R, T=T,
              imsize=np.array(imsize), swap_eyes=True, alpha=0.0)
     print(f"saved LIVE {live}")
 else:
-    print("live process/stereo_calib.npz kept as-is (fit not good enough)")
+    print("live world/stereo_calib.npz kept as-is (fit not good enough)")

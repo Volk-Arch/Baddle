@@ -1,13 +1,8 @@
 # IDE / venv / build
 .idea/
 .venv/
-.venv-carla/
 .claude/
-models/
-llama-server/
 __pycache__/
-Article/
-book/
 *.pyc
 *.pyo
 
@@ -15,49 +10,21 @@ book/
 # checkins, patterns, plans, legacy state_graph/embeddings/archive,
 # roles/templates (copy of ship-defaults).
 data/
+goldlab/
 
-# Per-workspace storage: graphs/<id>/graph.json + state_graph.jsonl +
-# state_embeddings.jsonl + meta.json + solved/*. graphs/* — wildcard т.к.
-# git не заглядывает внутрь ignored dir, поэтому «ignore everything except
-# .gitkeep» требует звёздочку.
-graphs/*
-!graphs/.gitkeep
-
-# Workspace index (список воркспейсов + cross_edges — user-specific)
-workspaces/*
-!workspaces/.gitkeep
-
-# Accidental subprocess wrote here once — runtime data, not source
-src/graphs/
-tools/wave_experiments/*.png
-scripts/*.png
+# Probe output beside the scripts — not source: the tsar run's live transcript, old g2p sound clips
 scripts/g2p_wavs/
 scripts/tsar_out.md
-v1/graphs
 
 # User-supplied media (probe videos, books) — data, not source
 media/
 
 # CARLA simulator drop-in (Igor keeps the distribution here) — a world engine, not source
-CARLA/
-
 Carla2/
 .venv-carla10/
 
-# MetaDrive checkout — a world engine too, installed editable from here.
-# ⚠ The folder is `metadrive-src`, NOT `metadrive`, and that matters: a folder named `metadrive`
-# in the repo root shadows the package itself. Probes run from the root, so `import metadrive`
-# resolved to the bare checkout directory as a namespace package (`__file__` None) and everything
-# inside was invisible. From any other cwd the same import worked — which is exactly the sort of
-# thing that reads as «metadrive is broken» for a day.
-metadrive-src/
-
 # uploaded radio stations (user audio — not source)
 radio/
-scripts/_reach.json
-scripts/_reach.json.bak
 
 scratchpad/
-
-# probe run logs — scratch of a session, not source
-runs/
+demo/

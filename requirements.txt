@@ -7,45 +7,31 @@
 flask>=2.0
 numpy>=1.20
 scipy>=1.10          # wave/vision maths (uniform_filter, affine_transform, wavfile)
+threadpoolctl>=3     # host BLAS on one thread (house/device.host_threads)
 pillow>=10.0         # image encode/decode everywhere (POV frames, recall thumbs, vision)
-requests>=2.28       # HTTP client for the OpenAI-compatible LLM/embedding endpoint
 
-# ── Vision cortex — the Gabor retina + streaming vision (camera / driving sim) ─
-# torch runs the Gabor bank (adapters/phase_visual) as a batched conv2d; without
-# it the visual path is dark (text/audio substrate still runs). The CPU wheel works,
-# but the GPU one is worth having: measured on a 140-frame drive, moving the bank to
-# a 5060 Ti took the frame 178 → 105 ms (−41%).
+# ── Torch — the medium of thought (memory/core) and the eye run on it ───────
+# Without it the substrate does not run. The CPU wheel works, but the GPU one is worth
+# having: measured on a 140-frame drive, moving the Gabor bank to a 5060 Ti took the
+# frame 178 → 105 ms (−41%).
 #
 # ⚠ THIS LINE INSTALLS THE CPU WHEEL. PyPI's default torch for Windows is CPU-only, so
 # a plain `pip install -r requirements.txt` SILENTLY REPLACES a CUDA build you already
 # had — which is exactly how this repo ended up profiling its vision on the CPU with an
 # idle GPU in the box. After any dependency reinstall, re-run (match the index to your
 # card — Blackwell/50-series needs cu128 or newer):
-#     pip install --force-reinstall --index-url https://download.pytorch.org/whl/cu132 torch torchvision
+#     pip install --force-reinstall --index-url https://download.pytorch.org/whl/cu132 torch
 # Check with: python -c "import torch; print(torch.version.cuda, torch.cuda.is_available())"
-# No code change is needed either way — adapters/phase_visual._resolve_device() picks
-# cuda whenever torch reports it (BADDLE_VISION_DEVICE overrides).
+# No code change is needed either way — house/device.torch_device() picks cuda whenever torch reports it.
 torch>=2.0
-torchvision>=0.15
 
 # ── Stereo camera — physical side-by-side / dual-lens capture via Python ────
 # opencv reads the stereo camera (one wide side-by-side device → split L|R, or two
 # devices) for _disparity → depth. Optional; the sim provides synthetic stereo without it.
 opencv-python-headless>=4.8
 
-# ── Learned hearing / voice (optional) ─────────────────────────────────────
-# vosk = the STT word-teacher (process/listen_words) that decodes spoken words
-# while the cortex learns to hear them itself.
-vosk>=0.3.45
-# NOT a pip package: the intelligible VOICE (process/piper_voice) calls the standalone
-# piper.exe binary via subprocess — install it into $BADDLE_PIPER_DIR
-# (default %LOCALAPPDATA%/baddle_piper: piper/piper.exe + voices/<model>.onnx). Without
-# it the substrate has no mouth: it can neither read words (the mouth teaches the ear the
-# sound of every word) nor speak. See process/piper_voice.py and process/hearing.py.
-# text→phonemic cortical channel — text synthesised to pseudo-audio through the same
-# cochlear adapter as the mic. Needs the system espeak-ng binary too (Windows «eSpeak
-# NG»; Linux `apt install espeak-ng`). See adapters/phase_text_phonemic.py.
-phonemizer>=3.0
-
-# ── Dev / analysis scripts only (not needed at runtime) ────────────────────
-# matplotlib>=3.5    # scripts/phoneme_to_phases.py and other offline plots
+# ── Voice (the mouth) ───────────────────────────────────────────────────────
+# NOT a pip package: the mouth (speech/mouth.py) calls the standalone piper.exe binary via subprocess — install it into
+# $BADDLE_PIPER_DIR (default %LOCALAPPDATA%/baddle_piper: piper/piper.exe + voices/<model>.onnx). Without it the substrate
+# has no mouth: it can neither read words (the mouth teaches the ear the sound of every word, `hearing/ear.py`) nor
+# speak. Input is text: a word sounds to the field whole.

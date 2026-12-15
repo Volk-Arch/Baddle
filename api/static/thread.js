@@ -1,4 +1,4 @@
-// Лента разговора: реплики из /api/chat-history (набранное и услышанное) ⊕ живые голоса субстрата по SSE (осевшая мысль, названная тема).
+// Лента разговора: реплики из /api/chat-history (набранное и услышанное; осевшая мысль — реплика `settled_thought`), обновляется по SSE.
 function renderMarkdown(src) {
   let s = escapeHtml(src || '');
   s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
@@ -8,16 +8,6 @@ function renderMarkdown(src) {
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
   s = s.replace(/^\s*[-*]\s+(.+)$/gm, '<span class="md-bullet">•</span> $1');
   return s;
-}
-
-const _liveVoices = [];          // {kind, text, ts} — голоса субстрата вне реплик (не в графе)
-const _VOICE_LABEL = { thought: 'мысль', chunk_named: 'назвал' };
-
-function _tsEpoch(t) {
-  if (typeof t === 'number') return t;
-  if (!t) return 0;
-  const ms = Date.parse(String(t));
-  return isNaN(ms) ? 0 : ms / 1000;
 }
 
 function _age(ts) {
@@ -35,13 +25,8 @@ async function loadChatThread() {
     const hist = await (await fetch('/api/chat-history?limit=50')).json();
     const items = [];
     for (const m of (hist.messages || [])) {
-      items.push({ role: m.role === 'user' ? 'user' : 'baddle', text: m.text || '', ts: _tsEpoch(m.ts),
-                   label: m.role === 'user' ? (m.via === 'voice' ? 'ты · голосом' : 'ты')
-                                            : (m.via === 'settled_thought' ? 'baddle · сам' : 'baddle') });
-    }
-    for (const v of _liveVoices) {
-      if (v.kind === 'thought') continue;       // мысль уже лежит узлом графа — придёт из истории
-      items.push({ role: 'emission', text: v.text, ts: v.ts, label: _VOICE_LABEL[v.kind] || v.kind });
+      items.push({ role: m.role === 'user' ? 'user' : 'baddle', text: m.text || '', ts: m.ts,
+                   label: m.role === 'user' ? 'ты' : (m.via === 'settled_thought' ? 'baddle · сам' : 'baddle') });
     }
     items.sort((a, b) => a.ts - b.ts);
     if (!items.length) {
@@ -57,12 +42,51 @@ async function loadChatThread() {
   } catch (e) { /* idle */ }
 }
 
-eventBus.on('thought', (e) => { loadChatThread(); if (e && e.text) { try { playSubstrateVoice(e.text, { skipIfBusy: true }); } catch (_) {} } });
-eventBus.on('chunk_named', (e) => {
-  if (e && e.name) { _liveVoices.push({ kind: 'chunk_named', text: `${e.name} ← ${(e.members || []).join(', ')}`, ts: Date.now() / 1000 }); loadChatThread(); }
+eventBus.on('thought', (e) => {
+  loadChatThread();
+  if (!e) return;
+  try {
+    if (e.mode === 'phonemes') playCortexAudio('/api/voice/phoneme_thought', { skipIfBusy: true });
+    else if (e.mode === 'wave') playCortexAudio('/api/voice/wave_audio', { skipIfBusy: true });
+    else if (e.text) playSubstrateVoice(e.text, { skipIfBusy: true });
+  } catch (_) {}
 });
+
+// ── Живой 10D рентген (кристалл + внутренний образ V1 + активные сборки) ──
+async function refreshMindVisuals() {
+  if (document.visibilityState !== 'visible') return;
+  const ts = Date.now();
+  const cImg = document.getElementById('mind-crystal-img');
+  const vImg = document.getElementById('mind-imagery-img');
+  const dImg = document.getElementById('drive-imagery-stream');
+  if (typeof currentTab === 'undefined' || currentTab === 'assistant') {
+    if (cImg) cImg.src = '/api/mind/crystal.jpg?t=' + ts;
+    if (vImg) vImg.src = '/api/mind/imagery.jpg?t=' + ts;
+    try {
+      const st = await (await fetch('/api/mind/state')).json();
+      if (st && st.ok) {
+        const meta = document.getElementById('mind-meta-asm');
+        if (meta) meta.textContent = `${st.assemblies} сб. · V1: ${st.visual_traces} · сон: ${st.sleep_pressure.toFixed(2)}`;
+        const th = document.getElementById('mind-theme-text');
+        if (th) th.textContent = (st.theme && st.theme.length) ? st.theme.join(' · ') : '—';
+        const bars = document.getElementById('mind-held-bars');
+        if (bars) {
+          bars.innerHTML = (st.held || []).slice(0, 6).map((it) =>
+            `<div class="mh-row"><span class="mh-lbl">${escapeHtml(it.label)}</span>` +
+            `<div class="mh-track"><div class="mh-fill" style="width:${Math.min(100, Math.max(4, Math.round(it.val * 100)))}%"></div></div>` +
+            `<span class="mh-val">${it.val.toFixed(2)}</span></div>`
+          ).join('') || '<div class="muted" style="font-size:11px">покой — поле ждёт стимул</div>';
+        }
+      }
+    } catch (e) { /* idle */ }
+  } else if (currentTab === 'drive') {
+    if (dImg) dImg.src = '/api/mind/imagery.jpg?t=' + ts;
+  }
+}
 
 loadChatThread();
 setInterval(loadChatThread, 30000);
 refreshLlmStatus();
 refreshSaveStatus();
+refreshMindVisuals();
+setInterval(refreshMindVisuals, 1400);

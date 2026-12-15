@@ -4,13 +4,12 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from .._core import get_runtime
-from utils.swallow import swallowed
 
 bp = Blueprint("config", __name__)
 
 
 def _openai_models(api_url: str, api_key: str = "") -> tuple[list[str], str | None]:
-    """GET {api_url}/v1/models (OpenAI-совместимый). Возвращает (ids, error)."""
+    """OpenAI-совместимый `{api_url}/v1/models` → (ids, error)."""
     import json as _json
     import urllib.error
     import urllib.request
@@ -55,29 +54,39 @@ def api_config():
     rt = get_runtime()
     if request.method == "POST":
         data = request.get_json(silent=True) or {}
+        settings = {}
         if "api_url" in data:
-            rt.llm_gateway.config.api_url = str(data["api_url"])
+            settings["api_url"] = str(data["api_url"])
         if "api_key" in data:
-            rt.llm_gateway.config.api_key = str(data["api_key"])
+            settings["api_key"] = str(data["api_key"])
         if data.get("model"):
-            rt.llm_gateway.config.model = str(data["model"])
+            settings["model"] = str(data["model"])
         if "max_tokens" in data:
             try:
-                rt.llm_gateway.config.max_tokens = max(256, min(32000, int(data["max_tokens"])))
-            except (TypeError, ValueError):
-                swallowed()
-        if "name" in data and str(data.get("name") or "").strip():
-            rt.substrate.name = str(data["name"]).strip()[:40]
-        try:
-            rt.persist_runtime_config()
-        except Exception:
-            swallowed()
-    from process import piper_voice
+                settings["max_tokens"] = int(data["max_tokens"])
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({"ok": False, "error": "max_tokens: целое число"}), 400
+        name = str(data.get("name") or "").strip()
+        if name:
+            settings["name"] = name[:40]
+        if "use_text_labels" in data:
+            settings["use_text_labels"] = bool(data["use_text_labels"])
+        if "speech_mode" in data:
+            mode = str(data["speech_mode"])
+            if mode not in ("llm", "phonemes", "wave"):
+                return jsonify({"ok": False, "error": "speech_mode: llm | phonemes | wave"}), 400
+            settings["speech_mode"] = mode
+        rt.configure(settings)                  # приводит и ограничивает сам: здесь уже разобрано
+        rt.persist_runtime_config()
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
         "model": rt.llm_gateway.config.model,
         "max_tokens": int(rt.llm_gateway.config.max_tokens),
-        "voice": piper_voice.voice_name() if piper_voice.available() else "",
         "name": str(rt.substrate.name),
+        "use_text_labels": bool(rt.use_text_labels),
+        "speech_mode": str(rt.speech_mode),
+        "cortex_phonemes": len(rt.cortex.phonemes),
+        "cortex_waves": len(rt.cortex._seen_keys),
+        "labels_count": len(rt.substrate.belief_core._labels),
     })

@@ -1,0 +1,394 @@
+"""Drive loops — one substrate, one input (two eyes): FreeRun (CARLA in `world/carla_host` behind `world/drive_ring`;
+magno sampler ∥ parvo worker), ReplayRun (a record), StereoCamRun (the physical pair). A run declares itself when it starts
+(`Runtime.drive_run`): it feeds the house's doors (`Runtime.thin` · `Runtime.see`) and holds the world's clock.
+"""
+from __future__ import annotations
+
+import numpy as np
+import threading
+import time
+from house.swallow import swallowed
+
+
+# ── the POV JPEG path, encoded on request for the record and the camera runners ──
+
+def fovea_on_frame(rt, shape) -> dict:
+    """Где фовея лежит на кадре левого глаза — показу, не тракту: взгляд дома (`rt.gaze.eye`, рад в системе головы) законом
+    камеры источника (`gaze_frac`: поле ⊕ разворот левого глаза) → центр долями кадра, радиус долей меньшей стороны;
+    {} — глаз ещё не смотрел."""
+    import math
+    from vision.eye import default_eye
+    from vision.optics import eye_cams, gaze_frac, optics_of
+    g = rt.gaze.eye
+    if g is None:
+        return {}
+    optics = optics_of(rt.law)                 # глаз смотрел — закон кадра вошёл дверью
+    left = eye_cams(optics["toe_deg"])[0]
+    e = float(default_eye().thf)
+    u, v = gaze_frac(([g[0], g[0] + e], [g[1], g[1]]), shape[:2], optics["fov_deg"], left)
+    h, w = int(shape[0]), int(shape[1])
+    rad = math.hypot((u[1] - u[0]) * w, (v[1] - v[0]) * h)
+    return {"cx": round(float(u[0]), 3), "cy": round(float(v[0]), 3), "r": round(rad / min(h, w), 3)}
+
+
+def _pov_jpeg(rt, frame) -> "bytes | None":
+    """POV frame (RGB) → JPEG with the fovea ring; None on failure."""
+    if frame is None:
+        return None
+    try:
+        from world.drive_ring import _draw_pov
+        fov = fovea_on_frame(rt, frame.shape)
+        f = (float(fov["cx"]), float(fov["cy"]), float(fov["r"])) if fov else (0.0, 0.0, 0.0)
+        return _draw_pov(frame, f)
+    except Exception:
+        return None
+
+
+class _RunBase:
+    """Readout the runners share — /state, frame.jpg (one encode per new frame, on request)."""
+    ring = None
+
+    def _init_readout(self, rt) -> None:
+        self.rt = rt
+        self._torch_threads_prev = None
+        self.stop_event = threading.Event()
+        self.thread: "threading.Thread | None" = None
+        self.frames = 0                            # ⊙окно: читает `lived_judge_probe`
+        self.sim_time = 0.0
+        self.last_frame = None                     # POV, uint8 H×W×3, RGB; у FreeRun нет — кадр кодирует хост
+        self._jpeg: tuple = (-1, None)             # (кадров на кодировании, JPEG)
+        self.paired: "bool | None" = None          # None — глаз ещё не смотрел
+        self.error: "str | None" = None
+        self.error_tb: "str | None" = None         # ⊙окно: читает `lived_judge_probe`
+
+    def is_alive(self) -> bool:
+        """Прогон живёт, пока жив его поток."""
+        return self.thread is not None and self.thread.is_alive()
+
+    def jpeg_frame(self) -> "bytes | None":
+        """POV JPEG последнего кадра — кодируется по запросу и раз на новый кадр (счёт читается прежде кадра: кадр новее
+        счёта лишь закодируется ещё раз)."""
+        n = self.frames
+        frame = self.last_frame
+        if self._jpeg[0] != n:
+            self._jpeg = (n, _pov_jpeg(self.rt, frame))
+        return self._jpeg[1]
+
+    # ── one law for the record and camera loops ──
+    def _tick_done(self, frame, sim_dt: float) -> None:
+        """Publish the frame, count it, advance world time."""
+        self.last_frame = frame
+        self.frames += 1
+        self.sim_time += float(sim_dt)
+
+    def _fail(self, e: BaseException, where: str = "") -> None:
+        """First cause stays: what died after it died of it."""
+        if self.error is not None:
+            return
+        import traceback as _tb
+        self.error = f"{where}{type(e).__name__}: {e}"
+        self.error_tb = _tb.format_exc()   # ⊙окно: читает `lived_judge_probe`
+
+    def start(self) -> None:
+        self.stop_event.clear()
+        self.thread = threading.Thread(target=self._loop, name=f"baddle-{type(self).__name__.lower()}", daemon=True)
+        self.rt.drive_run = self                          # прогон объявляет себя сам: кормит двери и держит часы мира
+        self.thread.start()
+
+    def stop(self, join_timeout: float = 3.0) -> None:
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=join_timeout)
+
+    def state(self) -> dict:
+        return {"running": self.is_alive(), "error": self.error, "paired": self.paired}
+
+
+class FreeRun(_RunBase):
+    """Live drive. Magno (`_loop`): every frame's meta → body, wheel, `Runtime.live` — one clock for thought, body, eye.
+    Parvo (`_parvo_loop`): whole perception on the next fresh pair. `waits` — the judge's world waits for the eye.
+    `spawn` · `carla_port` — None leaves the host's own (a lane at the origin · `carla_host.CARLA_PORT`).
+    stop() ends the loops, the ring's stop flag ends the host; it also dies on a stale heartbeat."""
+
+    def __init__(self, rt, duration_s: "float | None" = None, fps: float = 20.0, waits: bool = False,
+                 spawn: "int | None" = None, carla_port: "int | None" = None):
+        self._init_readout(rt)
+        self.duration_s = float(duration_s) if duration_s else None
+        self._parvo_thread: "threading.Thread | None" = None
+        self.waits = bool(waits)
+        self._thin_seq = -1                        # последний прочувствованный телом кадр
+        # ── shared ring + the world process ──
+        import json
+        import secrets
+        import subprocess
+        from multiprocessing import shared_memory
+        from pathlib import Path
+        from world.carla_host import CAM_H_PX, CAM_W_PX
+        from world.drive_ring import DriveRing
+        layout = DriveRing(None, w=CAM_W_PX, h=CAM_H_PX)
+        name = f"baddle_drive_{secrets.token_hex(4)}"
+        self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
+        self.ring = DriveRing(self.shm, w=CAM_W_PX, h=CAM_H_PX)
+        cfg = {"fps": float(fps), "waits": self.waits, "spawn": spawn, "carla_port": carla_port}
+        # subprocess, not multiprocessing: a spawn child re-imports the Flask __main__
+        root = Path(__file__).resolve().parent.parent
+        pyexe = root / ".venv-carla10" / "Scripts" / "python.exe"
+        if not pyexe.exists():
+            raise RuntimeError("the live world needs .venv-carla10 (py3.12 + the carla wheel)")
+        # torch on every core starves the engine tick
+        try:
+            import torch
+            self._torch_threads_prev = torch.get_num_threads()
+            torch.set_num_threads(2)
+        except Exception:
+            self._torch_threads_prev = None
+        self.proc = subprocess.Popen([str(pyexe), "-m", "world.carla_host", name, json.dumps(cfg)],
+                                     cwd=str(root))
+
+    # ── lifecycle ────────────────────────────────────────────────────────────
+    def start(self) -> None:
+        _RunBase.start(self)                              # магно живит `live` — часы мира
+        self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
+        self._parvo_thread.start()
+        # кадр кодирует хост: frame.jpg берёт готовые байты из кольца
+
+    def stop(self, join_timeout: float = 3.0) -> None:
+        self.stop_event.set()
+        t = self.thread
+        if t is not None and t.is_alive():
+            t.join(timeout=join_timeout)
+        else:
+            self._shutdown_world()
+
+    def _fresh(self, prev_seq: int, prev_sim: "float | None") -> "tuple | None":
+        """→ (slot, sim_t, dt) or None; dt — sim time between consumed ticks, 0 before the first."""
+        from world.drive_ring import S_SIM_TIME
+        slot = self.ring.latest(prev_seq)
+        if slot is None:
+            time.sleep(0.004)
+            return None
+        sim_t = float(slot["meta"][S_SIM_TIME])
+        return slot, sim_t, (sim_t - prev_sim) if prev_sim is not None else 0.0
+
+    def _await_world(self) -> bool:
+        t0 = time.time()
+        while not self.ring.ready():
+            if self.stop_event.is_set():
+                return False
+            if self.proc.poll() is not None:
+                self.error = "world process died on start"
+                return False
+            if time.time() - t0 > 60.0:
+                self.error = "world process not ready in 60s"
+                return False
+            time.sleep(0.05)
+        return True
+
+    # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
+    def _loop(self) -> None:
+        try:
+            if not self._await_world():
+                return
+            touches = 0
+            prev_seq = -1
+            prev_sim = None
+            while not self.stop_event.is_set():
+                self.ring.heartbeat()
+                if self.duration_s is not None and self.sim_time >= self.duration_s:
+                    break
+                if self.proc.poll() is not None:
+                    self.error = "world process died"
+                    break
+                if self.waits and self._parvo_thread is not None and not self._parvo_thread.is_alive():
+                    self.error = self.error or "parvo gone — the waiting world has no eye to wait for"
+                    break
+                fresh = self._fresh(prev_seq, prev_sim)               # тонкий ход кадра не смотрит — мета
+                if fresh is None:
+                    continue
+                slot, sim_t, dt = fresh
+                prev_sim = sim_t; prev_seq = slot["seq"]
+                touches, touch = self.ring.touched_since(touches)     # виды касаний — судье логом позы хоста
+                m = self.rt.thin(self.ring.depth_law(slot["meta"]), touch, dt)
+                self._thin_seq = int(slot["seq"])
+                self.ring.write_motor(float(m["steer"]), float(m["throttle"]), float(m["neck"]))   # ZOH
+                if self.ring.view_wanted():                           # фовея — показу, лишь когда смотрят
+                    fov = fovea_on_frame(self.rt, (self.ring.h, self.ring.w))
+                    if fov:
+                        self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
+                self.frames += 1
+                self.sim_time = sim_t
+                self.rt.live(dt)                           # часы субстрата — время мира
+        except Exception as e:
+            self._fail(e)
+        finally:
+            self.stop_event.set()                  # the parvo worker exits before the ring unmaps
+            pt = self._parvo_thread
+            if pt is not None and pt.is_alive():
+                pt.join(timeout=3.0)
+            self._shutdown_world()
+
+    # ── the PARVO worker — full perception beside the wheel, publishes held state ──
+    def _parvo_loop(self) -> None:
+        try:
+            if not self._await_world():
+                return
+            prev_seq = -1
+            prev_sim = None
+            while not self.stop_event.is_set():
+                fresh = self._fresh(prev_seq, prev_sim)
+                if fresh is None:
+                    continue
+                slot, sim_t, dt = fresh
+                prev_sim = sim_t; prev_seq = slot["seq"]
+                law = self.ring.depth_law(slot["meta"])
+                # пара этого тика; в мире, что ждёт глаз, — без копии
+                pair = self.ring.latest_right(slot["seq"] - 1, not self.waits)
+                while pair is None and not self.stop_event.is_set():
+                    time.sleep(0.001)
+                    pair = self.ring.latest_right(slot["seq"] - 1, not self.waits)
+                if pair is None:
+                    break
+                law["t"] = float(pair["sim_time"])
+                if self.waits:
+                    # глаз берёт кадр, когда тело его прочувствовало
+                    while not self.stop_event.is_set() and self._thin_seq < slot["seq"]:
+                        time.sleep(0.001)
+                    self.ring.mark_taken(slot["seq"])
+                tr = self.rt.see(pair["left"], pair["right"], law, dt)
+                self.paired = bool(tr["paired"])
+                # темпа у парво нет: следующая свежая пара берётся сразу
+        except Exception as e:
+            self._fail(e, "parvo: ")               # the wheel keeps steering on held state
+
+    def _shutdown_world(self) -> None:
+        try:
+            self.ring.request_stop()
+        except Exception:
+            swallowed()
+        if self._torch_threads_prev:
+            try:
+                import torch
+                torch.set_num_threads(self._torch_threads_prev)
+            except Exception:
+                swallowed()
+        try:
+            # grace: the host restores async settings, else the simulator freezes in sync mode
+            self.proc.wait(timeout=8.0)
+        except Exception:
+            try:
+                self.proc.kill()
+            except Exception:
+                swallowed()
+        try:
+            # виды общей памяти отпустить до закрытия блока
+            self.ring.close()
+            import gc
+            gc.collect()
+            self.shm.close()
+            try:
+                self.shm.unlink()
+            except Exception:
+                swallowed()
+        except BufferError:
+            swallowed()                                   # a straggler view — the block dies with the process
+
+
+def replay(rt, rec, i: int, frame=None) -> dict:
+    """Кадр записи `i` входит в дом, как живой тик: тонкий такт дверью (закон кадра, шаг мира записи), потом кадр глаза на том
+    же законе и шаге, потом часы мира; `frame` — левый кадр, уже прочитанный с диска (None — прочитать). Касаний запись не
+    несёт; руль говорит, мир ему не подчинён. → след кадра ⊕ мотор."""
+    fk, dt = rec.feed_kwargs(i), rec.step(i)
+    motor = rt.thin(fk["law"], False, dt)
+    tr = rt.see(rec.frame(i) if frame is None else frame, fk["frame_right"], fk["law"], dt)
+    rt.live(dt)
+    return {**tr, "motor": motor}
+
+
+class ReplayRun(_RunBase):
+    """Запись как источник: кадр за кадром через дверь, как живой мир (`replay`: тонкий такт, глаз, часы на шаге мира
+    записи); руль говорит, мир не подчинён; тело просыпается стоя — запись, начатая на ходу, есть мир, в котором тело
+    проснуться верно не может (постоянного хода отолит не чувствует): источник — записи с покоя. Запись без правого кадра —
+    не запись (`Recording` требует пару): без пары умирают дальность и сведение, а моно не выглядит сломанным."""
+
+    def __init__(self, rt, name: str, loop: bool = True, n: "int | None" = None):
+        self._init_readout(rt)
+        from world.record import open_set
+        self.name = str(name)
+        self.rec = open_set(self.name, n)
+        if self.rec is None:
+            raise FileNotFoundError(f"записи «{self.name}» нет в media/ (запись — пара кадров ⊕ позы ⊕ время мира)")
+        self.loop = bool(loop)
+        self.i = 0
+
+    def _loop(self) -> None:
+        rec = self.rec
+        try:
+            while not self.stop_event.is_set():
+                if self.i >= rec.n:
+                    if not self.loop:
+                        break
+                    self.i = 0
+                t0 = time.perf_counter()
+                i = self.i
+                frame = rec.frame(i)                        # левый кадр — с диска раз на тик
+                tr = replay(self.rt, rec, i, frame)
+                self.paired = bool(tr["paired"])
+                self.i += 1
+                self._tick_done(frame, rec.step(i))
+                self.stop_event.wait(max(0.0, rec.step(i) - (time.perf_counter() - t0)))   # темп — шаг записи
+        except Exception as e:
+            self._fail(e)
+
+
+class StereoCamRun(_RunBase):
+    """Живая стереопара; пару открывает сервер, не браузер — одна правда о том, какая половина кадра левый глаз.
+    Закон — калибровка (`cam.law`): от поля — перевод пикселя в угол, вся дальность; нет камеры, пары или калибровки —
+    громкий отказ, не умолчание."""
+
+    def __init__(self, rt, index: "int | None" = None):
+        self._init_readout(rt)
+        try:
+            from world.stereo_camera import StereoCamera
+        except ImportError as e:
+            raise RuntimeError(f"стереокамера недоступна: нет opencv ({e})") from None
+        try:
+            self.cam = StereoCamera(index=index)
+        except Exception as e:
+            raise RuntimeError(f"стереокамеру не открыть ({type(e).__name__}: {e}) — "
+                               "проверь, что камера подключена и не занята") from None
+        left, right = self.cam.read()
+        if left is None or right is None:
+            self.cam.release()
+            raise RuntimeError("камера открыта, но ПАРЫ не даёт — источником не является: "
+                               "вход глаза есть два кадра")
+        self.law = self.cam.law
+        if self.law is None:
+            self.cam.release()
+            raise RuntimeError("пара есть, а КАЛИБРОВКИ нет — поле зрения вывести не из чего, "
+                               "а назначить его значило бы соврать про всю дальность "
+                               "(прогнать scripts/stereo_calib)")
+
+    def stop(self, join_timeout: float = 3.0) -> None:
+        _RunBase.stop(self, join_timeout)
+        try:
+            self.cam.release()
+        except Exception:
+            swallowed()
+
+    def _loop(self) -> None:
+        """Темп — кадры камеры; время мира — время их прихода. Тела у камеры нет: только кадр пары (`Runtime.see`)."""
+        try:
+            t_prev = None
+            while not self.stop_event.is_set():
+                left, right = self.cam.read()
+                t_now = time.time()
+                if left is None or right is None:
+                    continue                          # одноглазым тик не идёт
+                dt = (t_now - t_prev) if t_prev is not None else 0.0
+                t_prev = t_now
+                tr = self.rt.see(left, right, self.law, dt)
+                self.rt.live(dt)
+                self.paired = bool(tr["paired"])
+                self._tick_done(np.asarray(left, dtype=np.uint8), dt)
+        except Exception as e:
+            self._fail(e)

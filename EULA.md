@@ -13,7 +13,7 @@
 By downloading, installing, running or using Baddle (the "Software"),
 you agree to the terms below. If you do not agree, do not use the Software.
 
-This EULA applies **to both** the AGPL and Commercial license variants
+This EULA applies **to both** the GNU GPLv3 and Commercial license variants
 (see [LICENSE](LICENSE)).
 
 ---
@@ -96,8 +96,8 @@ version shipped with the code you are using.
 
 ## 7. Governing Law
 
-For non-commercial (AGPLv3) use, this EULA is interpreted alongside
-the AGPLv3 license text and applicable local consumer-protection laws.
+For open-source (GNU GPLv3) use, this EULA is interpreted alongside
+the GNU GPLv3 license text and applicable local consumer-protection laws.
 
 For commercial deals, specific governing law and jurisdiction are
 set individually in the purchase agreement.
