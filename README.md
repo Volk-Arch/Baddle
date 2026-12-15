@@ -1,5 +1,8 @@
 # baddle · WaveCore 10D
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25250677.svg)](https://doi.org/10.5281/zenodo.25250677)
+![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)
+
 > Живой волновой разум на 10D золотом квазикристалле $Z[\tau]^{10}$: зрение, V1-воображение, слух/радио, фонемная речь, 10D моторика и мышление в единой среде; LLM подключена как опциональный рот.
 
 **[⚡ Установить](SETUP.md)** · **[📚 Docs](docs/README.md)** · **[Роадмап](planning/roadmap.md)**

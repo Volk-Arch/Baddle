@@ -8,6 +8,7 @@ authors:
     email: "kriusovia@gmail.com"
 repository-code: "https://github.com/Volk-Arch/Baddle"
 url: "https://github.com/Volk-Arch/Baddle"
+doi: "10.5281/zenodo.25250677"
 version: "1.0.0"
 date-released: "2026-12-15"
 license: "GPL-3.0-only"
