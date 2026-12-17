@@ -323,28 +323,34 @@ class Core:
         out_sc, out_en = {}, {}
         sqn = float(np.sqrt(self.n))
 
-        def _sc(y_vec):
+        def _sc(y_vec, *, min_peak: float = 0.08):
             nrm = float(torch.linalg.vector_norm(y_vec))
             if nrm <= 1e-9:
                 return z0, 0.0
             yu = y_vec * (sqn / nrm)
             raw_v = (Z_pop.conj() @ yu).real / self.n
-            # Пиковая нормировка по оси: переводим каждую ось к единой шкале [0..1] над шумом,
-            # иначе `content`/`causal` (~0.70) физически всегда забивают `causal2` (~0.25) при равном весе!
+            # Двойной фильтр оси: выше популяционного шума `(g + 0.6)·MAD` и выше `min_peak`
+            # (отсекает белый шум MA/ME и слабый ~0.05-0.10 эхо-хвост MR на OOD и `positional`).
             med_v = float(raw_v.median()) if n_pop >= 3 else 0.0
+            mad_v = float((raw_v - med_v).abs().median()) * 1.4826 if n_pop >= 3 else 0.0
             peak = float(raw_v.max()) - med_v
-            if peak <= 2.5 / float(np.sqrt(2.0 * self.n)):
+            g_thr = float(np.sqrt(2.0 * np.log(max(4.0, float(n_pop)))))
+            noise_floor = max(float(min_peak), 2.5 / float(np.sqrt(2.0 * self.n)), (g_thr + 0.6) * mad_v)
+            if peak <= noise_floor:
                 return z0, 0.0
-            norm_v = ((raw_v - med_v) / peak).clamp(min=0.0)
+            # Мягкое сжатие Штейна по отношнию сигнал/шум оси, затем нормировка к единой шкале [0..1]
+            # чтобы `causal2` (ME²) и `rule` (MR) могли честно конкурировать с `content`/`causal`
+            snr_gain = float(stein(noise_floor * noise_floor, peak * peak))
+            norm_v = snr_gain * ((raw_v - med_v) / peak).clamp(min=0.0)
             return norm_v, nrm / sqn
 
         y_a = self._bond_read(self._MA_tot, q)
-        out_sc["content"], out_en["content"] = _sc(y_a)
+        out_sc["content"], out_en["content"] = _sc(y_a, min_peak=0.08)
         y_e = self._bond_read(self._ME_tot, q)
-        out_sc["causal"], out_en["causal"] = _sc(y_e)
+        out_sc["causal"], out_en["causal"] = _sc(y_e, min_peak=0.08)
         if out_en["causal"] > 1e-6:
             y_e1 = y_e * (sqn / max(float(torch.linalg.vector_norm(y_e)), 1e-9))
-            out_sc["causal2"], out_en["causal2"] = _sc(self._bond_read(self._ME_tot, y_e1))
+            out_sc["causal2"], out_en["causal2"] = _sc(self._bond_read(self._ME_tot, y_e1), min_peak=0.06)
         else:
             out_sc["causal2"], out_en["causal2"] = z0, 0.0
         if self._mr_active:
@@ -354,7 +360,7 @@ class Core:
                 yc = self._bond_read_sum(self._MA_tot, self._ME_tot, q)
                 cn = float(torch.linalg.vector_norm(yc))
                 q_ctx = yc * (sqn / cn) if cn > 1e-6 else q
-            out_sc["rule"], out_en["rule"] = _sc(self._bond_read(self.MR, q_ctx))
+            out_sc["rule"], out_en["rule"] = _sc(self._bond_read(self.MR, q_ctx), min_peak=0.14)
         else:
             out_sc["rule"], out_en["rule"] = z0, 0.0
         return out_sc, out_en
@@ -376,6 +382,7 @@ class Core:
         area: int = WORD,
         *,
         mode: str = "auto",
+        pos: int | None = None,
         sharpness: float | None = None,
         abstain_threshold: float = 0.05,
         top_k: int = 8,
@@ -384,7 +391,8 @@ class Core:
 
         При `mode="auto"` сам смешивает 4 оси (`content` MA, `causal` ME, `causal2` ME², `rule` MR)
         обучаемыми весами 5-го уровня (`_att_theta` + волновой контекстный гейт `_att_gate @ cue`).
-        Также поддерживает явные режимы `"causal"`, `"content"`, `"causal2"`, `"rule"`, `"both"`.
+        Также поддерживает явные режимы `"causal"`, `"content"`, `"causal2"`, `"rule"`, `"both"`, `"positional"`
+        (при `mode="positional"` с `pos=k` развязывает `k`-ю позицию из свёрнутого чанка через `Φ_role^-(k+1)`).
         """
         from house.laws import visibility
         torch, dev = torch_device()
@@ -435,6 +443,13 @@ class Core:
             elif mode == "rule":
                 y = self._bond_read(self.MR, self._context_wave(cue_key) if cue_key else q) if self._mr_active else zero_w
                 ax_w_dict = {"rule": 1.0}
+            elif mode == "positional":
+                p = max(0, int(pos or 0)) + 1
+                phi_p = self._role_cache.get(p)
+                if phi_p is None:
+                    phi_p = self._role_phi ** p
+                    self._role_cache[p] = phi_p
+                y, ax_w_dict = q * phi_p.conj(), {"positional": 1.0}
             else:
                 y, ax_w_dict = self._bond_read_sum(self._ME_tot, self._MA_tot, q), {"content": 0.5, "causal": 0.5}
             y_nrm = float(torch.linalg.vector_norm(y))
@@ -534,7 +549,9 @@ class Core:
             for i in range(len(axes)):
                 self._att_gate[i] = 0.995 * self._att_gate[i] + (float(gate_lr) * rpe * float(centered[i])) * q_u
 
-        self._att_sharp = float(np.clip(self._att_sharp + 0.08 * rpe, 1.5, 5.0))
+        # Затухание `_att_sharp` к нейтральной 3.0 (homeostatic pull 0.96) + шаг от RPE,
+        # чтобы температура сходилась к устойчивому плато, а не дрейфовала к верхнему клипу 5.0
+        self._att_sharp = float(np.clip(3.0 + 0.96 * (self._att_sharp - 3.0) + 0.08 * rpe, 1.5, 5.0))
         self._att_updates += 1
         cur_w = self._attend_axis_weights(q, last["ax_en"])
         return {
