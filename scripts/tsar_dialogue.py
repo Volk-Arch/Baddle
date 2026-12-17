@@ -229,6 +229,7 @@ def main() -> int:
         voiced_between += any(t["via"] == "settled_thought" for t in rt.talk.turns[n_turns1:])
 
     emit(f"\nVI·23 между ходами озвучен ≥ 1 свой итог: после {voiced_between} из {sum(1 for _t, m in THREAD if m)} ходов")
+    emit(f"L5 attend_stats: {rt.substrate.belief_core.attend_stats()}")
     _quiet(emit, rt)
     emit(f"\n---\nитого {time.perf_counter() - t_start:.0f} с · ходов {sum(1 for _t, m in THREAD if m)} · "
          f"слов у уха {len(rt.ear.to_dict()['codes'])} · "

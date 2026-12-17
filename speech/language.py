@@ -39,15 +39,33 @@ class LLMConfig:
 
 def recalled(substrate, episodes, keep_known=()) -> list[str]:
     """Что всплыло: адрес — суперпозиция волн целых реплики (`episodes`): часть восстанавливает целое (Marr 1971); целые
-    предложений, выжившие под ним (`BeliefCore.surfaced`, кроме новых своих, но ВКЛЮЧАЯ прямо узнанные `keep_known`!),
+    предложений, выжившие под ним (`BeliefCore.surfaced`, плюс 5-й уровень `BeliefCore.attend(mode='auto')` для
+    причинно-цепочечных и ассоциативных связей — если `surfaced` нашла мало или есть 2-hop следствия!),
     у которых гиппокамп знает голос, — строками рта от первого лица голосами частей; сколько всплыло — столько и уверенность."""
     bc, hc = substrate.belief_core, substrate.hippocampus
     now = bc.now()
     waves = [np.exp(1j * now.phases(k)) for k in episodes if now.key(k) is not None]
     besides = [k for k in episodes if k not in keep_known]
+    besides_set = set(besides)
+    picked: list[str] = [wh for wh, _v in (bc.surfaced(np.sum(waves, axis=0), 1, besides) if waves else [])]
+    # 5-й уровень обучения (эмерджентный `attend(mode="auto")`) автоматически подключается к припоминанию
+    # и сам учится на обратной связи (самоподкрепление осей по уверенным попаданиям в живом диалоге!):
+    if waves:
+        from memory.core import CHUNK
+        q_sum = np.sum(waves, axis=0)
+        att_res = bc.attend(q_sum, area=CHUNK, mode="auto", top_k=6)
+        if not att_res["abstain"] and att_res["weights"]:
+            for wh_a, _wa in att_res["weights"]:
+                if wh_a not in besides_set and wh_a not in picked and wh_a in hc:
+                    picked.append(wh_a)
+                    if len(picked) >= 6:
+                        break
+        best_t = next((k for k in picked if k in hc), None)
+        if best_t is not None and (best_t in keep_known or not att_res["abstain"] or len(picked) >= 1):
+            bc.attend_feedback(target_key=best_t, lr=0.15, gate_lr=0.20)
     lines: list[str] = []
     kept_waves: list[np.ndarray] = []
-    for whole, _v in (bc.surfaced(np.sum(waves, axis=0), 1, besides) if waves else []):
+    for whole in picked:
         if whole not in hc:
             continue
         ph_w = now.phases(whole)
