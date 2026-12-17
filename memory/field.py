@@ -94,6 +94,17 @@ class BeliefCore(Core):
         _ngen = torch.Generator(device=dev).manual_seed((self._seed * 11400714819323198485 ^ 0xD3A7B1) & 0x7FFFFFFFFFFFFFFF)
         self._null_probes = torch.exp(1j * TWO_PI * torch.rand((12, self.n), generator=_ngen, device=dev, dtype=torch.float32)).to(torch.complex64)
         self._mk_bg_cache = None
+        # 5-й уровень обучения (мета-внимание + мета-пластичность без backprop):
+        # обучает веса между 4 осями `attend(mode="auto")` (content/causal/causal2/rule), остроту `p`,
+        # волновой контекстный гейт `_att_gate (4, n)` и скорость пластичности от удивления RPE.
+        self._att_axes = ("content", "causal", "causal2", "rule")
+        self._att_theta = np.zeros(len(self._att_axes), dtype=np.float32)
+        self._att_sharp: float = 3.0
+        self._att_gate = torch.zeros((len(self._att_axes), self.n), dtype=torch.complex64, device=dev)
+        self._att_r_base: float = 0.0
+        self._meta_plasticity: float = 1.0
+        self._att_updates: int = 0
+        self._att_last: dict | None = None
 
     @property
     def _m(self) -> int:
@@ -508,6 +519,14 @@ class BeliefCore(Core):
             "crystal_MC": self.MC.cpu().numpy(),
             "crystal_MM": self.MM.cpu().numpy(),
             "crystal_MR": self.MR.cpu().numpy(),
+            "att_meta": {
+                "theta": [round(float(v), 6) for v in self._att_theta.tolist()],
+                "sharp": round(float(self._att_sharp), 4),
+                "r_base": round(float(self._att_r_base), 6),
+                "meta_plasticity": round(float(self._meta_plasticity), 4),
+                "updates": int(self._att_updates),
+            },
+            "crystal_MG": self._att_gate.cpu().numpy(),
         }
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
@@ -540,7 +559,8 @@ class BeliefCore(Core):
         inst.episodes = [(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
                          for ph, at, age in d["episodes"]]
         for cname, attr in (("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
-                            ("crystal_MC", "MC"), ("crystal_MM", "MM"), ("crystal_MR", "MR")):
+                            ("crystal_MC", "MC"), ("crystal_MM", "MM"), ("crystal_MR", "MR"),
+                            ("crystal_MG", "_att_gate")):
             if cname in d and d[cname] is not None:
                 arr = d[cname]
                 if isinstance(arr, dict) and "__z16__" in arr:
@@ -557,6 +577,18 @@ class BeliefCore(Core):
                 elif isinstance(arr, list):
                     arr = np.asarray(arr[0], dtype=np.float32) + 1j * np.asarray(arr[1], dtype=np.float32)
                 getattr(inst, attr).copy_(torch.as_tensor(arr, dtype=torch.complex64, device=dev))
+        if "att_meta" in d and isinstance(d["att_meta"], dict):
+            am = d["att_meta"]
+            if "theta" in am and len(am["theta"]) == len(inst._att_axes):
+                inst._att_theta = np.asarray(am["theta"], dtype=np.float32)
+            if "sharp" in am:
+                inst._att_sharp = float(am["sharp"])
+            if "r_base" in am:
+                inst._att_r_base = float(am["r_base"])
+            if "meta_plasticity" in am:
+                inst._meta_plasticity = float(am["meta_plasticity"])
+            if "updates" in am:
+                inst._att_updates = int(am["updates"])
         inst._ME_tot = inst._water(inst.ME)
         inst._MA_tot = inst._water(inst.MA)
         inst._MK_tot = inst._water(inst.MK)

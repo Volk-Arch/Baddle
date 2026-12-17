@@ -315,81 +315,241 @@ class Core:
             return None, round(s1, 4), 0.0
         return self._key_at[int(pop[int(top.indices[0])])], round(s1, 4), round(vis, 4)
 
+    def _attend_axis_scores(self, q, pop, Z_pop, *, cue_key: str | None = None):
+        """Читает 4 оси внимания без softmax (`content` MA, `causal` ME, `causal2` ME², `rule` MR)."""
+        torch, dev = torch_device()
+        n_pop = int(pop.numel())
+        z0 = torch.zeros(n_pop, dtype=torch.float32, device=dev)
+        out_sc, out_en = {}, {}
+        sqn = float(np.sqrt(self.n))
+
+        def _sc(y_vec):
+            nrm = float(torch.linalg.vector_norm(y_vec))
+            if nrm <= 1e-9:
+                return z0, 0.0
+            yu = y_vec * (sqn / nrm)
+            raw_v = (Z_pop.conj() @ yu).real / self.n
+            # Пиковая нормировка по оси: переводим каждую ось к единой шкале [0..1] над шумом,
+            # иначе `content`/`causal` (~0.70) физически всегда забивают `causal2` (~0.25) при равном весе!
+            med_v = float(raw_v.median()) if n_pop >= 3 else 0.0
+            peak = float(raw_v.max()) - med_v
+            if peak <= 2.5 / float(np.sqrt(2.0 * self.n)):
+                return z0, 0.0
+            norm_v = ((raw_v - med_v) / peak).clamp(min=0.0)
+            return norm_v, nrm / sqn
+
+        y_a = self._bond_read(self._MA_tot, q)
+        out_sc["content"], out_en["content"] = _sc(y_a)
+        y_e = self._bond_read(self._ME_tot, q)
+        out_sc["causal"], out_en["causal"] = _sc(y_e)
+        if out_en["causal"] > 1e-6:
+            y_e1 = y_e * (sqn / max(float(torch.linalg.vector_norm(y_e)), 1e-9))
+            out_sc["causal2"], out_en["causal2"] = _sc(self._bond_read(self._ME_tot, y_e1))
+        else:
+            out_sc["causal2"], out_en["causal2"] = z0, 0.0
+        if self._mr_active:
+            if cue_key is not None and cue_key in self:
+                q_ctx = self._context_wave(cue_key)
+            else:
+                yc = self._bond_read_sum(self._MA_tot, self._ME_tot, q)
+                cn = float(torch.linalg.vector_norm(yc))
+                q_ctx = yc * (sqn / cn) if cn > 1e-6 else q
+            out_sc["rule"], out_en["rule"] = _sc(self._bond_read(self.MR, q_ctx))
+        else:
+            out_sc["rule"], out_en["rule"] = z0, 0.0
+        return out_sc, out_en
+
+    def _attend_axis_weights(self, q, axis_en: dict[str, float]) -> np.ndarray:
+        """Эмерджентные веса 4 осей внимания из 5-го уровня (`_att_theta` + волновой гейт `_att_gate @ q`)."""
+        axes = self._att_axes
+        gate_raw = ((self._att_gate.conj() @ q).real / float(self.n)).detach().cpu().numpy().astype(np.float32)
+        en = np.asarray([1.0 if axis_en.get(ax, 0.0) > 1e-6 else 0.0 for ax in axes], dtype=np.float32)
+        logits = self._att_theta.astype(np.float32) + 4.0 * gate_raw
+        w = np.exp(np.clip(logits - float(logits.max()), -8.0, 0.0)) * en
+        s = float(w.sum())
+        return (w / s).astype(np.float32) if s > 1e-9 else np.full(len(axes), 1.0 / len(axes), dtype=np.float32)
+
+
     def attend(
         self,
         cue,
         area: int = WORD,
         *,
-        mode: str = "both",
-        sharpness: float = 3.0,
+        mode: str = "auto",
+        sharpness: float | None = None,
         abstain_threshold: float = 0.05,
         top_k: int = 8,
     ) -> dict:
-        """Кристалл-нативное взвешенное внимание без softmax (Wave-LCA Attention):
+        """Кристалл-нативное взвешенное внимание без softmax + 5-й уровень обучения (`mode="auto"`).
 
-        Объединяет в один оператор 4 свойства, которых нет вместе ни в стандартном dot-product softmax,
-        ни в чистом argmax:
-          1. Две оси: симметричный контент (`MA`, `mode="content"`) и направленный причинный порядок
-             (`ME`, `mode="causal"`), либо обе сразу (`mode="both"`).
-          2. Отдельный `value`-поток: запрос `cue` читает суперпозицию `y = M(cue)` из связей 10D кристалла
-             (где `key != value`), затем кандидаты `pop` конкурируют по фоновому бару `bg` и степенному
-             заострению `ReLU(s - bg)^p` (без `exp()` и подбора температуры).
-          3. Взвешенная смесь-волна `wave = Σ w_i · Z_i` (`Σ w_i = 1`), пригодная напрямую для следующего
-             шага `ME/MA/MR` или вливания в `H_play`.
-          4. Честный отказ (`abstain=True`, `wave=0`), если никто не пробил фон над шумом голограммы.
+        При `mode="auto"` сам смешивает 4 оси (`content` MA, `causal` ME, `causal2` ME², `rule` MR)
+        обучаемыми весами 5-го уровня (`_att_theta` + волновой контекстный гейт `_att_gate @ cue`).
+        Также поддерживает явные режимы `"causal"`, `"content"`, `"causal2"`, `"rule"`, `"both"`.
         """
         from house.laws import visibility
         torch, dev = torch_device()
         zero_w = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        empty = {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True,
+                 "energy": 0.0, "axis_weights": {}, "meta_plasticity": round(float(self._meta_plasticity), 3)}
         m = self._m
         if m == 0:
-            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True, "energy": 0.0}
+            return empty
         pop = (self.live[:m] & (self.area[:m] == int(area))).nonzero().flatten()
         if pop.numel() == 0:
-            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True, "energy": 0.0}
-        q = self._cue(cue)
-        if mode == "causal":
-            y = self._bond_read(self._ME_tot, q)
-        elif mode == "content":
-            y = self._bond_read(self._MA_tot, q)
-        else:
-            y = self._bond_read_sum(self._ME_tot, self._MA_tot, q)
-        y_nrm = float(torch.linalg.vector_norm(y))
-        if y_nrm <= 1e-9:
-            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True, "energy": 0.0}
-        y_u = y * (float(np.sqrt(self.n)) / y_nrm)
+            return empty
+        cue_key = cue if isinstance(cue, str) and cue in self else None
+        q = self.Z[self._r(cue_key)] if cue_key is not None else self._cue(cue)
         Z_pop = self.Z[pop]
-        raw = (Z_pop.conj() @ y_u).real / self.n
-        # Адаптивный фоновый бар по популяции + шумовой пол 2σ голограммы (без экспоненты!)
         sigma_n = TWO_SIGMA / float(np.sqrt(2.0 * self.n))
+        p_use = float(self._att_sharp if sharpness is None else sharpness)
+
+        if mode == "auto":
+            ax_sc, ax_en = self._attend_axis_scores(q, pop, Z_pop, cue_key=cue_key)
+            w_ax = self._attend_axis_weights(q, ax_en)
+            raw = torch.zeros(int(pop.numel()), dtype=torch.float32, device=dev)
+            y_nrm_rel = 0.0
+            for idx_a, ax in enumerate(self._att_axes):
+                wa = float(w_ax[idx_a])
+                if wa > 1e-5 and ax_en[ax] > 1e-6:
+                    raw = raw + wa * ax_sc[ax]
+                    y_nrm_rel += wa * ax_en[ax]
+            ax_w_dict = {ax: round(float(w_ax[i]), 4) for i, ax in enumerate(self._att_axes)}
+            self._att_last = {
+                "q": q.detach().clone(), "pop": pop.detach().clone(),
+                "ax_sc": {ax: sc.detach().clone() for ax, sc in ax_sc.items()},
+                "ax_en": dict(ax_en), "w_ax": w_ax.copy(),
+            }
+            if y_nrm_rel <= 1e-9:
+                empty["axis_weights"] = ax_w_dict
+                return empty
+        else:
+            if mode == "causal":
+                y, ax_w_dict = self._bond_read(self._ME_tot, q), {"causal": 1.0}
+            elif mode == "content":
+                y, ax_w_dict = self._bond_read(self._MA_tot, q), {"content": 1.0}
+            elif mode == "causal2":
+                y1 = self._bond_read(self._ME_tot, q)
+                n1 = float(torch.linalg.vector_norm(y1))
+                y = self._bond_read(self._ME_tot, y1 * (float(np.sqrt(self.n)) / n1)) if n1 > 1e-9 else zero_w
+                ax_w_dict = {"causal2": 1.0}
+            elif mode == "rule":
+                y = self._bond_read(self.MR, self._context_wave(cue_key) if cue_key else q) if self._mr_active else zero_w
+                ax_w_dict = {"rule": 1.0}
+            else:
+                y, ax_w_dict = self._bond_read_sum(self._ME_tot, self._MA_tot, q), {"content": 0.5, "causal": 0.5}
+            y_nrm = float(torch.linalg.vector_norm(y))
+            if y_nrm <= 1e-9:
+                empty["axis_weights"] = ax_w_dict
+                return empty
+            raw = (Z_pop.conj() @ (y * (float(np.sqrt(self.n)) / y_nrm))).real / self.n
+            y_nrm_rel = y_nrm / float(np.sqrt(self.n))
+
         bg = float(raw.median()) if pop.numel() >= 3 else 0.0
         mad = float((raw - bg).abs().median()) * 1.4826 if pop.numel() >= 3 else 0.0
         bar = max(bg + max(mad, 0.0), sigma_n, float(abstain_threshold))
-        excess = (raw - bar).clamp(min=0.0)
-        p = max(1.0, float(sharpness))
-        w_raw = excess.pow(p)
+        w_raw = (raw - bar).clamp(min=0.0).pow(max(1.0, p_use))
         w_sum = float(w_raw.sum())
         if w_sum <= 1e-12:
-            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True, "energy": round(y_nrm / float(np.sqrt(self.n)), 4)}
+            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True,
+                    "energy": round(y_nrm_rel, 4), "axis_weights": ax_w_dict,
+                    "meta_plasticity": round(float(self._meta_plasticity), 3)}
         w_norm = w_raw / w_sum
         mix_wave = (w_norm.to(Z_pop.dtype)[:, None] * Z_pop).sum(dim=0)
         mw_n = float(torch.linalg.vector_norm(mix_wave))
         if mw_n > 1e-9:
             mix_wave = mix_wave * (float(np.sqrt(self.n)) / mw_n)
         nz = (w_norm > 1e-4).nonzero().flatten()
-        k_out = min(int(top_k), int(nz.numel()))
-        top_w = torch.topk(w_norm[nz], k_out)
+        top_w = torch.topk(w_norm[nz], min(int(top_k), int(nz.numel())))
         weights = [(self._key_at[int(pop[nz[int(i)]])], round(float(v), 4)) for v, i in zip(top_w.values, top_w.indices)]
         top_r = torch.topk(raw, min(2, int(pop.numel())))
         s1 = float(top_r.values[0])
         s2 = float(top_r.values[1]) if top_r.values.numel() > 1 else 0.0
         return {
-            "wave": mix_wave,
-            "weights": weights,
-            "visibility": round(visibility(s1, s2), 4),
-            "abstain": False,
-            "energy": round(y_nrm / float(np.sqrt(self.n)), 4),
+            "wave": mix_wave, "weights": weights, "visibility": round(visibility(s1, s2), 4),
+            "abstain": False, "energy": round(y_nrm_rel, 4),
+            "axis_weights": ax_w_dict, "meta_plasticity": round(float(self._meta_plasticity), 3),
         }
+
+    def attend_feedback(
+        self,
+        reward: float = 0.0,
+        *,
+        target_key: str | None = None,
+        lr: float = 0.35,
+        gate_lr: float = 0.25,
+    ) -> dict:
+        """5-й уровень обучения (без backprop): 3-факторная RPE-пластичность весов внимания + мета-пластичность.
+
+        Геометрия `U` остаётся неприкосновенной; обучаются только 4 веса осей `_att_theta`, острота `_att_sharp`,
+        волновой контекстный гейт `_att_gate (4, n)` и скорость пластичности `_meta_plasticity` от удивления `|RPE|`.
+        """
+        torch, _dev = torch_device()
+        last = self._att_last
+        if last is None:
+            return {"updated": False, "rpe": 0.0, "axis_weights": {}, "meta_plasticity": round(float(self._meta_plasticity), 3)}
+        axes, q, pop, ax_sc, w_ax = self._att_axes, last["q"], last["pop"], last["ax_sc"], last["w_ax"]
+        axis_credit = np.zeros(len(axes), dtype=np.float32)
+        if target_key is not None and target_key in self:
+            r_t = self._r(target_key)
+            loc = (pop == r_t).nonzero().flatten()
+            if loc.numel() > 0:
+                li = int(loc[0])
+                for i, ax in enumerate(axes):
+                    sc_v = ax_sc[ax]
+                    med_a = float(sc_v.median()) if sc_v.numel() >= 3 else 0.0
+                    axis_credit[i] = max(0.0, float(sc_v[li]) - med_a)
+                best_hit = float(axis_credit.max()) if float(axis_credit.max()) > 1e-6 else 1.0
+                r_eff = float(np.clip(2.0 * (float(np.dot(w_ax, axis_credit)) / best_hit) - 1.0, -1.0, 1.0)) if reward == 0.0 else float(reward)
+            else:
+                r_eff = float(reward)
+        else:
+            r_eff = float(reward)
+
+        rpe = float(r_eff - self._att_r_base)
+        self._att_r_base = 0.85 * self._att_r_base + 0.15 * r_eff
+        self._meta_plasticity = float(np.clip(0.80 * self._meta_plasticity + 0.20 * (1.0 + min(1.5, abs(rpe))), 0.5, 2.5))
+        eff_lr = float(lr) * self._meta_plasticity
+        q_u = q * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(q).clamp_min(1e-9))
+
+        if float(axis_credit.max()) > 1e-5:
+            active_mask = np.asarray([1.0 if float(last["ax_en"].get(ax, 0.0)) > 1e-6 else 0.0 for ax in axes], dtype=np.float32)
+            delta = ((axis_credit / max(float(axis_credit.sum()), 1e-6)) - w_ax) * active_mask
+            self._att_theta = np.clip(0.96 * self._att_theta + eff_lr * delta, -2.5, 2.5).astype(np.float32)
+            for i in range(len(axes)):
+                d_i = float(delta[i])
+                if abs(d_i) > 1e-4:
+                    self._att_gate[i] = 0.992 * self._att_gate[i] + (float(gate_lr) * self._meta_plasticity * d_i) * q_u
+        else:
+            centered = w_ax - float(w_ax.mean())
+            self._att_theta = np.clip(self._att_theta + eff_lr * rpe * centered, -4.0, 4.0).astype(np.float32)
+            for i in range(len(axes)):
+                self._att_gate[i] = 0.995 * self._att_gate[i] + (float(gate_lr) * rpe * float(centered[i])) * q_u
+
+        self._att_sharp = float(np.clip(self._att_sharp + 0.08 * rpe, 1.5, 5.0))
+        self._att_updates += 1
+        cur_w = self._attend_axis_weights(q, last["ax_en"])
+        return {
+            "updated": True, "rpe": round(rpe, 4), "sharpness": round(self._att_sharp, 3),
+            "meta_plasticity": round(self._meta_plasticity, 3),
+            "axis_weights": {ax: round(float(cur_w[i]), 4) for i, ax in enumerate(axes)},
+            "updates": self._att_updates,
+        }
+
+    def attend_stats(self) -> dict:
+        """Текущее состояние 5-го уровня обучения (веса осей внимания, острота и мета-пластичность)."""
+        torch, _dev = torch_device()
+        th = self._att_theta
+        w = np.exp(th - float(th.max()))
+        w = w / max(float(w.sum()), 1e-9)
+        return {
+            "global_axis_weights": {ax: round(float(w[i]), 4) for i, ax in enumerate(self._att_axes)},
+            "sharpness": round(float(self._att_sharp), 3),
+            "meta_plasticity": round(float(self._meta_plasticity), 3),
+            "reward_baseline": round(float(self._att_r_base), 4),
+            "updates": int(self._att_updates),
+            "gate_norm": round(float(torch.linalg.vector_norm(self._att_gate)) / float(np.sqrt(self.n)), 4),
+        }
+
 
     def _context_wave(self, key: str):
         """Дистрибутивный контекстный отпечаток сборки в 10D кристалле: какие слова/контексты с ней со-встречаются (`MA + ME`).

@@ -176,7 +176,42 @@ def main() -> int:
     print(f"6) Copy read_position + Wave-LCA Attention PASS: c1[0,2]=({bc._labels[w_pos0]},{bc._labels[w_pos2]}) | "
           f"attend(берег)={att_lbls[:2]} → hop2={hop2_lbls[:2]} | OOD abstain={att_ood['abstain']}")
 
-    print("\nВСЕ 6/6 ПРОВЕРКИ ПРЕФРОНТАЛЬНОЙ КОРЫ, ATTENTION И ВОЛНОВОЙ ПАМЯТИ ПРОШЛИ!")
+    # 7) 5-й уровень обучения: обучаемые веса осей attend(mode="auto") + 3-факторный RPE-гейт + мета-пластичность
+    # Смешанная задача: 2-hop цепочки + 1-hop связи + правила MR — ни один фиксированный mode не берёт всё!
+    l5_tasks = [
+        (k_by_lbl["берег"], k_by_lbl["тупик"]),    # 2-hop (ME²): берег → болото → тупик (сильнейшая 2-hop ветка)
+        (k_by_lbl["рысь"], k_by_lbl["живой"]),     # правило MR (обобщение на новое слово!)
+        (k_by_lbl["лодка"], k_by_lbl["пролив"]),   # 1-hop (ME): лодка → пролив
+    ]
+    l5_before = sum(
+        1 for qk, tk in l5_tasks
+        if (r := bc.attend(qk, area=WORD, mode="auto", top_k=3))
+        and not r["abstain"] and r["weights"] and r["weights"][0][0] == tk
+    )
+    for _ in range(4):
+        for qk, tk in l5_tasks:
+            bc.attend(qk, area=WORD, mode="auto", top_k=3)
+            bc.attend_feedback(target_key=tk, lr=0.45, gate_lr=0.60)
+    l5_after = sum(
+        1 for qk, tk in l5_tasks
+        if (r := bc.attend(qk, area=WORD, mode="auto", top_k=3))
+        and not r["abstain"] and r["weights"] and r["weights"][0][0] == tk
+    )
+    assert l5_after == len(l5_tasks), f"5-й уровень attend(mode='auto') не выучил смешанные оси: {l5_after}/{len(l5_tasks)}"
+    # Персистентность 5-го уровня через to_dict/from_dict
+    bc_l5 = BeliefCore.from_dict(bc.to_dict())
+    l5_reload = sum(
+        1 for qk, tk in l5_tasks
+        if (r := bc_l5.attend(qk, area=WORD, mode="auto", top_k=3))
+        and not r["abstain"] and r["weights"] and r["weights"][0][0] == tk
+    )
+    assert l5_reload == l5_after, f"5-й уровень не пережил reload: {l5_reload} != {l5_after}"
+    st_l5 = bc_l5.attend_stats()
+    assert st_l5["updates"] >= 12 and st_l5["gate_norm"] > 0.0, f"Некорректная статистика 5-го уровня: {st_l5}"
+    print(f"7) 5-й уровень обучения attend(mode='auto') PASS: {l5_before}/{len(l5_tasks)} → {l5_after}/{len(l5_tasks)} (reload={l5_reload}/{len(l5_tasks)}) | "
+          f"axes={st_l5['global_axis_weights']} | meta={st_l5['meta_plasticity']}")
+
+    print("\nВСЕ 7/7 ПРОВЕРКИ ПРЕФРОНТАЛЬНОЙ КОРЫ, ATTENTION И 5-ГО УРОВНЯ ОБУЧЕНИЯ ПРОШЛИ!")
     return 0
 
 
