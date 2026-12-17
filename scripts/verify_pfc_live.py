@@ -152,7 +152,31 @@ def main() -> int:
     assert float(bc_dv.tag[bc_dv._r(k_fr)]) == 1.0, "Новая волна должна оставаться лабильной (tag=1)"
     print(f"5) 2-hop after() + Дежавю MK[1..4] PASS: after2={after2[:3]} | deja_vu z={fam_old['z_score']:.1f} vs new z={fam_new['z_score']:.2f}")
 
-    print("\nВСЕ 5/5 ПРОВЕРКИ ПРЕФРОНТАЛЬНОЙ КОРЫ И ВОЛНОВОЙ ПАМЯТИ ПРОШЛИ!")
+    # 6) Copy-задача (read_position) + Wave-LCA Attention без softmax (attend: взвешенное смешивание + направленность + отказ)
+    w_pos0, s_p0, v_p0 = bc.read_position(c1, 0)
+    w_pos2, s_p2, v_p2 = bc.read_position(c1, 2)
+    assert bc._labels.get(w_pos0) == "кот" and bc._labels.get(w_pos2) == "лиса", f"read_position сбился: {w_pos0}, {w_pos2}"
+    w_pos0_b, _, _ = bc.read_position(c2, 0)
+    w_pos2_b, _, _ = bc.read_position(c2, 2)
+    assert bc._labels.get(w_pos0_b) == "лиса" and bc._labels.get(w_pos2_b) == "кот", f"read_position c2 сбился: {w_pos0_b}, {w_pos2_b}"
+
+    att_caus = bc.attend(bc.Z[bc._row[k_by_lbl["берег"]]], area=WORD, mode="causal", sharpness=3.0)
+    att_lbls = [(bc._labels.get(k, k), w) for k, w in att_caus["weights"]]
+    assert not att_caus["abstain"] and att_lbls, f"attend(берег) не нашёл следствий: {att_caus}"
+    assert any(w in ("болото", "лодка") for w, _ in att_lbls[:3]), f"attend(берег) промахнулся: {att_lbls}"
+    assert abs(sum(w for _, w in att_caus["weights"]) - 1.0) < 0.05, f"Веса attend не нормированы: {att_caus['weights']}"
+    # Проверка отказа (abstain) на абсолютно незнакомой шумовой волне!
+    noise_cue = rng.uniform(0.0, 2.0 * np.pi, bc.n)
+    att_ood = bc.attend(noise_cue, area=WORD, mode="causal", abstain_threshold=0.05)
+    assert att_ood["abstain"] and att_ood["weights"] == [], f"attend должен отказать на шуме: {att_ood}"
+    # Проверка 2-шагового смешивания: полученная смесь `att_caus["wave"]` сама подаётся на следующий шаг `attend`!
+    att_hop2 = bc.attend(att_caus["wave"], area=WORD, mode="causal", sharpness=3.0)
+    hop2_lbls = [(bc._labels.get(k, k), w) for k, w in att_hop2["weights"]]
+    assert not att_hop2["abstain"] and any(w in ("тупик", "пролив") for w, _ in hop2_lbls[:3]), f"2-hop attend сбился: {hop2_lbls}"
+    print(f"6) Copy read_position + Wave-LCA Attention PASS: c1[0,2]=({bc._labels[w_pos0]},{bc._labels[w_pos2]}) | "
+          f"attend(берег)={att_lbls[:2]} → hop2={hop2_lbls[:2]} | OOD abstain={att_ood['abstain']}")
+
+    print("\nВСЕ 6/6 ПРОВЕРКИ ПРЕФРОНТАЛЬНОЙ КОРЫ, ATTENTION И ВОЛНОВОЙ ПАМЯТИ ПРОШЛИ!")
     return 0
 
 

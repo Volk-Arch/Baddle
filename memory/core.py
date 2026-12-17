@@ -282,6 +282,115 @@ class Core:
         comb = sw * sem_u + rw * role_u
         return comb * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(comb).clamp_min(1e-12))
 
+    def read_position(self, chunk_key: str, pos: int, area: int = WORD) -> "tuple[str | None, float, float]":
+        """Прямое O(1) позиционное внимание в свёрнутом чанке (`copy-задача`: «какое слово было pos-м?»).
+
+        Развязывает позицию `pos` (0-индекс) из волны `Z[chunk]` унитарным сопряжением `Φ_role^-(pos+1)`
+        и возвращает `(ключ_победителя, резонанс, видность)`. Не требует прокрутки всей цепочки `replay_echo`
+        и не обращается к таблице `_members`.
+        """
+        from house.laws import visibility
+        torch, _dev = torch_device()
+        if chunk_key not in self or int(pos) < 0:
+            return None, 0.0, 0.0
+        m = self._m
+        pop = (self.live[:m] & (self.area[:m] == int(area))).nonzero().flatten()
+        if pop.numel() == 0:
+            return None, 0.0, 0.0
+        z_ch = self.Z[self._r(chunk_key)]
+        p = int(pos) + 1
+        phi_p = self._role_cache.get(p)
+        if phi_p is None:
+            phi_p = self._role_phi ** p
+            self._role_cache[p] = phi_p
+        q_pos = z_ch * phi_p.conj()
+        sc = (self.Z[pop].conj() @ q_pos).real / self.n
+        k2 = min(2, int(pop.numel()))
+        top = torch.topk(sc, k2)
+        s1 = float(top.values[0])
+        s2 = float(top.values[1]) if k2 > 1 else 0.0
+        vis = visibility(s1, s2)
+        thr = 2.0 / float(np.sqrt(2.0 * self.n))
+        if s1 <= thr:
+            return None, round(s1, 4), 0.0
+        return self._key_at[int(pop[int(top.indices[0])])], round(s1, 4), round(vis, 4)
+
+    def attend(
+        self,
+        cue,
+        area: int = WORD,
+        *,
+        mode: str = "both",
+        sharpness: float = 3.0,
+        abstain_threshold: float = 0.05,
+        top_k: int = 8,
+    ) -> dict:
+        """Кристалл-нативное взвешенное внимание без softmax (Wave-LCA Attention):
+
+        Объединяет в один оператор 4 свойства, которых нет вместе ни в стандартном dot-product softmax,
+        ни в чистом argmax:
+          1. Две оси: симметричный контент (`MA`, `mode="content"`) и направленный причинный порядок
+             (`ME`, `mode="causal"`), либо обе сразу (`mode="both"`).
+          2. Отдельный `value`-поток: запрос `cue` читает суперпозицию `y = M(cue)` из связей 10D кристалла
+             (где `key != value`), затем кандидаты `pop` конкурируют по фоновому бару `bg` и степенному
+             заострению `ReLU(s - bg)^p` (без `exp()` и подбора температуры).
+          3. Взвешенная смесь-волна `wave = Σ w_i · Z_i` (`Σ w_i = 1`), пригодная напрямую для следующего
+             шага `ME/MA/MR` или вливания в `H_play`.
+          4. Честный отказ (`abstain=True`, `wave=0`), если никто не пробил фон над шумом голограммы.
+        """
+        from house.laws import visibility
+        torch, dev = torch_device()
+        zero_w = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        m = self._m
+        if m == 0:
+            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True, "energy": 0.0}
+        pop = (self.live[:m] & (self.area[:m] == int(area))).nonzero().flatten()
+        if pop.numel() == 0:
+            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True, "energy": 0.0}
+        q = self._cue(cue)
+        if mode == "causal":
+            y = self._bond_read(self._ME_tot, q)
+        elif mode == "content":
+            y = self._bond_read(self._MA_tot, q)
+        else:
+            y = self._bond_read_sum(self._ME_tot, self._MA_tot, q)
+        y_nrm = float(torch.linalg.vector_norm(y))
+        if y_nrm <= 1e-9:
+            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True, "energy": 0.0}
+        y_u = y * (float(np.sqrt(self.n)) / y_nrm)
+        Z_pop = self.Z[pop]
+        raw = (Z_pop.conj() @ y_u).real / self.n
+        # Адаптивный фоновый бар по популяции + шумовой пол 2σ голограммы (без экспоненты!)
+        sigma_n = TWO_SIGMA / float(np.sqrt(2.0 * self.n))
+        bg = float(raw.median()) if pop.numel() >= 3 else 0.0
+        mad = float((raw - bg).abs().median()) * 1.4826 if pop.numel() >= 3 else 0.0
+        bar = max(bg + max(mad, 0.0), sigma_n, float(abstain_threshold))
+        excess = (raw - bar).clamp(min=0.0)
+        p = max(1.0, float(sharpness))
+        w_raw = excess.pow(p)
+        w_sum = float(w_raw.sum())
+        if w_sum <= 1e-12:
+            return {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True, "energy": round(y_nrm / float(np.sqrt(self.n)), 4)}
+        w_norm = w_raw / w_sum
+        mix_wave = (w_norm.to(Z_pop.dtype)[:, None] * Z_pop).sum(dim=0)
+        mw_n = float(torch.linalg.vector_norm(mix_wave))
+        if mw_n > 1e-9:
+            mix_wave = mix_wave * (float(np.sqrt(self.n)) / mw_n)
+        nz = (w_norm > 1e-4).nonzero().flatten()
+        k_out = min(int(top_k), int(nz.numel()))
+        top_w = torch.topk(w_norm[nz], k_out)
+        weights = [(self._key_at[int(pop[nz[int(i)]])], round(float(v), 4)) for v, i in zip(top_w.values, top_w.indices)]
+        top_r = torch.topk(raw, min(2, int(pop.numel())))
+        s1 = float(top_r.values[0])
+        s2 = float(top_r.values[1]) if top_r.values.numel() > 1 else 0.0
+        return {
+            "wave": mix_wave,
+            "weights": weights,
+            "visibility": round(visibility(s1, s2), 4),
+            "abstain": False,
+            "energy": round(y_nrm / float(np.sqrt(self.n)), 4),
+        }
+
     def _context_wave(self, key: str):
         """Дистрибутивный контекстный отпечаток сборки в 10D кристалле: какие слова/контексты с ней со-встречаются (`MA + ME`).
         Две сборки из одного функционального класса (напр. «волк» и «заяц», встречавшиеся в общих контекстах),
