@@ -39,6 +39,7 @@ class BeliefCore(Core):
         self.link: dict[str, tuple] = {}
         self._members: dict[int, dict[int, float]] = {}
         self._echoes = {}
+        self._views = {}
         self._spectral: dict[int, int] = {}
         self._changed: set[int] = set()
         self._born = 0
@@ -295,6 +296,7 @@ class BeliefCore(Core):
         self._changed.difference_update(row_set)
         for r in rows:
             self._spectral.pop(r, None)
+            self._views.pop(r, None)
             self._members.pop(r, None)
         for wh in list(self._members):
             d = self._members[wh]
@@ -480,6 +482,9 @@ class BeliefCore(Core):
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
             out[name] = {key[r]: (int(v[r]) if attr == "lvl" else float(v[r])) for r in rows if v[r] > 0}
+        if self._views:
+            out["views"] = [[key[r], t] for r, (t, _) in self._views.items()]
+            out["crystal_views"] = np.stack([v.cpu().numpy() for _, v in self._views.values()])
         return out
 
     @classmethod
@@ -512,7 +517,7 @@ class BeliefCore(Core):
         inst._new = {str(k) for k in d["new"]}
         inst.episodes = [(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
                          for ph, at, age in d["episodes"]]
-        for cname, attr in (("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
+        for cname, attr in (("crystal_views", "_views"), ("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
                             ("crystal_MC", "MC"), ("crystal_MP", "MP"), ("crystal_MM", "MM"), ("crystal_MR", "MR"),
                             ("crystal_MG", "_att_gate")):
             if cname in d and d[cname] is not None:
@@ -530,7 +535,11 @@ class BeliefCore(Core):
                     arr = f16[..., 0] + 1j * f16[..., 1]
                 elif isinstance(arr, list):
                     arr = np.asarray(arr[0], dtype=np.float32) + 1j * np.asarray(arr[1], dtype=np.float32)
-                getattr(inst, attr).copy_(torch.as_tensor(arr, dtype=torch.complex64, device=dev))
+                values = torch.as_tensor(arr, dtype=torch.complex64, device=dev)
+                if attr == "_views":
+                    inst._views = {row[k]: (float(t), v.clone()) for (k, t), v in zip(d["views"], values, strict=True)}
+                else:
+                    getattr(inst, attr).copy_(values)
         if "att_meta" in d and isinstance(d["att_meta"], dict):
             am = d["att_meta"]
             if "theta" in am and len(am["theta"]) == len(inst._att_axes):

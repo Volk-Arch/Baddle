@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import datetime as _dt
 
-DAY_S = 24 * 3600                # сутки, с
+from memory.timewaves import BODY_RATES, DAY_S, PERIODS, phase, week_seconds
+
 #: середина сна, ч, и полуширина ночного окна вокруг неё, ч
 REM_TARGET_HOUR = 3.0
 REM_TRIGGER_HOUR_WINDOW = 1.5
@@ -16,10 +17,10 @@ REM_TRIGGER_HOUR_WINDOW = 1.5
 SLEEP_S = 8 * 3600
 
 
-def _wall_day_s() -> float:
-    """Час стены, с от полуночи, — свет мира дома без источника."""
+def _wall_week_s() -> float:
+    """Час стены, с от начала понедельника."""
     now = _dt.datetime.now()
-    return float(now.hour * 3600 + now.minute * 60 + now.second + now.microsecond / 1e6)
+    return float(now.weekday() * DAY_S + now.hour * 3600 + now.minute * 60 + now.second + now.microsecond / 1e6)
 
 
 class Night:
@@ -29,11 +30,19 @@ class Night:
     def __init__(self, day_s: "float | None" = None):
         self.mass_waking = 0.0           # синаптическая масса среды при пробуждении
         self._slept = False              # спал в этом ночном окне
-        self.day_s = _wall_day_s() if day_s is None else float(day_s) % DAY_S
+        self.entrain(_wall_week_s() if day_s is None else day_s)
 
     def entrain(self, day_s: float) -> None:
-        """Свет мира ставит фазу суток — час `day_s`, с от полуночи (захват ритма светом — Pittendrigh & Daan 1976)."""
-        self.day_s = float(day_s) % DAY_S
+        """Мир задаёт секунды от понедельника. Для одних суток началом служит полночь."""
+        self.waves = phase(BODY_RATES, float(day_s) % PERIODS[0])
+
+    @property
+    def week_s(self) -> float:
+        return week_seconds(self.waves)
+
+    @property
+    def day_s(self) -> float:
+        return self.week_s % DAY_S
 
     def in_night(self) -> bool:
         """Сутки тела стоят в ночном окне."""
@@ -49,7 +58,7 @@ class Night:
         (Moruzzi & Magoun 1949; Saper, Scammell & Lu 2005). В ночном окне — раз за окно, если масса выросла с пробуждения;
         удвоенная — в любой час; сутки идут. → давление сна, доля; None — спать сейчас (сон будит: `woke`)."""
         p, night = self.pressure(mass), self.in_night()
-        self.day_s = (self.day_s + float(dt)) % DAY_S
+        self.waves *= phase(BODY_RATES, float(dt) % PERIODS[0])
         if held:
             return p
         self._slept &= night

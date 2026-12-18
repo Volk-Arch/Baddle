@@ -19,6 +19,10 @@ _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
 BUNDLE_VERSION = "baddle-v13.0-wave10d"   # WaveCore на 10D золотом квазикристалле Z[τ]¹⁰ (без матриц синапсов M×M)
 
 
+_CRYSTAL_ARRAYS = ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MP",
+                   "crystal_MM", "crystal_MR", "crystal_MG", "crystal_views")
+
+
 def _pack_binary(data: dict, target_file) -> None:
     """Компактный бинарный бандл (`.baddle` / `.npz` — ZIP): числовые массивы (фазы `nodes`, суммы `sums`,
     коды уха `hearing.codes`) уходят в сжатые float32 numpy-буферы, структура и рёбра — в сжатый `meta.json`.
@@ -46,7 +50,7 @@ def _pack_binary(data: dict, target_file) -> None:
         arrays["bc_sums_im"] = im
     bc["sum_keys"] = sum_keys
     bc["sums"] = {}
-    for cname in ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MP", "crystal_MM", "crystal_MR", "crystal_MG"):
+    for cname in _CRYSTAL_ARRAYS:
         arr = bc.pop(cname, None)
         if arr is not None:
             arr = np.asarray(arr, dtype=np.complex64)
@@ -120,7 +124,7 @@ def _unpack_binary(source: Path) -> dict:
             elif "bc_sums.npy" in names:
                 arr = load_arr("bc_sums")
                 bc["sums"] = {k: [arr[i].real.tolist(), arr[i].imag.tolist()] for i, k in enumerate(sum_keys)}
-        for cname in ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MP", "crystal_MM", "crystal_MR", "crystal_MG"):
+        for cname in _CRYSTAL_ARRAYS:
             if f"{cname}_re.npy" in names:
                 re = load_arr(f"{cname}_re").astype(np.float32)
                 im = load_arr(f"{cname}_im").astype(np.float32)
@@ -306,7 +310,7 @@ class PersistenceMixin:
             self.vestibular = vestibular
             self.thing, self.thought = ThingFloor(self), Thought()
             self.thing.wake(data["things"])
-            night = Night(self.night.day_s)
+            night = Night(self.night.week_s)
             night.wake(data["night"])
             self.night, self._pressure = night, 0.0
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново

@@ -33,7 +33,7 @@ class SoundStream:
         self.level = self.energy = 0.0
         self.previous = np.zeros(len(f))
         self.projection = torch.as_tensor(bc.prepare(len(f)), device=dev)
-        self.read, self.write, self.weights, length = bc._lat.delays
+        length = bc._lat.delays[-1]
         self.history = [torch.zeros_like(bc.H)] * length
         self.trace = torch.zeros_like(bc.H)
         self.tail = np.empty(0)
@@ -43,9 +43,7 @@ class SoundStream:
 
     def interfere(self, j):
         """К полю приходит ток предыдущего такта, включая пути через развилки."""
-        torch, _ = torch_device()
-        incoming = torch.stack(self.history).flatten().index_select(0, self.read) * self.weights
-        past = torch.zeros_like(j).index_add_(0, self.write, incoming)
+        past = self.core._lat.arrive(self.history)
         self.history = [j + past] + self.history[:-1]
         return j * past.conj()
 

@@ -14,7 +14,7 @@ import numpy as np
 
 from house.device import torch_device
 from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, stein
-from memory import echo
+from memory import echo, timewaves
 from memory.crystal import K_BONDS, N_UNITS, OMEGA_ECHO_RAD_S, lattice as _crystal_lattice  # noqa: F401
 
 TAU_S = 1.5
@@ -1036,8 +1036,16 @@ class Core:
         return rows[keep], a[keep]
 
     # ── L3 тождество ──
-    def _identify(self, pop, cue) -> tuple:
-        c = self._cue(cue)
+    def _same_view(self, r, cue):
+        """У прежнего образца должно хватить прожитого изменения на остаток нового вида."""
+        if self._same_phase((self.Z[r].conj() @ cue).real / self.n):
+            return True
+        if r not in self._views:
+            return False
+        power, motion = timewaves.view_power(self._views[r], cue, self._lat.omega)
+        return bool(1 - power < motion.clamp_max(HALF_SATURATED))
+
+    def _identify(self, pop, c) -> tuple:
         rows, b, u, a = self._settle(pop, c)
         if rows.numel() == 0:
             return rows, None, 0.0, False
@@ -1047,8 +1055,8 @@ class Core:
         usual, chance = self._lures(pop, c)
         ctx = 1.0 if int(self.area[r]) == PLACE else float(self._context(rows[j:j + 1])[0])
         e = ctx * min(1.0, max(0.0, (float(b[j]) - usual) / max(mine - usual, 1e-12)))
-        same = float(b[j]) > chance and float(a[j]) > HALF_SATURATED and ctx > HALF_SATURATED
-        return rows[(a > 0.0) & (b > chance)], r, (1.0 if same else e), same
+        familiar = float(b[j]) > chance and float(a[j]) > HALF_SATURATED and ctx > HALF_SATURATED
+        return rows[(a > 0.0) & (b > chance)], r, (1.0 if familiar else e), familiar
 
     def _lures(self, pop, c) -> tuple:
         bound = TWO_SIGMA / float(np.sqrt(2.0 * self.n))
@@ -1079,8 +1087,13 @@ class Core:
         pop = self.live[:m] & (self.area[:m] == area)
         if floor is not None:
             pop &= self.lvl[:m] == float(floor)
-        _rows, r, e, same = self._identify(pop.nonzero().flatten(), cue)
-        return (None, 0.0, False) if r is None else (self._key_at[r], e, same)
+        c = self._cue(cue)
+        _rows, r, e, familiar = self._identify(pop.nonzero().flatten(), c)
+        if r is None:
+            return None, 0.0, False
+        # Знакомость управляет пластичностью и сном. Тождество читается отдельно.
+        same = self._same_view(r, c) if r in self._views else familiar
+        return self._key_at[r], e, same
 
     # ── запросы подсказкой (L2, только чтение) ──
     def surfaced(self, cue, floor: int, besides=()) -> list:
@@ -1390,22 +1403,25 @@ class Core:
             pop = self.live[:m] & (self.area[:m] == self.area[r])
             pop[r] = False
             cue = self.lex[r] if bool((self.lex[r].abs() > 0).any()) else zin
-            rows, lead, e, same = self._identify(pop.nonzero().flatten(), cue)
+            rows, lead, e, familiar = self._identify(pop.nonzero().flatten(), self._cue(cue))
             mask = torch.zeros(m, dtype=torch.bool, device=self.live.device)
             mask[rows] = True
             mask[r] = True
-            out[r] = (mask, lead, e, same)
+            out[r] = (mask, lead, e, familiar)
         return out
 
-    def _instar(self, on, xs, seen: dict) -> None:
+    def _instar(self, on, xs, seen: dict, start) -> None:
         torch, _dev = torch_device()
         m = self._m
         ended = False
-        for r, _k0, k1, zin, dream, _stream in on:
+        for r, k0, k1, zin, dream, _stream in on:
             ended |= self._k >= k1
             if zin is None:
                 continue
             area = int(self.area[r])
+            if area == THING and not dream:
+                trace = None if start == k0 else self._views.get(r)
+                self._views[r] = timewaves.observe(trace, zin, self._lat.omega, (self._k - start) * GRAIN_S)
             self._changed.add(r)
             w = torch.zeros(m, dtype=xs.dtype, device=xs.device)
             w[r] = xs[r]
@@ -1421,21 +1437,21 @@ class Core:
                 self.wt[nz] += w[nz]
             if area == WORD:
                 continue
-            _mask, lead, e, same = seen[r]
+            _mask, lead, e, familiar = seen[r]
             key = self._key_at[r]
             if lead is not None:
                 self.link[key] = (self._key_at[lead], e)
             if area != THING:
-                if not same:
+                if not familiar:
                     others = (w > 0.0) & self.live[:m]
                     others[r] = False
                     self.tag[:m][others] = 0.0
             elif dream:
-                if not (same and lead is not None and float(self.tag[lead]) <= 0.0):
+                if not (familiar and lead is not None and float(self.tag[lead]) <= 0.0):
                     others = (w > 0.0) & self.live[:m]
                     others[r] = False
                     self.tag[:m][others] = 0.0
-            elif same:
+            elif familiar:
                 self._new.discard(key)
             else:
                 self._new.add(key)
@@ -1532,7 +1548,7 @@ class Core:
                 aff[r] = strength
             seen = self._explained(on)
             expl = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
-            for mask_r, _lead, _e, _same in seen.values():
+            for mask_r, _lead, _e, _familiar in seen.values():
                 expl[:m] = torch.maximum(expl[:m], mask_r.to(expl.dtype))
             xs = torch.zeros(m, dtype=torch.float32, device=dev)
             k_seg, lit = self._k, []
@@ -1557,7 +1573,7 @@ class Core:
                     self._forecast = self._together(on, body, k_next - k_seg)
                 if self._forecast is not None and ci.numel():
                     self._forecast = self._clamp_wave(self._forecast, Zs, Gi, 0.0)
-                self._instar(on, xs, seen)
+                self._instar(on, xs, seen, k_seg)
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
                         for i, row in enumerate(codes)]

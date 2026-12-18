@@ -21,6 +21,8 @@ from scipy import sparse
 from scipy.spatial import cKDTree, distance
 from scipy.special import jv
 
+from memory.timewaves import phase
+
 TAU = (1.0 + 5.0 ** 0.5) / 2.0               # золотое сечение
 _TAU_ = -1.0 / TAU                           # сопряжение Галуа τ′ = −1/τ
 _S5 = 5.0 ** 0.5
@@ -40,7 +42,7 @@ _LATTICE_CACHE: dict = {}
 def clock(n):
     """Золотая временная ось. По одному a+bτ в полосе |a+bτ′| ≤ ½ для каждого b."""
     shadow = np.arange(n) * _TAU_
-    return np.exp(2j * np.pi * (shadow - np.rint(shadow))).astype(np.complex64)
+    return phase(2 * np.pi * (shadow - np.rint(shadow))).astype(np.complex64)
 
 
 def numbers(lo: float, hi: float, rlo: float, rhi: float) -> tuple[np.ndarray, np.ndarray]:
@@ -110,14 +112,21 @@ def delayed_edges(n, past, future, weight, ticks):
     """Дробный тик делит амплитуду между двумя прошлыми кадрами. Нулевого хода нет."""
     from house.device import torch_device
     torch, dev = torch_device()
-    age = torch.as_tensor(ticks, dtype=weight.dtype, device=dev) - 1
-    share = age.frac()
-    src = past + n * age.long()
+    frac, whole = np.modf(ticks)
+    share = torch.as_tensor(frac, dtype=weight.dtype, device=dev)
+    src = past + n * torch.as_tensor(whole - 1, dtype=torch.long, device=dev)
     extra = share > 0
     read = torch.cat((src, src[extra] + n))
     write = torch.cat((future, future[extra]))
     w = torch.cat((weight * (1-share), (weight * share)[extra]))
-    return read, write, w, int(np.ceil(np.max(ticks, initial=1)))
+    length = int(np.ceil(np.max(ticks, initial=1)))
+
+    def spectrum(rate):
+        # Смесь фаз соседних тиков на тех же рёбрах.
+        factor = phase(-rate, whole) * (1 + frac * (phase(-rate) - 1))
+        return weight * torch.as_tensor(factor, dtype=torch.complex64, device=dev)
+
+    return (read, write, w, length), spectrum
 
 
 def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: float = OMEGA_RAD_S, order: int = 6):
@@ -222,24 +231,36 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     # На развилке энергия делится между выходами, на слиянии — между входами.
     degree = torch.bincount(future)[future] * torch.bincount(past)[past]
     weight = degree.float().rsqrt()
-    layers = tuple(zip(past.split(sizes), future.split(sizes), weight.split(sizes)))
+    delays, spectrum = delayed_edges(n, past, future, weight, ticks)
+
+    def arrive(history):
+        """Запаздывающий шаг A на тех же рёбрах, что и сумма путей."""
+        read, write, w, _ = delays
+        signal = torch.stack(history).flatten().index_select(0, read)
+        return torch.zeros_like(history[0]).index_add_(0, write, signal * w)
+
+    def layers_for(taps):
+        return tuple(zip(past.split(sizes), future.split(sizes), taps.split(sizes)))
+
+    dc = layers_for(weight)
 
     def front(wave):
         """За один такт амплитуда проходит ровно одно причинное ребро A."""
         return torch.zeros_like(wave).index_add_(-1, future, wave.index_select(-1, past) * weight)
 
-    def propagate_order(wave, adjoint=False):
-        """Запаздывающая сумма по всем путям G=(I−A)⁻¹. A нормирован по входам и выходам."""
+    def propagate_order(wave, adjoint=False, *, rate=0.0):
+        """G(ω)=(I−A(ω))⁻¹. В MP берётся интеграл по времени, ω=0."""
+        layers = layers_for(spectrum(rate)) if rate else dc
         field = wave.clone()
         for src, dst, weight in reversed(layers) if adjoint else layers:
             if adjoint:
-                src, dst = dst, src
+                src, dst, weight = dst, src, weight.conj()
             field.index_add_(-1, dst, field.index_select(-1, src) * weight)
         return field
 
     th = float(omega) * float(dt)
     cf = [complex(jv(0, th))] + [2.0 * ((-1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
-    cb = [complex(jv(0, th))] + [2.0 * ((+1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
+    cb = [c.conjugate() for c in cf]
 
     def _spmv(x):
         return (x[h_idx_t] * h_val_t).sum(dim=1)
@@ -279,6 +300,6 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         return y / y.abs().clamp_min(1e-6)
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
-        n=n, k=k_bonds, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=propagate_order,
-        delays=delayed_edges(n, past, future, weight, ticks), ticks=ticks)
+        n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=propagate_order,
+        delays=delays, arrive=arrive, ticks=ticks)
     return hit

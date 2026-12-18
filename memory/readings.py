@@ -229,9 +229,7 @@ class Now:
             power, winner = back.max(0)
             share = strength * float(back[peers == i].sum() / power.clamp_min(1e-12))
             if share > HALF_SATURATED:
-                # «Тот самый» — только если максимум вернулся к фазе исходного вида.
-                overlap = (bc.Z[r].conj() @ bc.Z[peers[winner]]).real / bc.n
-                return bc._key_at[word], share, bc._same_phase(overlap)
+                return bc._key_at[word], share, bc._same_view(int(peers[winner]), bc.Z[r])
         return None, 0.0, False
 
     def members(self, key) -> list:
