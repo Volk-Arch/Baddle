@@ -1,14 +1,18 @@
 """Разные часы, один фазовый ход. Никаких реальных файлов пользователя."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 
 import numpy as np
 
 from house.device import torch_device
 from memory.crystal import lattice
-from memory.field import BeliefCore, GRAIN_S, THING, WORD
+from memory.field import BeliefCore, GRAIN_S, THING, WORD, ViewEpisode
+from memory.hippocampus import Hippocampus
 from memory.night import DAY_S, Night
+from memory.perirhinal import Familiarity
+from memory.things import ThingFloor
 from memory.timewaves import BODY_RATES, observe, phase, view_power, week_seconds
 from scripts.bench_turn import image
 
@@ -73,6 +77,96 @@ class TimeTests(TestCase):
                                        torch.vdot(x, lat.order(y, True, rate=rate)), atol=2e-5, rtol=2e-5)
 
 
+def roundtrip(bc):
+    from house.bundle import _pack_binary, _unpack_binary
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "view.baddle"
+        with path.open("wb") as f:
+            _pack_binary({"soul": {"belief_core": bc.to_dict()}, "hearing": {"codes": {}}}, f)
+        return BeliefCore.from_dict(_unpack_binary(path)["soul"]["belief_core"])
+
+
+class FixationTests(TestCase):
+    def test_background_has_one_vote_per_fixation(self):
+        torch, _ = torch_device()
+        a, b, c = np.eye(3)
+        eye = Familiarity()
+        eye.code(a, dt=.1)
+        for _ in range(8):
+            eye.code(a, continuing=True, dt=.1)
+        x = eye.code(b, continuing=True, dt=.3)
+        torch.testing.assert_close(x, torch.as_tensor(b, device=x.device))
+        self.assertEqual(eye.to_dict()["n"], 1)
+        np.testing.assert_allclose(eye.to_dict()["mean"], [.75, .25, 0])
+        eye.code(c)
+        np.testing.assert_allclose(eye.to_dict()["mean"], [.375, .125, .5])
+        restored = Familiarity()
+        restored.restore(eye.to_dict())
+        torch.testing.assert_close(restored.code(b, continuing=True), eye.code(b))
+
+    def test_repeated_fixations_keep_the_direction_of_a_constant_view(self):
+        torch, _ = torch_device()
+        for v in (np.eye(3)[0], np.random.default_rng(10).standard_normal(4096)):
+            eye = Familiarity()
+            original = eye.code(v)
+            for _ in range(4):
+                x = eye.code(v)
+                torch.testing.assert_close(x / x.norm(), original)
+                probe, = eye.codes([v])
+                torch.testing.assert_close(probe / probe.norm(), original)
+
+    def test_legacy_and_live_views_share_a_bundle_with_episodes(self):
+        torch, _ = torch_device()
+        bc = BeliefCore(512, k_bonds=16)
+        phases = np.arange(bc.n, dtype=float)
+        legacy = bc.to_dict()
+        legacy["episodes"] = [[phases.tolist(), None, 120]]
+        bc = BeliefCore.from_dict(legacy)
+        self.assertIsNone(bc.episodes[0].trace)
+        modes = observe(None, bc._z(-phases), bc._lat.omega, .3)
+        bc.episodes.append(ViewEpisode(-phases, None, 0., (.3, modes[1].cpu())))
+        k = bc.input(THING, phases, 0., .09)
+        bc.live_to(.09)
+        restored = roundtrip(bc)
+        self.assertIsNone(restored.episodes[0].trace)
+        self.assertEqual(restored.episodes[0].age, 120)
+        torch.testing.assert_close(restored.episodes[1].trace[1], modes[1].cpu(), atol=.0003, rtol=.001)
+        torch.testing.assert_close(restored._views[restored._r(k)][1], bc._views[bc._r(k)][1],
+                                   atol=.0001, rtol=.001)
+
+    def test_unlabelled_turn_via_episode_and_sleep(self):
+        bc = BeliefCore(2048, k_bonds=32)
+        rng = np.random.default_rng(18)
+        a, b = rng.uniform(-.70, .70, (2, 24, 4))
+        b[:12] = a[:12]
+        rt = SimpleNamespace(substrate=SimpleNamespace(belief_core=bc), _frame_dt=.09)
+        floor = ThingFloor(rt)
+        for i, angle in enumerate(range(-40, 41, 10)):
+            rt._clock = bc.lived_to
+            k = floor.moment(image(a, angle), (0., 0.), i == 0, np.zeros_like)
+            bc.live_to(rt._clock + rt._frame_dt)
+        self.assertEqual(floor.cortex.to_dict()["n"], 1)
+        own, other = bc.project_rows(floor.cortex.codes([image(a, 15), image(b, 15)]))
+        for _ in range(40):
+            bc.input(WORD, rng.random(bc.n)*6, bc.lived_to, bc.lived_to+.30)
+            bc.live_to(bc.lived_to+.30)
+            if k not in bc:
+                break
+        self.assertNotIn(k, bc)
+        self.assertEqual(len(bc.episodes), 1)
+        self.assertFalse(bc.explain(THING, own)[2])
+        restored = roundtrip(bc)
+        ep, = restored.episodes
+        self.assertAlmostEqual(ep.trace[0], .81)
+        self.assertEqual(ep.trace[1].device.type, "cpu")
+        self.assertEqual(Hippocampus().replay(restored, 28800), 1)
+        restored.wake_at(0, slept=28800)
+        key, _, same = restored.explain(THING, own)
+        self.assertTrue(same)
+        self.assertFalse(restored.explain(THING, other)[2])
+        self.assertAlmostEqual(restored._views[restored._r(key)][0], .81)
+
+
 class ViewTests(TestCase):
     def setUp(self):
         bc = self.bc = BeliefCore(2048, k_bonds=32)
@@ -128,14 +222,8 @@ class ViewTests(TestCase):
         self.assertEqual(bc._views[r][0], GRAIN_S)
 
     def test_view_survives_binary_bundle_and_releases_slot(self):
-        from house.bundle import _pack_binary, _unpack_binary
-        bc = self.bc
-        bc.wake_at(0, slept=8*3600)
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "view.baddle"
-            with path.open("wb") as f:
-                _pack_binary({"soul": {"belief_core": bc.to_dict()}, "hearing": {"codes": {}}}, f)
-            restored = BeliefCore.from_dict(_unpack_binary(path)["soul"]["belief_core"])
+        self.bc.wake_at(0, slept=8*3600)
+        restored = roundtrip(self.bc)
         self.assertTrue(restored.explain(THING, self.new)[2])
         self.assertFalse(restored.explain(THING, self.other)[2])
         r = restored._r(self.key)

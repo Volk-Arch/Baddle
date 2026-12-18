@@ -20,6 +20,7 @@ class ThingFloor:
     def __init__(self, rt):
         self.rt = rt
         self.cortex = Familiarity()        # периринальная кора: код вида против прожитого среднего
+        self._fixating = False
         self._at: dict = {}                # держимая вещь → направление её последнего входа (рад, голова); едет с миром
 
     def prepare(self, view) -> None:
@@ -33,9 +34,13 @@ class ThingFloor:
         bc = self.rt.substrate.belief_core
         self._ride(shift_at)
         if view is None or not bool(view.any()):
+            self._fixating = False
             return None
         rt = self.rt
-        key = bc.input(THING, bc.project(self.cortex.code(view)), rt._clock, rt._clock + rt._frame_dt, onset=saccade)
+        continuing = self._fixating and not saccade and bc._driving(THING) is not None
+        code = self.cortex.code(view, continuing=continuing, dt=rt._frame_dt)
+        key = bc.input(THING, bc.project(code), rt._clock, rt._clock + rt._frame_dt, onset=not continuing)
+        self._fixating = True
         self._at[key] = (float(at[0]), float(at[1]))
         return key
 

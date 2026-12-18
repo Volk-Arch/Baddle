@@ -2,7 +2,7 @@
 McClelland, McNaughton & O'Reilly 1995). Эпизод речи — целое среды. Звучание хранит MC, совместный отклик
 читает `speech.meaning.resonance`. Гиппокамп держит голоса источников и очередь ночного закрепления.
 Эпизод ВЕЩИ — неузнанный
-корой вид: днём он строения не рождает и падает из коры эпизодом (`BeliefCore.episodes`: волна ⊕ клетка места; L12); КАЖДУЮ
+корой вид: днём он строения не рождает и падает из коры эпизодом (`BeliefCore.episodes`: волна ⊕ ход ракурса ⊕ клетка места; L12); КАЖДУЮ
 НОЧЬ гиппокамп проигрывает свои эпизоды коре (реплей — Wilson & McNaughton 1994) ПО МЕСТАМ — эпизоды одной клетки подряд,
 клетки в порядке первой встречи (сборка места реактивирует встреченное в нём — Ólafsdóttir, Bush & Barry 2018), — эпизод
 за миг, тем же входом, что днём мир, с клеткой места рядом, — и кора учится строению со скоростью сна: вещь рождается из
@@ -71,24 +71,28 @@ class Hippocampus:
         лабильный след, что его впитал). Остаётся эпизод, что корой не стал (его не припомнили, его след не захвачен) и ещё
         ждёт повтора (`KEEP_S`). Под замком ядра. → эпизодов проиграно."""
         eps, bc.episodes = bc.episodes, []
-        first: dict = {}
-        for i, (_ph, at, _age) in enumerate(eps):
-            if at not in first:
-                first[at] = i
-        eps = sorted(eps, key=lambda e: first[e[1]])                 # по местам, внутри места — по порядку (sorted устойчив)
+        first = {}
+        for i, ep in enumerate(eps):
+            first.setdefault(ep.place, i)
+        eps.sort(key=lambda ep: first[ep.place])
         t, kids, known = bc.lived_to, [], []
-        for ph, at, _age in eps:
-            kids.append(bc.input(THING, ph, t, t + MOMENT_S, replay=True))
-            if at is not None and at in bc:
-                bc.input(PLACE, None, t, t + MOMENT_S, key=at, replay=True)
+        for ep in eps:
+            kid = bc.input(THING, ep.phases, t, t + MOMENT_S, replay=True)
+            kids.append(kid)
+            if ep.trace is not None:
+                # Восстановить исходную выдержку. Время сна к ней не прибавляется.
+                duration, modes = ep.trace
+                bc._views[bc._r(kid)] = duration, modes.to(bc.Z.device)
+            if ep.place is not None and ep.place in bc:
+                bc.input(PLACE, None, t, t + MOMENT_S, key=ep.place, replay=True)
             t += MOMENT_S
             bc.live_to(t)
-            known.append(bc.now().explained(kids[-1])[1] >= 1.0)      # припомнилось — впитано корой
+            known.append(bc.now().explained(kid)[1] >= 1.0)
         now = bc.now()
-        for (ph, at, age), kid, k in zip(eps, kids, known):
-            taken = now.key(kid) is not None and not now.labile(kid)     # след захвачен повтором — стал вещью
-            if not (k or taken) and age + slept < KEEP_S:
-                bc.episodes.append((ph, at, age + slept))
+        for ep, kid, k in zip(eps, kids, known):
+            taken = now.key(kid) is not None and not now.labile(kid)
+            if not (k or taken) and ep.age + slept < KEEP_S:
+                bc.episodes.append(ep._replace(age=ep.age + slept))
         return len(eps)
 
     def __contains__(self, whole) -> bool:

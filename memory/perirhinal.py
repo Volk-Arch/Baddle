@@ -25,17 +25,17 @@ class Familiarity:
     """Знакомость одного входа: код против прожитого среднего, зернистый слой (анатомия — сид 0, связка её не несёт), веса к
     выходу (1 — покой: невиданное)."""
 
-    __slots__ = ("_gran", "_w", "_mean", "_n")
+    __slots__ = ("_gran", "_w", "_mean", "_n", "_before", "_elapsed", "_base")
 
     def __init__(self):
         self._gran = None                  # входы зернистых клеток — строится первым видом своей ширины
         self._w = None                     # веса зернистых клеток к выходу
         self._mean = None                  # прожитый средний вид (единичных) — против него код
         self._n = 0
+        self._before = None
 
-    def code(self, view):
-        """Вид → код (`_against`), и вид входит в прожитое среднее. Ширина — первого прожитого вида; вид другой ширины — новая
-        кора. → код (тензор)."""
+    def code(self, view, *, continuing=False, dt=1.0):
+        """Код относительно фона до фиксации. Кадры одной фиксации усредняются по длительности."""
         import torch
         from house.device import torch_device
         _t, dev = torch_device()
@@ -43,10 +43,20 @@ class Familiarity:
         v = v / torch.linalg.vector_norm(v).clamp_min(1e-12)
         if self._mean is None or self._mean.numel() != v.numel():
             self._mean, self._n, self._gran, self._w = torch.zeros_like(v), 0, None, None
-        x = self._against(v)
-        self._n += 1
-        self._mean += (v - self._mean) / self._n
-        return x
+            self._before = None
+        # Одна фиксация даёт одно наблюдение фона. За весь её ход
+        # вычитаем только фон, уже известный в начале взгляда.
+        if dt <= 0:
+            return v - self._background()
+        if not continuing or self._before is None:
+            self._before = self._background()
+            self._n += 1
+            self._elapsed = 0.0
+            self._base = self._mean.clone()
+        self._elapsed += dt
+        target = self._base + (v - self._base) / self._n
+        self._mean += (target - self._mean) * (dt / self._elapsed)
+        return v - self._before
 
     def codes(self, views):
         """Виды строками → коды без учёбы (чтение кандидатов взгляда коры не меняет), одним проходом — тот же закон, что
@@ -56,13 +66,19 @@ class Familiarity:
         _t, dev = torch_device()
         V = torch.as_tensor(np.asarray(views, dtype=np.float64), device=dev).reshape(len(views), -1)
         V = V / torch.linalg.vector_norm(V, dim=1, keepdim=True).clamp_min(1e-12)
-        return V if self._mean is None or self._mean.numel() != V.shape[1] else self._against(V)
+        return V if self._mean is None or self._mean.numel() != V.shape[1] else V - self._background()
 
-    def _against(self, v):
-        """Единичный вид (или виды строками) против прожитого среднего видов ДО него, сжатого к нулю на шум своей выборки
-        (James & Stein 1961: у N единичных шум среднего 1/N — у первого вида среднего нет, код — вид как есть)."""
+    def _background(self):
+        """Шум среднего ограничен выборочной дисперсией / N.
+        У каждого среднего за фиксацию квадрат нормы не больше единицы."""
         m2 = float(self._mean.pow(2).sum())
-        return v - (stein(1.0 / self._n, m2) if self._n and m2 > 0.0 else 0.0) * self._mean
+        if self._n < 2 or m2 == 0:
+            return self._mean * 0
+        noise = max(0.0, 1 - m2) / (self._n - 1)
+        # Полное вычитание постоянного вида уничтожило бы направление.
+        # Оставляем различимый остаток в точности входа проектора.
+        share = min(stein(noise, m2), 1.0 - np.finfo(np.float32).eps)
+        return float(share) * self._mean
 
     def live(self, x) -> float:
         """Код `x` прожит: сработавшие зернистые клетки — k сильнейших сумм своих входов; выход — их средний вес против среднего слоя; анти-Хебб гасит их веса
@@ -94,3 +110,4 @@ class Familiarity:
         self._w = None if d["w"] is None else torch.as_tensor(np.asarray(d["w"], dtype=np.float32), device=dev)
         self._mean = None if d["mean"] is None else torch.as_tensor(np.asarray(d["mean"], dtype=np.float64), device=dev)
         self._n, self._gran = int(d["n"]), None
+        self._before = None

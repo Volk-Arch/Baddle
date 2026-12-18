@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import numpy as np
 
@@ -21,6 +22,13 @@ _ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "ta
 _WAVES = ("Z", "lex")
 #: активность — гаснет при пробуждении; прочее — память
 _ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
+
+
+class ViewEpisode(NamedTuple):
+    phases: np.ndarray
+    place: str | None
+    age: float
+    trace: tuple | None = None   # длительность и три моды на CPU, без кадров
 
 
 class BeliefCore(Core):
@@ -49,7 +57,7 @@ class BeliefCore(Core):
         self._incident = []
         self._last: dict = {}
         self._new: set = set()
-        self.episodes: list = []
+        self.episodes: list[ViewEpisode] = []
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
         self._ax_buf, self._zc_buf = None, None
         self._feed_cache = self._forecast = None
@@ -286,7 +294,11 @@ class BeliefCore(Core):
                         j = int(sc.argmax())
                         if float(sc[j]) > TWO_SIGMA / float(np.sqrt(2.0 * self.n)):
                             at = self._key_at[int(pl_rows[j])]
-                    self.episodes.append((np.angle(self.Z[r].cpu().numpy()).astype(float) % TWO_PI, at, 0.0))
+                    trace = self._views.get(r)
+                    if trace is not None:
+                        trace = (trace[0], trace[1].cpu())
+                    ph = np.angle(self.Z[r].cpu().numpy()).astype(float) % TWO_PI
+                    self.episodes.append(ViewEpisode(ph, at, 0.0, trace))
         ix = torch.as_tensor(rows, device=dev)
         for name in _ROWS + _WAVES:
             getattr(self, name)[ix] = 0
@@ -461,7 +473,7 @@ class BeliefCore(Core):
             "born": int(self._born),
             "mass": float(self._mass_acc),
             "new": sorted(k for k in self._new if k in self._row),
-            "episodes": [[np.round(p, 6).tolist(), at, float(age)] for p, at, age in self.episodes],
+            "episodes": [[np.round(ep.phases, 6).tolist(), ep.place, ep.age] for ep in self.episodes],
             # Сырые комплексные массивы 10D кристалла — упаковщик `.baddle` кладёт их прямо в бинарные `.npy`!
             "crystal_ME": self.ME.cpu().numpy(),
             "crystal_MA": self.MA.cpu().numpy(),
@@ -482,9 +494,12 @@ class BeliefCore(Core):
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
             out[name] = {key[r]: (int(v[r]) if attr == "lvl" else float(v[r])) for r in rows if v[r] > 0}
-        if self._views:
-            out["views"] = [[key[r], t] for r, (t, _) in self._views.items()]
-            out["crystal_views"] = np.stack([v.cpu().numpy() for _, v in self._views.values()])
+        # У живого образца адрес строковый, у эпизода — позиция в очереди.
+        views = [(key[r], trace) for r, trace in self._views.items()]
+        views.extend((i, ep.trace) for i, ep in enumerate(self.episodes) if ep.trace is not None)
+        if views:
+            out["views"] = [[k, t] for k, (t, _) in views]
+            out["crystal_views"] = np.stack([v.cpu().numpy() for _, (_, v) in views])
         return out
 
     @classmethod
@@ -515,7 +530,7 @@ class BeliefCore(Core):
         inst._born = int(d["born"])
         inst._mass_acc = float(d["mass"])
         inst._new = {str(k) for k in d["new"]}
-        inst.episodes = [(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
+        inst.episodes = [ViewEpisode(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
                          for ph, at, age in d["episodes"]]
         for cname, attr in (("crystal_views", "_views"), ("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
                             ("crystal_MC", "MC"), ("crystal_MP", "MP"), ("crystal_MM", "MM"), ("crystal_MR", "MR"),
@@ -535,11 +550,15 @@ class BeliefCore(Core):
                     arr = f16[..., 0] + 1j * f16[..., 1]
                 elif isinstance(arr, list):
                     arr = np.asarray(arr[0], dtype=np.float32) + 1j * np.asarray(arr[1], dtype=np.float32)
-                values = torch.as_tensor(arr, dtype=torch.complex64, device=dev)
                 if attr == "_views":
-                    inst._views = {row[k]: (float(t), v.clone()) for (k, t), v in zip(d["views"], values, strict=True)}
+                    for (k, t), v in zip(d["views"], arr, strict=True):
+                        if isinstance(k, int):
+                            trace = float(t), torch.tensor(v, dtype=torch.complex64, device="cpu")
+                            inst.episodes[k] = inst.episodes[k]._replace(trace=trace)
+                        else:
+                            inst._views[row[k]] = float(t), torch.tensor(v, dtype=torch.complex64, device=dev)
                 else:
-                    getattr(inst, attr).copy_(values)
+                    getattr(inst, attr).copy_(torch.as_tensor(arr, dtype=torch.complex64, device=dev))
         if "att_meta" in d and isinstance(d["att_meta"], dict):
             am = d["att_meta"]
             if "theta" in am and len(am["theta"]) == len(inst._att_axes):
