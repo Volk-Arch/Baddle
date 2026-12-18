@@ -1,5 +1,6 @@
 """Обратный ход должен объяснять данные за пределами самого узла."""
 from unittest import TestCase
+from unittest.mock import patch
 
 import numpy as np
 
@@ -22,6 +23,46 @@ class CounterwaveTests(TestCase):
                 bc.input(WORD, self.ph[i+1], t, t+.24)
                 bc.live_to(t+.24)
         bc.wake_at(0)
+
+    def test_pending_wave_settles_on_the_expected_view(self):
+        self.teach()
+        bc = self.bc
+        cues = self.ph[[0, 2]]
+        for seen in (0, 2):
+            bc.wake_at(0)
+            bc.incident(self.z[1], 1.)
+            bc.live_to(GRAIN_S)
+            self.assertTrue(bc.orienting())
+            self.assertGreater(*bc.orient(cues))
+            bc.input(THING, self.ph[seen], GRAIN_S, 2*GRAIN_S, key=f"вещь:{seen}")
+            bc.live_to(2*GRAIN_S)
+            if seen == 0:
+                # Совпадение снимает вклад ожидания без подъёма противоположного кандидата.
+                np.testing.assert_allclose(bc.orient(cues), bc.tuned(THING, cues), atol=1e-6)
+            else:
+                self.assertGreater(*bc.orient(cues))
+        bc.wake_at(0)
+        self.assertFalse(bc.orienting())
+
+    def test_free_front_forgets_in_elapsed_time(self):
+        from memory.core import TAU_S
+        torch, _ = torch_device()
+        self.teach()
+        bc = self.bc
+        bc.incident(self.z[1], .6)
+        bc.live_to(GRAIN_S)
+        initial = bc._pending.clone()
+        for k in (2, 7, 51):
+            bc.live_to(k * GRAIN_S)
+            torch.testing.assert_close(bc._pending, initial * np.exp(-(k-1)*GRAIN_S/TAU_S))
+        self.assertFalse(BeliefCore.from_dict(bc.to_dict()).orienting())
+        bc.wake_at(0)
+        bc._MA_tot.zero_()
+        bc.MA.zero_()
+        bc.incident(self.z[1], 1.)
+        bc.live_to(GRAIN_S)
+        self.assertFalse(bc.orienting())
+        np.testing.assert_allclose(bc.orient(self.ph[::2]), 1.)
 
     def test_no_local_return_even_with_strong_memory(self):
         torch, _ = torch_device()
@@ -118,3 +159,72 @@ class CounterwaveTests(TestCase):
         self.assertLess(recovered(self.z[-1]), .02)
         for wave in bc.counterwave(self.z[0]*0):
             self.assertFalse(bool(wave.any()))
+
+
+PULSE = 8
+
+
+def train(seed, route):
+    bc = BeliefCore(2048, k_bonds=32)
+    bc._use_labels = False
+    a, b, c = np.random.default_rng(seed).uniform(0, 2*np.pi, (3, 2, bc.n))
+    end = PULSE * GRAIN_S
+    bridge = set()
+    # Одинаковые число, длительность и порядок показов. Быстрое поле между ними погашено.
+    for _ in range(4):
+        for i in range(2):
+            bc.wake_at(0)
+            bc.input(WORD, a[i], 0, end, stream="a")
+            bridge.add(bc.input(WORD, b[i], 0, end, stream="b"))
+            bc.live_to(end)
+            bc.wake_at(0)
+            bc.input(WORD, b[i ^ route], 0, end, stream="b")
+            bc.input(THING, c[i], 0, end)
+            bc.live_to(end)
+    bc.wake_at(0)
+    return bc.to_dict(), a, b, c, bridge
+
+
+def read(bc, cue, b, c):
+    bc.wake_at(0)
+    bc.input(WORD, cue, 0, PULSE * GRAIN_S, stream="a")
+    rows = []
+    for t in range(1, 2*PULSE+1):
+        bc.live_to(t * GRAIN_S)
+        rows.append([*bc.tuned(WORD, b), *bc.tuned(THING, c)])
+    return np.array(rows)
+
+
+def compare(state, cue, b, c, bridge):
+    # Ответ полного поля и два вмешательства при чтении той же памяти.
+    full = read(BeliefCore.from_dict(state), cue, b, c)
+    bc = BeliefCore.from_dict(state)
+    with patch.object(bc, "counterwave", lambda x, prediction: (x, None, x)):
+        silent = read(bc, cue, b, c)
+    bc = BeliefCore.from_dict(state)
+    rows = [bc._r(key) for key in bridge]
+    feed = bc._wave_feed
+
+    def cut(out, m):
+        v = out.clone()
+        v[rows] = 0
+        return feed(v, m)
+
+    with patch.object(bc, "_wave_feed", cut):
+        blocked = read(bc, cue, b, c)
+    return np.stack([full, silent, blocked])
+
+
+class RelayTests(TestCase):
+    def test_indirect_recall_follows_rewired_bridge(self):
+        for route in (0, 1):
+            state, a, b, c, bridge = train(19, route)
+            for i in range(2):
+                with self.subTest(route=route, cue=i):
+                    full, silent, cut = compare(state, a[i], b, c, bridge)
+                    j = i ^ route
+                    self.assertGreater(full[PULSE-1, i], full[PULSE-1, 1-i])
+                    self.assertGreater(full[-1, 2+j], full[-1, 3-j])
+                    np.testing.assert_allclose(cut[-1, 2:], 1.)
+                    np.testing.assert_allclose(silent[:PULSE], 1.)
+                    np.testing.assert_allclose(silent[PULSE:], full[PULSE:], atol=1e-6)

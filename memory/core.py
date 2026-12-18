@@ -1144,6 +1144,24 @@ class Core:
                      key=lambda kv: -kv[1])
         return res[:6]
 
+    def orienting(self) -> bool:
+        # По Коши 2n·проекция² ≤ 2‖волна‖². Ниже точности gain остаётся единицей.
+        return self._pending is not None and 2 * float(self._pending.norm())**2 > np.finfo(np.float32).eps
+
+    def orient(self, cues) -> np.ndarray:
+        """Глаз проверяет виды на ещё не погашенном ожидании. Шум единичной волны оставляет слабый ответ слабым."""
+        gain = self.tuned(THING, cues)
+        if self._pending is None or not len(cues):
+            return gain
+        torch, _ = torch_device()
+        z = torch.exp(1j * torch.as_tensor(cues, device=self.H.device)).to(self.H.dtype)
+        response = self._projection(self._pending, z)
+        # Вычитаем уже объяснённое в отклике. Вычитание в самой волне усилило бы противофазу.
+        if self._absorbed is not None:
+            response = (response - self._absorbed).clamp_min(0)
+        power = response.square() + 0.5 / self.n
+        return gain * (power / power.max()).cpu().numpy()
+
     def tuned(self, area: int, cues) -> np.ndarray:
         torch, _dev = torch_device()
         weights = self._inside(area)
@@ -1165,9 +1183,12 @@ class Core:
         return wave - z * ((z.conj() @ wave).real / self.n)
 
     def _response(self, wave, rows):
+        return self._projection(wave, self.Z[rows])
+
+    def _projection(self, wave, z):
         """Положительная проекция сверх пола шума этой волны."""
         floor = TWO_SIGMA * wave.norm() / (self.n * float(np.sqrt(2.0)))
-        return ((self.Z[rows] @ wave.conj()).real / self.n - floor).clamp_min(0.0)
+        return ((z @ wave.conj()).real / self.n - floor).clamp_min(0.0)
 
     def _wave_feed(self, out_vec, m: int):
         """Волновая подача через кристалл `ME[0] + MA[0]` + структуру целых `V`: out_vec (m,) → вектор подачи (m,)."""
@@ -1502,7 +1523,11 @@ class Core:
         strength = sum(a for _, a in waves)
         # Все входы видят одни и те же H и MA до прихода фронта.
         prior = [self._bond_read(self._MA_tot, z) for z, _ in waves]
+        predictions = [a * self._residual(z, y) for (z, a), y in zip(waves, prior)]
         if self._incident:
+            # Все фронты зерна видят одну MA. От непрерывного входа остаётся одна волна ожидания.
+            incoming = sum(predictions[:len(self._incident)])
+            self._pending = incoming if self._pending is None else self._pending + incoming
             drive = 0
             for (z, a), y in zip(self._incident, prior):
                 q = z + y / (1 + y.norm() * self.x_min)
@@ -1512,7 +1537,7 @@ class Core:
             self.H.add_(drive)
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
         # энергии входа, которую вернувшаяся волна сняла с общего остатка.
-        prediction = sum(a * self._residual(z, y) for (z, a), y in zip(waves, prior))
+        prediction = sum(predictions)
         r, _, e = self.counterwave(total, prediction)
         released = ((r - e).conj() @ (r + e)).real.clamp_min(0)
         forecast = prediction * (released.sqrt() / total.norm().clamp_min(1e-12))
@@ -1578,6 +1603,11 @@ class Core:
             for s_ev in self._src:
                 if s_ev[2] == k_seg:
                     holds[s_ev[0]] = True
+            if self._pending is not None:
+                keep = float(np.exp(-(k_next - k_seg) * GRAIN_S / TAU_S))
+                self._pending.mul_(keep)
+                if self._absorbed is not None:
+                    self._absorbed.mul_(keep)
             if self._incident:
                 self._forecast = self._together(on, body, 1)
             for k in range(self._k, k_next):
@@ -1596,6 +1626,11 @@ class Core:
                     self._forecast = self._together(on, body, k_next - k_seg)
                 if self._forecast is not None and ci.numel():
                     self._forecast = self._clamp_wave(self._forecast, Zs, Gi, 0.0)
+                if self._pending is not None:
+                    views = [z for row, _, _, z, dream, _ in on
+                             if z is not None and not dream and self._key_at[row].startswith(_AREAS[THING])]
+                    if views:
+                        self._absorbed = self._projection(self._pending, torch.stack(views)).max()
                 self._instar(on, xs, seen, k_seg)
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])

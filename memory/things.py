@@ -62,16 +62,17 @@ class ThingFloor:
         return {now.key(k): v for k, v in self._at.items() if now.key(k) is not None}
 
     def minded(self) -> bool:
-        """Держит ли мысль вещь (поток, не вход мира). Зовущий держит `rt._core`."""
-        return self.rt.substrate.belief_core.now().minded(THING)
+        """Есть ли образ в мысли или ожидание от свободной волны. Зовущий держит `rt._core`."""
+        bc = self.rt.substrate.belief_core
+        return bc.now().minded(THING) or bc.orienting()
 
     def template(self, views) -> np.ndarray:
         """ШАБЛОН ВНИМАНИЯ (Desimone & Duncan 1995; Treue & Martinez-Trujillo 1999): усиление ∈ [0, 1] каждого кандидата
         взгляда (`Gaze.next`) — его периринальный код (тот же закон вида, что у вещи под глазом, без учёбы) против вещей, что
-        держит мысль (`BeliefCore.tuned`), всех кандидатов разом. Под замком ядра (взгляд зовёт вне его). → (k,)."""
+        держит мысль (`BeliefCore.orient`), всех кандидатов разом. Под замком ядра (взгляд зовёт вне его). → (k,)."""
         bc = self.rt.substrate.belief_core
         with self.rt._core:
-            return bc.tuned(THING, bc.project_rows(self.cortex.codes(views)))
+            return bc.orient(bc.project_rows(self.cortex.codes(views)))
 
     def looking_at(self, law) -> "tuple[str | None, float | None, bool]":
         """Рту → (слово, азимут, вещь ли): вещь, которую глаз ведёт сейчас, — её имя (`Now.name_of`: своё или того, что её

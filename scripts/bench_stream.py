@@ -1,10 +1,14 @@
 """Сравнение старого звукового события с полным потоком ESC-50. Метки видит только проверка."""
 import argparse
+import gc
+import threading
+from types import SimpleNamespace
 from copy import deepcopy
 from pathlib import Path
 import sys
 from urllib.request import urlretrieve
 
+import cv2
 import numpy as np
 from scipy.io import wavfile
 
@@ -13,8 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hearing.ear import Ear
 from hearing.stream import SoundStream
 from house.device import host_threads, torch_device
-from memory.field import BeliefCore, THING, GRAIN_S
-from memory.perirhinal import Familiarity
+from memory.field import BeliefCore, GRAIN_S
+from memory.things import ThingFloor
+from vision.colliculus import Gaze
+from vision.eye import default_eye
+from vision.look import Vision
 from scripts.bench_animals import FILES, ROOT, WAV, stimuli
 
 # Fold 5, одна запись на исходный файл, чередуем собаку и кошку.
@@ -45,39 +52,110 @@ class UnitDelay(SoundStream):
         return j * past.conj()
 
 
+DT = 3 * GRAIN_S
+FOV = 30
+OFFSET = 5.5
+OWN = dict(turn=(0., 0.), neck=None, ahead=0., step_s=DT)
+
+
+def scene(images):
+    frame = np.full((240, 320, 3), 128, np.uint8)
+    for picture, angle in images:
+        x = 160 + round(160 * np.tan(np.radians(angle)) / np.tan(np.radians(FOV/2)))
+        frame[94:146, x-26:x+26] = picture
+    return frame
+
+
+def look(frame, count):
+    gc.collect()
+    vision, gaze = Vision(), Gaze()
+    gaze.eye = (0., 0.)
+    # Сначала заполняем стоячее поле. Движение и вход в память разрешены с шестого кадра.
+    for j in range(5 + count):
+        g, shift, saccade = gaze.now(OWN["turn"], False)
+        m = vision.see(frame, None, g, shift, saccade, OWN, dict(fov_deg=FOV), lambda *_: (None, None))
+        if j >= 5:
+            yield gaze, m, np.degrees(g)
+
+
+def floor(bc):
+    return ThingFloor(SimpleNamespace(substrate=SimpleNamespace(belief_core=bc),
+                                     _core=threading.RLock(), _frame_dt=DT, _clock=0.))
+
+
+def hear(bc, signal):
+    for wave, level in signal:
+        bc.incident(wave, level)
+        bc.live_to(bc.lived_to + GRAIN_S)
+
+
+def voice(bc, folder, stem):
+    sr, pcm = wavfile.read(folder / (stem + ".wav"))
+    return SoundStream(bc, sr).feed(pcm / 32768.)
+
+
+def learn(folder, files):
+    bc = BeliefCore(2048, k_bonds=32)
+    bc._use_labels = False
+    things = floor(bc)
+    photos, views, signals = [], [], []
+    for stem, name in files:
+        image = cv2.imread(str(folder / name))
+        if image is None:
+            raise FileNotFoundError(name)
+        photos.append(cv2.resize(image, (52, 52), interpolation=cv2.INTER_AREA)[:, :, ::-1])
+        _, m, _ = next(look(scene([(photos[-1], 0)]), 1))
+        views.append(m["view"])
+        signals.append(voice(bc, folder, stem))
+        bc.wake_at(0)
+        things.rt._frame_dt = len(signals[-1]) * GRAIN_S
+        things.moment(m["view"], m["at"], True, m["field"].shift_at)
+        hear(bc, signals[-1])
+    bc.wake_at(0)
+    return bc.to_dict(), things.to_dict(), photos, views, signals
+
+
+def search(state, cortex, frame, views, signal):
+    bc = BeliefCore.from_dict(state)
+    things = floor(bc)
+    things.wake(cortex)
+    start = len(signal)//2
+    hear(bc, signal[:start])
+    path = []
+    weights = things.template(views)
+    for gaze, m, position in look(frame, 12):
+        things.rt._clock = bc.lived_to
+        things.moment(m["view"], m["at"], m["saccade"], m["field"].shift_at)
+        template = things.template if things.minded() else None
+        gaze.next(m, None, template, None, None, None, None, OWN, DT)
+        path.append(position)
+        hear(bc, signal[start:start+3])
+        start += 3
+    return np.array(path), np.array(weights)
+
+
+def contact(path, angles):
+    return np.hypot(path[:, :1] - angles, path[:, 1:]) <= np.degrees(default_eye().thf)
+
+
 def gaze(folder, download):
-    """Две очередности каждого показа. После обучения остаются связи, быстрое поле гасим."""
-    torch, _ = torch_device()
-    photos = stimuli(folder, download)[0]
-    for first in (0, 1):
-        correct = np.zeros(2, dtype=int)
+    """Взгляд получает кадр и первую половину записи, звук продолжается во время движения."""
+    if download:
+        stimuli(folder, True)
+    for swap in (0, 1):
+        counts = np.zeros(4, int)
         for k in range(0, len(FILES), 2):
-            bc, eye = BeliefCore(n_units=2048, k_bonds=32), Familiarity()
-            signals = []
-            for stem, _ in FILES[k:k+2]:
-                sr, pcm = wavfile.read(folder / (stem + ".wav"))
-                signals.append(SoundStream(bc, sr).feed(pcm / 32768.))
-            for teach in (True, False):
-                for i in (first, 1-first):
-                    bc.wake_at(0)
-                    if teach:
-                        ph = bc.project(eye.code(photos[k+i]))
-                        bc.input(THING, ph, 0, len(signals[i])*GRAIN_S, key=f"вещь:{i}")
-                    cues = bc.project_rows(eye.codes(photos[k:k+2]))
-                    response, attention = [], []
-                    for wave, level in signals[i]:
-                        bc.incident(wave, level)
-                        bc.live_to(bc.lived_to + GRAIN_S)
-                        if not teach:
-                            y = bc._bond_read(bc._MA_tot, wave.sgn())
-                            response.append((bc.Z[:2] @ y.conj()).real / bc.n)
-                            attention.append(bc.tuned(THING, cues))
-                    if not teach:
-                        z = torch.stack(response).mean(0).cpu().numpy()
-                        w = np.mean(attention, axis=0)
-                        correct += [z[i ^ first] > z[1-(i ^ first)], w[i] > w[1-i]]
-                        print(k//2, i, "MA (presentation order)", z, "gaze (dog, cat)", w, flush=True)
-        print("first", first, "MA, gaze", correct, "of", len(FILES), flush=True)
+            pair = [(FILES[k+(i ^ swap)][0], FILES[k+i][1]) for i in range(2)]
+            state, cortex, photos, views, signals = learn(folder, pair)
+            for flip in (1, -1):
+                angles = np.array([-OFFSET, OFFSET]) * flip
+                frame = scene(zip(photos, angles))
+                for i, signal in enumerate(signals):
+                    path, w = search(state, cortex, frame, views, signal)
+                    hits = contact(path, angles)
+                    first = hits.any() and hits[hits.any(axis=1)][0, i]
+                    counts += [w[i] > w[1-i], first, hits[:, i].any(), hits[-1, i]]
+            print("swap", swap, "template, first, ever, last", counts, "of", 2*(k+2), flush=True)
 
 
 def main():

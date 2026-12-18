@@ -116,7 +116,7 @@ class StreamTests(TestCase):
                     bc.incident(wave, strength)
                 bc.live_to(bc.lived_to + GRAIN_S)
         self.assertGreater(float(other.H.norm()), 0)
-        for name in ("H", "_MA_tot", "_forecast"):
+        for name in ("H", "_MA_tot", "_forecast", "_pending"):
             torch.testing.assert_close(getattr(self.bc, name), getattr(other, name))
 
     def test_hearing_can_recall_without_word_rows(self):

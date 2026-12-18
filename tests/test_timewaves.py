@@ -14,7 +14,16 @@ from memory.night import DAY_S, Night
 from memory.perirhinal import Familiarity
 from memory.things import ThingFloor
 from memory.timewaves import BODY_RATES, observe, phase, view_power, week_seconds
-from scripts.bench_turn import image
+
+
+def image(points, angle):
+    """Ортографическая проекция 3D облака с мягкими пятнами разной яркости."""
+    x, y = np.mgrid[-1:1:24j, -1:1:24j]
+    u, v, d, w = points.T
+    a = np.radians(angle)
+    j = u * np.cos(a) + d * np.sin(a)
+    gray = (np.exp(-((x[..., None]-j)**2 + (y[..., None]-v)**2) / .035) * w).sum(-1)
+    return gray.ravel()
 
 
 class TimeTests(TestCase):
