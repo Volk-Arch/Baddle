@@ -125,7 +125,7 @@ def api_voice_wave_audio():
 @bp.route("/api/audio/feed", methods=["POST"])
 def api_audio_feed():
     """Единый сырой слуховой вход: принимает WAV-файл (raw body или multipart 'file') и прогоняет
-    прямо в `Runtime.hear_audio()` (улитка → VAD → 10D кристалл + обратная кохлея, 0 текста!)."""
+    прямо в `Runtime.hear_audio()` (улитка → причинный поток → MC и обратная кохлея)."""
     import io as _io
     import numpy as _np
     from scipy.io import wavfile as _wavfile
@@ -158,9 +158,7 @@ def api_radio_start():
         return jsonify({"ok": False, "error": "source (URL или путь к аудиофайлу) обязателен"}), 400
     if rt.radio_feed is not None and rt.radio_feed.is_alive():
         rt.radio_feed.stop()
-    continuous = bool(data.get("continuous", False))
-    feed = RadioFeed(rt, source=source, continuous=continuous,
-                     chunk_s=float(data.get("chunk_s", 0.12 if continuous else 2.0)),
+    feed = RadioFeed(rt, source=source, chunk_s=float(data.get("chunk_s", 0.12)),
                      realtime=bool(data.get("realtime", True)), loop=bool(data.get("loop", False)))
     rt.radio_feed = feed
     feed.start()

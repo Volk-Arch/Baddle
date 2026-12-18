@@ -465,58 +465,60 @@ class Runtime(PersistenceMixin):
         from speech.conversation import read_into_field
         return read_into_field(self, text, source=source, max_sentences=max_sentences)
 
-    def hear_stream(self, stream, pcm, source="radio", live_out=True):
-        """Продолжение PCM одного источника. На границе пакета ни паузы, ни свёртки MC."""
+    def hear_stream(self, stream, pcm, source="radio", live_out=True, final=False):
+        """Один голос. Рёбра живут непрерывно, память получает отметки уже прозвучавшего."""
         from math import ceil
-        from memory.core import GRAIN_S
-        grains = stream.feed(pcm)
+        from hearing.cochlea import SR
+        from memory import echo
+        from memory.core import GRAIN_S, WORD
+        from speech.conversation import _sentence_heard
+
+        grains, marks = stream.listen(pcm, final)
         with self._core:
             bc = self.substrate.belief_core
             if stream.core is not bc:
                 raise ValueError("После смены дома нужен новый поток")
             start = max(self.talk.voice_end(source), self._clock)
-            if not grains:
-                return {"events": 0, "episodes": [], "end": start}
             k = ceil(start / GRAIN_S - 1e-7)
+            end = (k + len(grains)) * GRAIN_S if grains else start
+            laid = {"events": sum(z is not None for _, z, _ in marks), "grains": len(grains),
+                    "episodes": [], "end": end}
+
+            def store(wave, wav):
+                if wave is None:
+                    _sentence_heard(self, source, laid)
+                    return
+                # Волна уже была в H и MA. Повторная подача слова исказила бы опыт.
+                phase = wave.angle().cpu().numpy()
+                key = bc._coherent(WORD, phase, 0)
+                r = bc._r(key)
+                bc.span[r] = len(wav) / SR
+                echo.onset(bc, source, r, start=bc._k - round(len(wav)/(SR*GRAIN_S)))
+                self.cortex.imprint(key, phase, wav=wav)
+
             for i, (wave, strength) in enumerate(grains):
                 self.at((k + i) * GRAIN_S, lambda z=wave, a=strength: bc.incident(z, a))
-            end = (k + len(grains)) * GRAIN_S
+            for i, wave, wav in marks:
+                if not grains and end <= self._clock:
+                    store(wave, wav)
+                else:
+                    self.at((k + i) * GRAIN_S, lambda z=wave, x=wav: store(z, x))
+            if final:
+                for level in (2, 3):
+                    if end <= self._clock:
+                        bc.wrap(level, stream=source)
+                    else:
+                        self.at(end, lambda floor=level: bc.wrap(floor, stream=source))
             self.talk.sounds(source, end)
         if live_out:
             self.hear_out(end)
-        return {"events": len(grains), "episodes": [], "end": end}
+        return laid
 
     def hear_audio(self, wav, sr: int = 22050, source: str = "radio", live_out: bool = True) -> dict:
-        """ЕДИНЫЙ СЛУХОВОЙ ТРАКТ (без текста!): принимает сырой звук (радио, микрофон, WAV/MP3) →
-        улитка + VAD (`Ear.hear_audio_events`) → 10D фазы в `BeliefCore` (`WORD` → временная волна → `wrap(1)` на паузах)
-        + одновременное впекание звука в обратную кохлею `AuditoryCortex.M_aud` (0 строк текста!).
-        → {events, episodes, end}."""
-        from memory.field import GRAIN_S, WORD
-        from speech.conversation import _sentence_heard
-        events = self.ear.hear_audio_events(wav, sr=sr)
-        laid = {"events": len(events), "episodes": [], "end": float(self._clock)}
-        if not events:
-            return laid
-        bc0 = self.substrate.belief_core
-        projected = [(bc0.project(ev["code"]), ev["dur"], ev["wav"], ev["pause_after"]) for ev in events]
-        with self._core:
-            bc = self.substrate.belief_core
-            t = max(self.talk.voice_end(source), float(self._clock) + GRAIN_S)
-            for ph, dur, w_seg, pause_after in projected:
-                k_word = bc.input(WORD, ph, t, t + dur, label=None, stream=source)
-                self.cortex.imprint(k_word, ph, ipa="", wav=w_seg)
-                t += dur
-                if pause_after:
-                    self.at(t, lambda: _sentence_heard(self, source, laid))
-                    t += GRAIN_S
-            for floor in (2, 3):
-                self.at(t, lambda level=floor: self.substrate.belief_core.wrap(level, stream=source))
-                t += GRAIN_S
-            self.talk.sounds(source, t)
-            laid["end"] = t
-        if live_out:
-            self.hear_out(laid["end"])
-        return laid
+        """Целый файл проходит тот же тракт, что непрерывное радио. Конец файла закрывает голос."""
+        from hearing.stream import SoundStream
+        stream = SoundStream(self.substrate.belief_core, sr)
+        return self.hear_stream(stream, wav, source, live_out, final=True)
 
     def motor_step(self, channels: list[str], cue=None, reward: float = 0.0, explore: float = 0.25) -> dict[str, float]:
         """Универсальный 10D моторный шаг (`BeliefCore.motor_step`): принимает произвольное число моторных каналов

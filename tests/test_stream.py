@@ -12,6 +12,30 @@ class StreamTests(TestCase):
     def setUp(self):
         self.bc = BeliefCore(n_units=512, k_bonds=16)
 
+    def test_diamond_clock_and_delayed_front(self):
+        from memory.crystal import proper_ticks
+        torch, _ = torch_device()
+        # Две тонкие копии одной проекции. Последнее событие на световой границе.
+        p = np.array([[0,0,0,0,0], [1,0,0,0,0], [1,0,0,0,1], [2,0,0,0,0], [1,1,0,0,0]])
+        ticks = proper_ticks(p, [0,0], [1,3])
+        np.testing.assert_allclose(ticks, [1, 5**.25])
+        np.testing.assert_allclose(proper_ticks(3*p, [0,0], [1,3]), ticks)
+        lat = self.bc._lat
+        read, dst, w, length = lat.delays
+        self.assertGreater(length, 1)
+        impulse = torch.ones_like(self.bc.H)
+        zero = torch.zeros_like(impulse)
+        ring = [impulse] + [zero] * (length-1)
+        total = impulse.clone()
+        for _ in range(self.bc.n):
+            incoming = torch.stack(ring).flatten()[read] * w
+            y = torch.zeros_like(zero).index_add_(0, dst, incoming)
+            ring = [y] + ring[:-1]
+            total += y
+            if not any(z.any() for z in ring):
+                break
+        torch.testing.assert_close(total, lat.order(impulse))
+
     def test_retarded_sum(self):
         torch, _ = torch_device()
         lat = self.bc._lat
@@ -45,11 +69,36 @@ class StreamTests(TestCase):
             self.assertFalse(any(w or z.any() for z, w in first[:10]))
             self.assertTrue(first[10][0].any())
 
+    def test_recording_boundaries_are_independent_of_packets(self):
+        torch, _ = torch_device()
+        sr = 22050
+        t = np.arange(int(sr*.22))/sr
+        sound = np.sin(2*np.pi*610*t)
+        x = np.r_[sound, np.zeros(int(.55*sr)), sound, .2]
+        full, packets = SoundStream(self.bc), SoundStream(self.bc)
+        grains, marks = full.listen(x, final=True)
+        parts, saved = [], []
+        for packet in [*np.array_split(x, 37), []]:
+            waves, closures = packets.listen(packet, final=not len(packet))
+            saved.extend((len(parts)+i, z, wav) for i, z, wav in closures)
+            parts.extend(waves)
+        self.assertEqual(len(parts), len(grains))
+        self.assertEqual(len(saved), len(marks))
+        self.assertEqual(sum(z is not None for _, z, _ in marks), 2)
+        for (i, z, wav), (j, y, audio) in zip(marks, saved):
+            self.assertEqual(i, j)
+            self.assertEqual(z is None, y is None)
+            if z is not None:
+                torch.testing.assert_close(z, y, atol=1e-5, rtol=1e-4)
+                np.testing.assert_array_equal(wav, audio)
+        _, silence = SoundStream(self.bc).listen(np.zeros(sr), final=True)
+        self.assertFalse(any(z is not None for _, z, _ in silence))
+
     def test_direction(self):
         torch, _ = torch_device()
         a, b = SoundStream(self.bc), SoundStream(self.bc)
         i, j = self.bc._lat.past[0], self.bc._lat.future[0]
-        u, v = torch.zeros_like(a.field), torch.zeros_like(a.field)
+        u, v = torch.zeros_like(a.trace), torch.zeros_like(a.trace)
         u[i], v[j] = 1, 1
         self.assertFalse(a.interfere(u).any())
         self.assertTrue(a.interfere(v).any())

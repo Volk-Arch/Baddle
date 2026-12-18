@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from scipy import sparse
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree, distance
 from scipy.special import jv
 
 TAU = (1.0 + 5.0 ** 0.5) / 2.0               # золотое сечение
@@ -90,6 +90,34 @@ def causal_layers(points, neighbors):
         active = times == t
         np.maximum.at(depth, dst[active], depth[src[active]] + 1)
     return src, dst, depth[dst]
+
+
+def proper_ticks(points, src, dst):
+    """Счёт Commit_Labs в 3+1. Единица — интервал без промежуточных событий."""
+    # Разные тонкие координаты могут дать одну проекцию. Сохраняем кратность событий.
+    p, idx, count = np.unique(points[:, :4], axis=0, return_inverse=True, return_counts=True)
+    pairs, back = np.unique(np.stack((idx[src], idx[dst]), axis=1), axis=0, return_inverse=True)
+    volume = np.empty(len(pairs), dtype=int)
+    for i in range(0, len(pairs), 128):
+        a, b = p[pairs[i:i+128].T]
+        after = p[:, 0] - a[:, :1] > distance.cdist(a[:, 1:], p[:, 1:])
+        before = b[:, :1] - p[:, 0] > distance.cdist(b[:, 1:], p[:, 1:])
+        volume[i:i+128] = (after & before) @ count
+    return (1 + 2 * volume[back]) ** 0.25
+
+
+def delayed_edges(n, past, future, weight, ticks):
+    """Дробный тик делит амплитуду между двумя прошлыми кадрами. Нулевого хода нет."""
+    from house.device import torch_device
+    torch, dev = torch_device()
+    age = torch.as_tensor(ticks, dtype=weight.dtype, device=dev) - 1
+    share = age.frac()
+    src = past + n * age.long()
+    extra = share > 0
+    read = torch.cat((src, src[extra] + n))
+    write = torch.cat((future, future[extra]))
+    w = torch.cat((weight * (1-share), (weight * share)[extra]))
+    return read, write, w, int(np.ceil(np.max(ticks, initial=1)))
 
 
 def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: float = OMEGA_RAD_S, order: int = 6):
@@ -188,8 +216,9 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         rank = depth.argsort(kind="stable")
         past, future = (torch.as_tensor(a[rank], device=dev, dtype=torch.long) for a in (src, dst))
         sizes = np.bincount(depth)[1:].tolist()
-        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop, past, future, sizes)
-    h_idx_t, h_val_t, nbr, w_hop, past, future, sizes = geom
+        ticks = proper_ticks(events, src[rank], dst[rank])
+        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop, past, future, sizes, ticks)
+    h_idx_t, h_val_t, nbr, w_hop, past, future, sizes, ticks = geom
     # На развилке энергия делится между выходами, на слиянии — между входами.
     degree = torch.bincount(future)[future] * torch.bincount(past)[past]
     weight = degree.float().rsqrt()
@@ -250,5 +279,6 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         return y / y.abs().clamp_min(1e-6)
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
-        n=n, k=k_bonds, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=propagate_order)
+        n=n, k=k_bonds, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=propagate_order,
+        delays=delayed_edges(n, past, future, weight, ticks), ticks=ticks)
     return hit

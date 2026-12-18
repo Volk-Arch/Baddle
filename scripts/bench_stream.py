@@ -33,7 +33,16 @@ class Instant(SoundStream):
     """То же пространственное ребро без задержки и без пути через предыдущие такты."""
 
     def interfere(self, j):
-        return j * self.front(j).conj()
+        return j * self.core._lat.front(j).conj()
+
+
+class UnitDelay(SoundStream):
+    """Контроль с одним тактом на каждом ребре."""
+
+    def interfere(self, j):
+        past = self.core._lat.front(self.history[0])
+        self.history[0] = j + past
+        return j * past.conj()
 
 
 def gaze(folder, download):
@@ -96,7 +105,7 @@ def main():
         events = deepcopy(ear).hear_audio_events(x, sr)
         peak = max(events, key=lambda e: np.mean(e["wav"]**2))
         row = {"peak": bc._z(bc.project(peak["code"]))}
-        for cls in (Instant, SoundStream):
+        for cls in (Instant, UnitDelay, SoundStream):
             stream = cls(bc, sr)
             row[cls.__name__] = sum(z for z, _ in stream.feed(x))
         row["end"] = stream.trace

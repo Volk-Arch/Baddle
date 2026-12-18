@@ -1,4 +1,4 @@
-"""Радио передаёт PCM в слуховой тракт эпизодами или непрерывно."""
+"""Радио передаёт PCM непрерывно. Границы пакетов не закрывают эпизоды."""
 from __future__ import annotations
 
 import shutil
@@ -50,14 +50,12 @@ def load_audio(path_or_url: str, target_sr: int = SR, max_seconds: float = 0.0) 
 
 
 class RadioFeed:
-    """В режиме continuous одно состояние уха переживает все порции приёмника."""
+    """Одно состояние уха переживает все порции приёмника."""
 
-    def __init__(self, rt, source: str, chunk_s: float = 2.0, realtime: bool = True, loop: bool = False,
-                 continuous: bool = False):
+    def __init__(self, rt, source: str, chunk_s: float = 0.12, realtime: bool = True, loop: bool = False):
         self.rt = rt
         self.source = str(source).strip()
-        self.continuous = bool(continuous)
-        self.chunk_s = max(0.03 if continuous else 0.5, float(chunk_s))
+        self.chunk_s = max(0.03, float(chunk_s))
         self._stream = None
         self.realtime = bool(realtime)
         self.loop = bool(loop)
@@ -84,22 +82,20 @@ class RadioFeed:
             self._thread.join(timeout=3.0)
 
     def _play(self, seg):
-        if self._stream is None:
-            res = self.rt.hear_audio(seg, sr=SR, source="radio")
-        else:
-            res = self.rt.hear_stream(self._stream, seg)
+        res = self.rt.hear_stream(self._stream, seg)
         self.chunks_fed += 1
         self.events_heard += int(res["events"])
 
     def _run(self) -> None:
         try:
-            if self.continuous:
-                from hearing.stream import SoundStream
-                self._stream = SoundStream(self.rt.substrate.belief_core, SR)
+            from hearing.stream import SoundStream
+            self._stream = SoundStream(self.rt.substrate.belief_core, SR)
             if self.source.startswith(("http://", "https://")):
                 self._run_url_stream()
             else:
                 self._run_file()
+            last = self.rt.hear_stream(self._stream, [], final=True)
+            self.events_heard += last["events"]
         except Exception as e:
             self.error = str(e)
             swallowed()
@@ -149,5 +145,5 @@ class RadioFeed:
                 swallowed()
 
     def state(self) -> dict:
-        return {"running": self.is_alive(), "source": self.source, "continuous": self.continuous,
+        return {"running": self.is_alive(), "source": self.source,
                 "chunks_fed": int(self.chunks_fed), "events_heard": int(self.events_heard), "error": self.error}

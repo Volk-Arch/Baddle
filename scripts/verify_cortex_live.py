@@ -30,6 +30,32 @@ def _save_wav(path: Path, sr: int, wav: np.ndarray) -> None:
     wavfile.write(str(path), sr, (np.clip(x, -1.0, 1.0) * 32767.0).astype(np.int16))
 
 
+def verify_radio() -> None:
+    # 7) Тест А: Единый потоковый слуховой тракт «Радио» (0 текста! WAV → RadioFeed → SoundStream → 10D кристалл → M_aud)
+    from world.radio import RadioFeed
+    from speech import mouth
+    sr_r, wav_r1 = mouth.synthesize("море шумит у берега.")
+    _, wav_r2 = mouth.synthesize("утром горит яркий маяк.")
+    radio_wav = np.concatenate([wav_r1, np.zeros(int(0.6 * sr_r), dtype=np.float32), wav_r2])
+    with tempfile.TemporaryDirectory(prefix="baddle_radio_") as folder:
+        r_path = Path(folder) / "radio_stream.wav"
+        _save_wav(r_path, sr_r, radio_wav)
+        rt_rad = Runtime()
+        feed = RadioFeed(rt_rad, source=str(r_path), chunk_s=2.0, realtime=False, loop=False)
+        feed.start()
+        feed._thread.join(timeout=30.0)
+        st_r = feed.state()
+        bc_r = rt_rad.substrate.belief_core
+        n_chunks_r = sum(1 for k in bc_r._row if k.startswith("chunk:"))
+        episodes = list(rt_rad.substrate.hippocampus.sentences(bc_r))
+        assert not st_r["error"] and not st_r["running"] and st_r["events_heard"] >= 2
+        assert len(episodes) >= 2 and all(bc_r.now().members(k) for k in episodes)
+        sr_rw, wav_rw = rt_rad.hear_wave_thought(bc_r.now().members(episodes[0])[0], n_iter=20)
+        print(f"8) Единый тракт «Радио» (0 текста!): событий={st_r['events_heard']}, чанков={n_chunks_r}, "
+              f"bc._labels={len(bc_r._labels)}, обратная кохлея={len(wav_rw)/sr_rw:.2f} с", flush=True)
+        assert not bc_r._labels and rt_rad.cortex._has_aud and np.any(wav_rw)
+
+
 def main() -> None:
     t0 = time.perf_counter()
     rt = Runtime()
@@ -140,29 +166,7 @@ def main() -> None:
     print(f"7) MiniStreetRun (8 с живого вождения): {st_city['stats']}  (ошибки: {st_city.get('error')})", flush=True)
     assert not st_city.get("error") and st_city["stats"]["dist"] > 5.0
 
-    # 7) Тест А: Единый потоковый слуховой тракт «Радио» (0 текста! WAV → RadioFeed → VAD → 10D кристалл → M_aud)
-    from world.radio import RadioFeed
-    from speech import mouth
-    sr_r, wav_r1 = mouth.synthesize("море шумит у берега.")
-    _, wav_r2 = mouth.synthesize("утром горит яркий маяк.")
-    radio_wav = np.concatenate([wav_r1, np.zeros(int(0.6 * sr_r), dtype=np.float32), wav_r2])
-    td_r = Path(tempfile.mkdtemp(prefix="baddle_radio_"))
-    try:
-        r_path = td_r / "radio_stream.wav"
-        _save_wav(r_path, sr_r, radio_wav)
-        rt_rad = Runtime()
-        feed = RadioFeed(rt_rad, source=str(r_path), chunk_s=2.0, realtime=False, loop=False)
-        feed.start()
-        feed._thread.join(timeout=30.0)
-        st_r = feed.state()
-        bc_r = rt_rad.substrate.belief_core
-        n_chunks_r = sum(1 for k in bc_r._row if k.startswith("chunk:"))
-        sr_rw, wav_rw = rt_rad.hear_wave_thought(n_iter=20)
-        print(f"8) Единый тракт «Радио» (0 текста!): событий={st_r['events_heard']}, чанков={n_chunks_r}, "
-              f"bc._labels={len(bc_r._labels)}, обратная кохлея={len(wav_rw)/sr_rw:.2f} с", flush=True)
-        assert st_r["events_heard"] >= 2 and len(bc_r._labels) == 0 and len(wav_rw) > 0
-    finally:
-        shutil.rmtree(td_r, ignore_errors=True)
+    verify_radio()
 
     # 8) Тест Б: Универсальная 10D моторика `MM` (произвольное 4-канальное тело + ПЕРЕУЧИВАНИЕ при инверсии и поломке!)
     rt_m = Runtime()

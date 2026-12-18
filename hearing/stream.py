@@ -5,6 +5,7 @@ import numpy as np
 from scipy.signal import sosfilt
 
 from hearing.cochlea import CHANNELS, FRAME_S, SR, _erb_centre_freqs
+from hearing.ear import KNEE
 from house.device import torch_device
 from memory.core import GRAIN_S, TAU_S
 
@@ -32,14 +33,20 @@ class SoundStream:
         self.level = self.energy = 0.0
         self.previous = np.zeros(len(f))
         self.projection = torch.as_tensor(bc.prepare(len(f)), device=dev)
-        self.front = bc._lat.front
-        self.field = torch.zeros_like(bc.H)
+        self.read, self.write, self.weights, length = bc._lat.delays
+        self.history = [torch.zeros_like(bc.H)] * length
         self.trace = torch.zeros_like(bc.H)
+        self.tail = np.empty(0)
+        self.peak = self.quiet = 0
+        self.voice = []
+        self.chord = 0
 
     def interfere(self, j):
         """К полю приходит ток предыдущего такта, включая пути через развилки."""
-        past = self.front(self.field)
-        self.field = j + past
+        torch, _ = torch_device()
+        incoming = torch.stack(self.history).flatten().index_select(0, self.read) * self.weights
+        past = torch.zeros_like(j).index_add_(0, self.write, incoming)
+        self.history = [j + past] + self.history[:-1]
         return j * past.conj()
 
     def feed(self, pcm):
@@ -62,7 +69,7 @@ class SoundStream:
         root = np.sqrt(env)
         delta = np.diff(root, axis=0, prepend=self.previous[None])
         self.previous = root[-1].copy()
-        drive = torch.as_tensor(delta, dtype=self.field.dtype, device=self.field.device) @ self.projection.T
+        drive = torch.as_tensor(delta, dtype=self.trace.dtype, device=self.trace.device) @ self.projection.T
         keep = float(np.exp(-FRAME_S / TAU_S))
         for j, power in zip(drive.unbind(), (delta**2).sum(1)):
             self.energy += power
@@ -74,3 +81,49 @@ class SoundStream:
                 out.append((self.trace, float(mean / (mean + self.level + 1e-20))))
                 self.energy = 0.0
         return out
+
+    def listen(self, pcm, final=False):
+        """Вход поля и следы для MC. Границы записи никогда не сбрасывают поле."""
+        from hearing.cortex import SPEC_FRAMES, HOP_LEN
+        x = np.concatenate((self.tail, np.asarray(pcm, dtype=float).reshape(-1)))
+        # Заканчиваем полное зерно. Только конец источника разрешает дописать тишину.
+        start = self.frames // round(GRAIN_S / FRAME_S)
+        period = self.sr * GRAIN_S
+        edges = np.rint(np.arange(start, start + int(len(x)/period) + 3) * period).astype(int)
+        edges -= edges[0]
+        n = np.searchsorted(edges, len(x), side="right") - 1
+        if final and edges[n] < len(x):
+            n += 1
+            x = np.pad(x, (0, edges[n] - len(x)))
+        self.tail = x[edges[n]:].copy()
+        previous = self.trace
+        grains = self.feed(x[:edges[n]])
+        marks = []
+
+        def seal(at):
+            if self.voice:
+                wav = np.concatenate(self.voice)
+                if self.sr != SR:
+                    wav = np.interp(np.arange(0, len(wav), self.sr/SR), np.arange(len(wav)), wav)
+                marks.append((at, self.chord, wav))
+                self.voice, self.chord = [], 0
+
+        decay = float(np.exp(-GRAIN_S / TAU_S))
+        for i, (wave, _) in enumerate(grains, 1):
+            block = x[edges[i-1]:edges[i]]
+            rms = float(np.sqrt(np.mean(block**2)))
+            self.peak = max(rms, self.peak * decay)
+            self.quiet = self.quiet + 1 if rms <= KNEE * self.peak else 0
+            if self.quiet < round(.09 / GRAIN_S) and (self.voice or not self.quiet):
+                self.voice.append(block.copy())
+                self.chord = self.chord + wave - decay * previous
+            previous = wave
+            # Только ёмкость обратной кохлеи ограничивает длину одного отпечатка.
+            if self.quiet >= round(.09 / GRAIN_S) or len(self.voice) >= int(SPEC_FRAMES * HOP_LEN / (SR*GRAIN_S)):
+                seal(i)
+            if self.quiet == round(.45 / GRAIN_S):
+                marks.append((i, None, None))
+        if final:
+            seal(n)
+            marks.append((n, None, None))
+        return grains, marks

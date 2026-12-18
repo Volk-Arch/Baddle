@@ -36,6 +36,8 @@ def wav_to_logspec(wav: np.ndarray, frames: int = SPEC_FRAMES) -> np.ndarray:
     on = np.flatnonzero(np.abs(x) > 0.025)
     if on.size:
         x = x[max(0, on[0] - 400): min(x.size, on[-1] + 800)]
+    if x.size < N_FFT:
+        x = np.pad(x, (0, N_FFT - x.size))
     _, _, Zxx = stft(x, fs=SR, nperseg=N_FFT, noverlap=N_FFT - HOP_LEN)
     mag = np.abs(Zxx).astype(np.float32)
     out = np.zeros((mag.shape[0], frames), dtype=np.float32)
