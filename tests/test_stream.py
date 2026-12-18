@@ -105,6 +105,20 @@ class StreamTests(TestCase):
         self.assertFalse(b.interfere(v).any())
         self.assertFalse(b.interfere(u).any())
 
+    def test_simultaneous_waves_see_the_same_field(self):
+        torch, _ = torch_device()
+        a, b = np.random.default_rng(24).uniform(0, 2*np.pi, (2, self.bc.n))
+        waves = [(self.bc._z(a), 0.8), (self.bc._z(a + b/4), 0.6)]
+        other = BeliefCore(n_units=self.bc.n, k_bonds=16)
+        for bc, inputs in ((self.bc, waves), (other, waves[::-1])):
+            for _ in range(3):
+                for wave, strength in inputs:
+                    bc.incident(wave, strength)
+                bc.live_to(bc.lived_to + GRAIN_S)
+        self.assertGreater(float(other.H.norm()), 0)
+        for name in ("H", "_MA_tot", "_forecast"):
+            torch.testing.assert_close(getattr(self.bc, name), getattr(other, name))
+
     def test_hearing_can_recall_without_word_rows(self):
         bc = self.bc
         views = np.random.default_rng(42).uniform(0, 2*np.pi, (2, bc.n))

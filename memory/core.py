@@ -1456,41 +1456,34 @@ class Core:
 
     def _together(self, on, body, grains):
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
-        waves = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
-                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
-        # Единица афферента — пол подачи J0. Полная шкала тела √n.
-        gain = dict.fromkeys(waves, 1.0)
-        for i, (z, a) in enumerate(self._incident, 1):
-            waves[-i], gain[-i] = z, a
+        held = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
+                if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
+        waves = self._incident + [(z, 1.0) for z in held.values()]
         external = bool(waves)
-        for r, a in body.items():
-            if a > 1.0:
-                waves[r] = self.Z[r]
-                gain[r] = (a - 1.0) * self.x_min
+        waves.extend((self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0)
         if not waves:
             return
-        total = sum(gain[r] * z for r, z in waves.items())
-        strength = sum(gain.values())
-        # Снимаем предсказание ДО записи всех каналов, иначе порядок обхода учит сам себя.
-        prior = {r: self._bond_read(self._MA_tot, z) for r, z in waves.items()}
-        for r, z in waves.items():
-            a = gain[r]
-            if r < 0:
-                # Стоячая составляющая уже в H. Вносим недостающую амплитуду и отклик MA.
-                y = prior[r]
+        total = sum(a * z for z, a in waves)
+        strength = sum(a for _, a in waves)
+        # Все входы видят одни и те же H и MA до прихода фронта.
+        prior = [self._bond_read(self._MA_tot, z) for z, _ in waves]
+        if self._incident:
+            drive = 0
+            for (z, a), y in zip(self._incident, prior):
                 q = z + y / (1 + y.norm() * self.x_min)
                 q = q / (q.norm() * self.x_min).clamp_min(1e-12)
                 overlap = (q.conj() @ self.H).real / self.n
-                self.H.add_(q * (a - overlap.clamp_min(0)).clamp_min(0))
+                drive = drive + q * (a - overlap.clamp_min(0)).clamp_min(0)
+            self.H.add_(drive)
+        for (z, a), y in zip(waves, prior):
             rest = strength - a
             if not external or rest <= 0:
                 continue
             step = -np.expm1(-grains * GRAIN_S * a * rest / (strength * TAU_S))
-            error = (total - a * z) / rest - prior[r]
+            error = (total - a * z) / rest - y
             self._bond_write_both(self.MA[0], self._MA_tot, z, error * step)
             self._mass_acc += float(step)
-        return sum(gain[r] * (y - waves[r] * ((waves[r].conj() @ y).real / self.n))
-                   for r, y in prior.items())
+        return sum(a * (y - z * ((z.conj() @ y).real / self.n)) for (z, a), y in zip(waves, prior))
 
     # ── жизнь зёрнами ──
     def live_to(self, t: float, pressure: float = 0.0) -> list:
