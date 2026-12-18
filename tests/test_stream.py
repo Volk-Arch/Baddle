@@ -69,6 +69,25 @@ class StreamTests(TestCase):
             self.assertFalse(any(w or z.any() for z, w in first[:10]))
             self.assertTrue(first[10][0].any())
 
+    def test_coherence_tracks_phase_continuity_across_a_grain(self):
+        from unittest.mock import patch
+        torch, _ = torch_device()
+        rate = 16000
+        n = round(rate * GRAIN_S)
+        # У всех полос одинаковая постоянная огибающая. Меняется только фаза второго зерна.
+        def listen(second):
+            ear = SoundStream(self.bc, rate)
+            carrier = np.r_[np.ones(n, complex), second]
+            with patch("hearing.stream.sosfilt", side_effect=lambda f, x, zi: (carrier, zi)):
+                return torch.stack([z for z, _ in ear.feed(np.zeros(2*n))])
+
+        steady = listen(np.ones(n))
+        shifted = listen(np.full(n, 1j))
+        broken = listen((-1.)**np.arange(n))
+        torch.testing.assert_close(steady, shifted)
+        torch.testing.assert_close(steady[0], broken[0])
+        self.assertGreater(float((steady[1]-broken[1]).norm()), 0.)
+
     def test_recording_boundaries_are_independent_of_packets(self):
         torch, _ = torch_device()
         sr = 22050

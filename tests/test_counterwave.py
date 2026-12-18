@@ -44,6 +44,47 @@ class CounterwaveTests(TestCase):
         bc.wake_at(0)
         self.assertFalse(bc.orienting())
 
+    def test_seen_source_does_not_silence_another(self):
+        self.teach()
+        bc = self.bc
+        cues = self.ph[[0, 2, 4]]
+        for seen in (0, 2):
+            bc.wake_at(0)
+            for _ in range(4):
+                bc.incident(self.z[1], 1.)
+                bc.incident(self.z[3], .5)
+                bc.live_to(bc.lived_to + GRAIN_S)
+            self.assertEqual(bc.orient(cues).argmax(), 0)
+            t = bc.lived_to
+            bc.input(THING, self.ph[seen], t, t + GRAIN_S, key=f"вещь:{seen}")
+            bc.live_to(t + GRAIN_S)
+            unseen = 1 - seen//2
+            w = bc.orient(cues)
+            self.assertGreater(w[unseen], w[seen//2])
+            self.assertGreater(w[unseen], w[2])
+            self.assertLess(float((bc._pending - bc._absorbed).norm()), float(bc._pending.norm()))
+
+    def test_interference_requires_evidence_and_cannot_double_count_it(self):
+        torch, _ = torch_device()
+        bc = self.bc
+        z = self.z[0]
+        for count, dream in ((0, False), (1, True), (1, False), (2, False)):
+            bc.wake_at(0)
+            bc._pending = z.clone()
+            for j in range(count):
+                bc.input(THING, self.ph[0], 0, GRAIN_S, key=f"вещь:{j}", replay=dream)
+            bc.live_to(GRAIN_S)
+            if not count or dream:
+                self.assertIsNone(bc._absorbed)
+            else:
+                torch.testing.assert_close(bc._absorbed, bc._pending, atol=1e-6, rtol=1e-5)
+                match = bc._absorbed.clone()
+                # Повтор без нового звука сохраняет погашенную часть с тем же затуханием.
+                bc.input(THING, self.ph[0], GRAIN_S, 2*GRAIN_S, key="вещь:0")
+                bc.live_to(2*GRAIN_S)
+                self.assertLess(float(bc._absorbed.norm()), float(match.norm()))
+                torch.testing.assert_close(bc._absorbed, bc._pending, atol=1e-6, rtol=1e-5)
+
     def test_free_front_forgets_in_elapsed_time(self):
         from memory.core import TAU_S
         torch, _ = torch_device()

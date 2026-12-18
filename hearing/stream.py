@@ -28,6 +28,8 @@ class SoundStream:
         p = np.exp(2*np.pi * (1j*f - width) / self.sr)
         self.filters = [np.tile([(1-abs(q))**2, 0, 0, 1, -2*q, q*q], (2, 1)) for q in p]
         self.state = np.zeros((len(f), 2, 2), dtype=complex)
+        self.lag = np.zeros((len(f), round(self.sr * GRAIN_S)), dtype=complex)
+        self.modes = np.pi * np.arange(1, len(f)+1)
         self.pending = np.empty(0)
         self.frames = 0
         self.level = self.energy = 0.0
@@ -60,19 +62,31 @@ class SoundStream:
         if len(edges) < 2:
             return out
         env = np.empty((len(edges)-1, len(self.filters)))
+        coherence = np.empty_like(env)
         for i, filt in enumerate(self.filters):
             y, self.state[i] = sosfilt(filt, x[:edges[-1]], zi=self.state[i])
             env[:, i] = np.add.reduceat(np.abs(y), edges[:-1]) / np.diff(edges)
-        # Возбуждает изменение сжатой огибающей. Покой постоянного фона не даёт тока.
+            # Насколько волна согласна со своей копией зерно назад при любом общем сдвиге фазы.
+            delayed = np.concatenate((self.lag[i], y))
+            self.lag[i] = delayed[len(y):]
+            past = delayed[:len(y)]
+            cross = np.add.reduceat(y * past.conj(), edges[:-1])
+            power = np.add.reduceat(np.abs(y)**2 + np.abs(past)**2, edges[:-1])
+            coherence[:, i] = 2*np.abs(cross) / np.maximum(power, 1e-30)
+        # Одна согласованность возбуждает те же моды на любой высоте. Усредняем по полосам,
+        # чтобы один устойчивый тон не складывался на всех каналах с полной амплитудой.
+        modes = (env[:, :, None] * np.cos(coherence[:, :, None] * self.modes)).mean(1)
+        modes *= np.sqrt(2 / self.core.n)
         root = np.sqrt(env)
         delta = np.diff(root, axis=0, prepend=self.previous[None])
         self.previous = root[-1].copy()
-        drive = torch.as_tensor(delta, dtype=self.trace.dtype, device=self.trace.device) @ self.projection.T
+        drive, echo = (torch.as_tensor(x, dtype=self.trace.dtype, device=self.trace.device) @ self.projection.T
+                       for x in (delta, modes))
         keep = float(np.exp(-FRAME_S / TAU_S))
-        for j, power in zip(drive.unbind(), (delta**2).sum(1)):
+        for j, returned, power in zip(drive.unbind(), echo.unbind(), (delta**2).sum(1)):
             self.energy += power
             self.level = keep * self.level + (1-keep) * power
-            self.trace = keep * self.trace + self.interfere(j)
+            self.trace = keep * self.trace + self.interfere(j) + returned
             self.frames += 1
             if self.frames % round(GRAIN_S / FRAME_S) == 0:
                 mean = self.energy / round(GRAIN_S / FRAME_S)

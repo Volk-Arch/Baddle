@@ -116,13 +116,15 @@ class Core:
         out = currents.new_zeros(self.n)
         return out.scatter_add_(0, self._lat.nbr.reshape(-1), currents.reshape(-1))
 
+    @staticmethod
+    def _gain(signal, reply):
+        """Доля встречной волны, минимизирующая энергию остатка без усиления ответа."""
+        power = reply.abs().square().sum()
+        return ((signal.conj() @ reply).real / power.clamp_min(1e-30)).clamp(0, 1)
+
     def counterwave(self, wave, prediction=None):
         """Чтение MA без записи. Возвращает остаток входа, причину в координатах hop и остаток после возврата."""
-        def gain(signal, reply):
-            power = reply.abs().square().sum()
-            return ((signal.conj() @ reply).real / power.clamp_min(1e-30)).clamp(0, 1)
-
-        r = wave if prediction is None else wave - gain(wave, prediction) * prediction
+        r = wave if prediction is None else wave - self._gain(wave, prediction) * prediction
         M = self._MA_tot
         back = M.conj() * r[:, None]
         cause = self._scatter_bonds(back) / self._lat.k
@@ -130,7 +132,7 @@ class Core:
         others = cause[self._lat.nbr]
         others.sub_(back.div_(self._lat.k))
         reply = others.mul_(M).mean(1)
-        a = gain(r, reply)
+        a = self._gain(r, reply)
         return r, a * cause, r - a * reply
 
     def _bond_read_sum(self, M1, M2, src_wave):
@@ -1156,9 +1158,11 @@ class Core:
         torch, _ = torch_device()
         z = torch.exp(1j * torch.as_tensor(cues, device=self.H.device)).to(self.H.dtype)
         response = self._projection(self._pending, z)
-        # Вычитаем уже объяснённое в отклике. Вычитание в самой волне усилило бы противофазу.
+        # Встречная волна гасит только совпавшее. Противофаза не добавляет нового свидетельства.
         if self._absorbed is not None:
-            response = (response - self._absorbed).clamp_min(0)
+            explained = (z @ self._absorbed.conj()).real / self.n
+            # Волны зависимы. На разности складываем границы шума обеих проекций.
+            response = (response - explained.clamp_min(0) - self._floor(self._absorbed)).clamp_min(0)
         power = response.square() + 0.5 / self.n
         return gain * (power / power.max()).cpu().numpy()
 
@@ -1185,10 +1189,12 @@ class Core:
     def _response(self, wave, rows):
         return self._projection(wave, self.Z[rows])
 
+    def _floor(self, wave):
+        return TWO_SIGMA * wave.norm() / (self.n * float(np.sqrt(2.0)))
+
     def _projection(self, wave, z):
         """Положительная проекция сверх пола шума этой волны."""
-        floor = TWO_SIGMA * wave.norm() / (self.n * float(np.sqrt(2.0)))
-        return ((z @ wave.conj()).real / self.n - floor).clamp_min(0.0)
+        return ((z @ wave.conj()).real / self.n - self._floor(wave)).clamp_min(0.0)
 
     def _wave_feed(self, out_vec, m: int):
         """Волновая подача через кристалл `ME[0] + MA[0]` + структуру целых `V`: out_vec (m,) → вектор подачи (m,)."""
@@ -1630,7 +1636,14 @@ class Core:
                     views = [z for row, _, _, z, dream, _ in on
                              if z is not None and not dream and self._key_at[row].startswith(_AREAS[THING])]
                     if views:
-                        self._absorbed = self._projection(self._pending, torch.stack(views)).max()
+                        V = torch.stack(views)
+                        rest = self._pending if self._absorbed is None else self._pending - self._absorbed
+                        # Одновременные виды отвечают на один остаток. Повтор совпавшего вида
+                        # не даёт удвоенного гашения, независимый источник остаётся слышен.
+                        overlap = (V.conj() @ rest).real.clamp_min(0) / self.n
+                        reply = V.T @ overlap.to(V.dtype)
+                        cancelled = self._gain(rest, reply) * reply
+                        self._absorbed = cancelled if self._absorbed is None else self._absorbed + cancelled
                 self._instar(on, xs, seen, k_seg)
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
