@@ -158,7 +158,9 @@ def api_radio_start():
         return jsonify({"ok": False, "error": "source (URL или путь к аудиофайлу) обязателен"}), 400
     if rt.radio_feed is not None and rt.radio_feed.is_alive():
         rt.radio_feed.stop()
-    feed = RadioFeed(rt, source=source, chunk_s=float(data.get("chunk_s", 2.0)),
+    continuous = bool(data.get("continuous", False))
+    feed = RadioFeed(rt, source=source, continuous=continuous,
+                     chunk_s=float(data.get("chunk_s", 0.12 if continuous else 2.0)),
                      realtime=bool(data.get("realtime", True)), loop=bool(data.get("loop", False)))
     rt.radio_feed = feed
     feed.start()

@@ -45,6 +45,7 @@ class BeliefCore(Core):
         self._k = 0
         self._src: list = []
         self._aff: list = []
+        self._incident = []
         self._last: dict = {}
         self._new: set = set()
         self.episodes: list = []
@@ -134,6 +135,11 @@ class BeliefCore(Core):
         self._sound(k, wave, t0, t1, replay, stream, area == WORD and onset)
         return k
 
+    def incident(self, wave, strength: float) -> None:
+        """Свободный вход на следующее зерно. Собственная сборка на каждый кадр не нужна."""
+        if strength > 0:
+            self._incident.append((wave.sgn(), strength))
+
     def feel(self, key: str, wave, t0: float, t1: float, a: float) -> None:
         r = self._r(key) if key in self else self._alloc(str(key), wave)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
@@ -153,6 +159,7 @@ class BeliefCore(Core):
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
         self._forecast = None
+        self._incident.clear()
         self._echoes.clear()
         self.H.zero_()
         self.H_play.zero_()

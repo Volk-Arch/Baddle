@@ -70,14 +70,14 @@ async function updateMindSettings(patch) {
     if (!src.trim()) { if (rStatus) rStatus.textContent = '⚠ укажи URL или путь к файлу'; return; }
     if (rStatus) rStatus.textContent = 'подключаю…';
     try {
-      const d = await (await fetch('/api/radio/start', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({source: src.trim()}) })).json();
+      const d = await (await fetch('/api/radio/start', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({source: src.trim(), continuous: document.getElementById("radio-continuous").checked}) })).json();
       if (rStatus) rStatus.textContent = d.ok ? '📻 радио играет прямо в ухо 10D' : ('⚠ ' + (d.error || 'ошибка'));
     } catch (e) { if (rStatus) rStatus.textContent = '⚠ ' + e.message; }
   });
   if (rStop) rStop.addEventListener('click', async () => {
     try {
       const d = await (await fetch('/api/radio/stop', { method: 'POST' })).json();
-      if (rStatus) rStatus.textContent = `■ остановлено (событий: ${d.events_heard || 0})`;
+      if (rStatus) rStatus.textContent = `■ остановлено (${d.continuous ? "зёрен" : "событий"}: ${d.events_heard || 0})`;
     } catch (e) { if (rStatus) rStatus.textContent = '⚠ ' + e.message; }
   });
 })();

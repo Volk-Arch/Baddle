@@ -1120,9 +1120,11 @@ class Core:
         rows = weights.nonzero().flatten()
         if rows.numel() == 0 or not len(cues):
             return np.ones(len(cues))
-        ax = self._axes()[rows]
+        # В шаблоне снимаем общий фон всех доступных образов, включая сейчас молчащие.
+        pop = self.live[:self._m] & (self.area[:self._m] == area)
+        ax = self.Z[:self._m][pop].mean(0) if int(pop.sum()) > 1 else self._axes()[rows[0]]
         T = (weights[rows].to(self.Z.dtype)[:, None] * (self.Z[rows] - ax)).sum(0)
-        C = torch.exp(1j * torch.as_tensor(cues, device=self.Z.device).double()).to(self.Z.dtype) - ax[0][None, :]
+        C = torch.exp(1j * torch.as_tensor(cues, device=self.Z.device).double()).to(self.Z.dtype) - ax
         g = (C.conj() @ T).real / (torch.linalg.vector_norm(C, dim=1) * torch.linalg.vector_norm(T)).clamp_min(1e-12)
         s = 1.0 - torch.prod(1.0 - weights[rows].clamp(0.0, 1.0))
         return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
@@ -1456,9 +1458,11 @@ class Core:
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
         waves = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
                  if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
-        external = bool(waves)
         # Единица афферента — пол подачи J0. Полная шкала тела √n.
         gain = dict.fromkeys(waves, 1.0)
+        for i, (z, a) in enumerate(self._incident, 1):
+            waves[-i], gain[-i] = z, a
+        external = bool(waves)
         for r, a in body.items():
             if a > 1.0:
                 waves[r] = self.Z[r]
@@ -1471,6 +1475,13 @@ class Core:
         prior = {r: self._bond_read(self._MA_tot, z) for r, z in waves.items()}
         for r, z in waves.items():
             a = gain[r]
+            if r < 0:
+                # Стоячая составляющая уже в H. Вносим недостающую амплитуду и отклик MA.
+                y = prior[r]
+                q = z + y / (1 + y.norm() * self.x_min)
+                q = q / (q.norm() * self.x_min).clamp_min(1e-12)
+                overlap = (q.conj() @ self.H).real / self.n
+                self.H.add_(q * (a - overlap.clamp_min(0)).clamp_min(0))
             rest = strength - a
             if not external or rest <= 0:
                 continue
@@ -1497,7 +1508,9 @@ class Core:
             aging = (self._k // AGE_GRAINS + 1) * AGE_GRAINS
             k_next = min([b for b in world | {aging} if self._k < b < k_to], default=k_to)
             on = [s for s in self._src if s[1] <= self._k < s[2]]
-            self._hearing = any(self._key_at[s[0]].startswith(_AREAS[WORD]) for s in on)
+            if self._incident:
+                k_next = self._k + 1
+            self._hearing = bool(self._incident) or any(self._key_at[s[0]].startswith(_AREAS[WORD]) for s in on)
             for r, start, _, _, _, stream in on:
                 if start == self._k and self._key_at[r].startswith(_AREAS[WORD]):
                     echo.onset(self, stream, r)
@@ -1531,6 +1544,8 @@ class Core:
             for s_ev in self._src:
                 if s_ev[2] == k_seg:
                     holds[s_ev[0]] = True
+            if self._incident:
+                self._forecast = self._together(on, body, 1)
             for k in range(self._k, k_next):
                 if m > 0:
                     code = self._step_grain(k, ci, Zs, Gi, free, aff, new, k == k_seg, expl, pressure)
@@ -1543,13 +1558,15 @@ class Core:
                     lit.append(torch.zeros(0, dtype=torch.int8, device=dev))
             self._k = k_next
             if m > 0:
-                self._forecast = self._together(on, body, k_next - k_seg)
+                if not self._incident:
+                    self._forecast = self._together(on, body, k_next - k_seg)
                 if self._forecast is not None and ci.numel():
                     self._forecast = self._clamp_wave(self._forecast, Zs, Gi, 0.0)
                 self._instar(on, xs, seen)
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
                         for i, row in enumerate(codes)]
+            self._incident.clear()
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]
             self._aff = [s for s in self._aff if s[2] > self._k]

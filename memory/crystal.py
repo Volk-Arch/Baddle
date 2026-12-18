@@ -195,6 +195,10 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     weight = degree.float().rsqrt()
     layers = tuple(zip(past.split(sizes), future.split(sizes), weight.split(sizes)))
 
+    def front(wave):
+        """За один такт амплитуда проходит ровно одно причинное ребро A."""
+        return torch.zeros_like(wave).index_add_(-1, future, wave.index_select(-1, past) * weight)
+
     def propagate_order(wave, adjoint=False):
         """Запаздывающая сумма по всем путям G=(I−A)⁻¹. A нормирован по входам и выходам."""
         field = wave.clone()
@@ -246,5 +250,5 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         return y / y.abs().clamp_min(1e-6)
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
-        n=n, k=k_bonds, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, order=propagate_order)
+        n=n, k=k_bonds, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=propagate_order)
     return hit

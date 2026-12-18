@@ -1,4 +1,4 @@
-"""Радио (`RadioFeed`) — непрерывный потоковый звуковой вход в единый слуховой тракт Baddle (`Runtime.hear_audio`)."""
+"""Радио передаёт PCM в слуховой тракт эпизодами или непрерывно."""
 from __future__ import annotations
 
 import shutil
@@ -50,12 +50,15 @@ def load_audio(path_or_url: str, target_sr: int = SR, max_seconds: float = 0.0) 
 
 
 class RadioFeed:
-    """Фоновый потоковый приёмник: кормит `rt.hear_audio()` порциями по `chunk_s` секунд."""
+    """В режиме continuous одно состояние уха переживает все порции приёмника."""
 
-    def __init__(self, rt, source: str, chunk_s: float = 2.0, realtime: bool = True, loop: bool = False):
+    def __init__(self, rt, source: str, chunk_s: float = 2.0, realtime: bool = True, loop: bool = False,
+                 continuous: bool = False):
         self.rt = rt
         self.source = str(source).strip()
-        self.chunk_s = max(0.5, float(chunk_s))
+        self.continuous = bool(continuous)
+        self.chunk_s = max(0.03 if continuous else 0.5, float(chunk_s))
+        self._stream = None
         self.realtime = bool(realtime)
         self.loop = bool(loop)
         self._stop = threading.Event()
@@ -80,8 +83,19 @@ class RadioFeed:
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=3.0)
 
+    def _play(self, seg):
+        if self._stream is None:
+            res = self.rt.hear_audio(seg, sr=SR, source="radio")
+        else:
+            res = self.rt.hear_stream(self._stream, seg)
+        self.chunks_fed += 1
+        self.events_heard += int(res["events"])
+
     def _run(self) -> None:
         try:
+            if self.continuous:
+                from hearing.stream import SoundStream
+                self._stream = SoundStream(self.rt.substrate.belief_core, SR)
             if self.source.startswith(("http://", "https://")):
                 self._run_url_stream()
             else:
@@ -89,6 +103,8 @@ class RadioFeed:
         except Exception as e:
             self.error = str(e)
             swallowed()
+        finally:
+            self._stream = None
 
     def _run_file(self) -> None:
         sr, pcm = load_audio(self.source, target_sr=SR)
@@ -101,9 +117,7 @@ class RadioFeed:
                     return
                 t0 = time.perf_counter()
                 seg = pcm[i: i + step]
-                res = self.rt.hear_audio(seg, sr=sr, source="radio")
-                self.chunks_fed += 1
-                self.events_heard += int(res["events"])
+                self._play(seg)
                 if self.realtime:
                     rem = (seg.size / float(sr)) - (time.perf_counter() - t0)
                     if rem > 0.0:
@@ -126,9 +140,7 @@ class RadioFeed:
                     break
                 seg = np.frombuffer(buf, dtype=np.float32).copy()
                 if seg.size > 0:
-                    res = self.rt.hear_audio(seg, sr=SR, source="radio")
-                    self.chunks_fed += 1
-                    self.events_heard += int(res["events"])
+                    self._play(seg)
         finally:
             try:
                 proc.terminate()
@@ -137,5 +149,5 @@ class RadioFeed:
                 swallowed()
 
     def state(self) -> dict:
-        return {"running": self.is_alive(), "source": self.source,
+        return {"running": self.is_alive(), "source": self.source, "continuous": self.continuous,
                 "chunks_fed": int(self.chunks_fed), "events_heard": int(self.events_heard), "error": self.error}

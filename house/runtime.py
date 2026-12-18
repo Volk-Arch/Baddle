@@ -465,6 +465,27 @@ class Runtime(PersistenceMixin):
         from speech.conversation import read_into_field
         return read_into_field(self, text, source=source, max_sentences=max_sentences)
 
+    def hear_stream(self, stream, pcm, source="radio", live_out=True):
+        """Продолжение PCM одного источника. На границе пакета ни паузы, ни свёртки MC."""
+        from math import ceil
+        from memory.core import GRAIN_S
+        grains = stream.feed(pcm)
+        with self._core:
+            bc = self.substrate.belief_core
+            if stream.core is not bc:
+                raise ValueError("После смены дома нужен новый поток")
+            start = max(self.talk.voice_end(source), self._clock)
+            if not grains:
+                return {"events": 0, "episodes": [], "end": start}
+            k = ceil(start / GRAIN_S - 1e-7)
+            for i, (wave, strength) in enumerate(grains):
+                self.at((k + i) * GRAIN_S, lambda z=wave, a=strength: bc.incident(z, a))
+            end = (k + len(grains)) * GRAIN_S
+            self.talk.sounds(source, end)
+        if live_out:
+            self.hear_out(end)
+        return {"events": len(grains), "episodes": [], "end": end}
+
     def hear_audio(self, wav, sr: int = 22050, source: str = "radio", live_out: bool = True) -> dict:
         """ЕДИНЫЙ СЛУХОВОЙ ТРАКТ (без текста!): принимает сырой звук (радио, микрофон, WAV/MP3) →
         улитка + VAD (`Ear.hear_audio_events`) → 10D фазы в `BeliefCore` (`WORD` → временная волна → `wrap(1)` на паузах)

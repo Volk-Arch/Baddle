@@ -39,12 +39,13 @@
         <button class="icon-btn" data-settings-close title="Close">✕</button>
       </div>
       <div class="settings-section">
-        <p class="hint muted" style="margin:0 0 10px">Звук с радио или аудиофайла идёт напрямую в улитку → VAD → 10D кристалл + обратную кохлею <code>M_aud</code> (без единой буквы текста!).</p>
+        <p class="hint muted" style="margin:0 0 10px">Поток возбуждает поле по мере звучания. Для записи речевых эпизодов и обратного синтеза отключите потоковый режим.</p>
         <div class="settings-grid">
           <label>URL интернет-радио или путь к .wav / .mp3 файлу
             <input id="radio-source" type="text" placeholder="https://... или C:\path\to\audio.wav">
           </label>
         </div>
+        <label><input type="checkbox" id="radio-continuous"> Непрерывная волна (эксперимент)</label>
         <div class="book-actions">
           <button id="radio-start-btn" type="button" class="book-feed-btn">▶ Включить радио</button>
           <button id="radio-stop-btn" type="button" class="util-btn">■ Стоп</button>
