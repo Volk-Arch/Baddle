@@ -110,11 +110,28 @@ class Core:
         """Обратное чтение причин из направленного слоя `M_layer (n, k)` без хранения `M^T`!
         Если в `M` записано `conj(u_src[nbr[i, j]]) * dst[i]`, то `conj(M) * dst[:, None]`,
         рассеянное по `nbr`, восстанавливает волну `u_src = hop(src)` (облако причин `dst`)."""
-        torch, dev = torch_device()
-        contrib = M_layer.conj() * dst_wave[:, None]
-        out = torch.zeros(self.n, dtype=M_layer.dtype, device=dev)
-        out.scatter_add_(0, self._lat.nbr.reshape(-1), contrib.reshape(-1))
-        return out / float(self._lat.k)
+        return self._scatter_bonds(M_layer.conj() * dst_wave[:, None]) / self._lat.k
+
+    def _scatter_bonds(self, currents):
+        out = currents.new_zeros(self.n)
+        return out.scatter_add_(0, self._lat.nbr.reshape(-1), currents.reshape(-1))
+
+    def counterwave(self, wave, prediction=None):
+        """Чтение MA без записи. Возвращает остаток входа, причину в координатах hop и остаток после возврата."""
+        def gain(signal, reply):
+            power = reply.abs().square().sum()
+            return ((signal.conj() @ reply).real / power.clamp_min(1e-30)).clamp(0, 1)
+
+        r = wave if prediction is None else wave - gain(wave, prediction) * prediction
+        M = self._MA_tot
+        back = M.conj() * r[:, None]
+        cause = self._scatter_bonds(back) / self._lat.k
+        # Вклад i → j → i вычитаем до суммирования. Узел i предсказывают только другие узлы.
+        others = cause[self._lat.nbr]
+        others.sub_(back.div_(self._lat.k))
+        reply = others.mul_(M).mean(1)
+        a = gain(r, reply)
+        return r, a * cause, r - a * reply
 
     def _bond_read_sum(self, M1, M2, src_wave):
         """Однопроходное чтение суммы (M1 + M2) с одним hop() и одним gather u[nbr] (вдвое меньше VRAM-трафика!)."""
@@ -1493,6 +1510,12 @@ class Core:
                 overlap = (q.conj() @ self.H).real / self.n
                 drive = drive + q * (a - overlap.clamp_min(0)).clamp_min(0)
             self.H.add_(drive)
+        # Направление внимания даёт прогноз. Его амплитуда — корень из доли
+        # энергии входа, которую вернувшаяся волна сняла с общего остатка.
+        prediction = sum(a * self._residual(z, y) for (z, a), y in zip(waves, prior))
+        r, _, e = self.counterwave(total, prediction)
+        released = ((r - e).conj() @ (r + e)).real.clamp_min(0)
+        forecast = prediction * (released.sqrt() / total.norm().clamp_min(1e-12))
         for (z, a), y in zip(waves, prior):
             rest = strength - a
             if not external or rest <= 0:
@@ -1501,7 +1524,7 @@ class Core:
             error = (total - a * z) / rest - y
             self._bond_write_both(self.MA[0], self._MA_tot, z, error * step)
             self._mass_acc += float(step)
-        return sum(a * self._residual(z, y) for (z, a), y in zip(waves, prior))
+        return forecast
 
     # ── жизнь зёрнами ──
     def live_to(self, t: float, pressure: float = 0.0) -> list:
