@@ -1,0 +1,139 @@
+"""Временная фаза звучащей речи. В MC накапливаются комплексные амплитуды, без ленты слов."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from house.device import torch_device
+from house.laws import TWO_PI
+
+
+def imprint(bc, row, cue):
+    """Одна локальная связь на сравнимую пару. Волна до паузы уже прошла по конусу."""
+    lat = bc._lat
+    bc.MP.add_(bc._row_phase(row)[lat.future] * lat.order(cue)[lat.past].conj())
+
+
+def onset(bc, stream, row, floor=1, start=None):
+    """Один слой причинной цепи голоса. Все прежние вклады проходят один и тот же шаг."""
+    key = stream, floor
+    start, height, wave, cue = bc._echoes.get(key, (bc._k if start is None else start, 0, 0, 0))
+    if floor == 1:
+        cue = cue + bc.Z[row] * bc._row_phase(row)
+    bc._echoes[key] = start, height + 1, bc._advance * wave + bc.Z[row], cue
+    bc.tag[row] = 0
+
+
+def close(bc, stream, floor):
+    from memory.core import CHUNK, GRAIN_S
+    pending = bc._echoes.pop((stream, floor), None)
+    if pending is None:
+        return None
+    start, height, wave, cue = pending
+    field = wave * bc._advance.conj() ** (height - 1)
+    phase = np.angle(field.cpu().numpy())
+    key = bc._coherent(CHUNK, phase, floor)
+    row = bc._r(key)
+    if row not in bc._spectral:
+        bc._bond_write(bc.MC, bc._row_phase(row), field)
+        if floor == 1:
+            imprint(bc, row, cue)
+        bc._mc_active = True
+        bc._spectral[row] = height
+        bc.span[row] = max(1, bc._k - start) * GRAIN_S
+        bc.lvl[row] = float(floor)
+        bc._restructure()
+    bc.tag[row] = 0
+    bc._just_wrapped_r = row
+    bc._input(row, phase, bc._k, bc._k + 1, False)
+    if floor < 3:
+        onset(bc, stream, row, floor + 1, start)
+    return key
+
+
+def peaks(bc, row, max_steps=None):
+    """Согласованный фильтр по всем слоям. Возвращает строки и амплитуды пиков."""
+    from memory.core import CHUNK, GRAIN_S, WORD
+    torch, dev = torch_device()
+    width = bc._spectral[row]
+    advance = bc._advance
+    if not width:  # ранняя связка с периодическим носителем и временем в зёрнах
+        from memory.crystal import TAU
+        width = min(bc.n, max(1, round(float(bc.span[row]) / GRAIN_S)))
+        step = round(bc.n / TAU)
+        while math.gcd(step, bc.n) != 1:
+            step += 1
+        advance = torch.exp(1j * TWO_PI * (torch.arange(bc.n, device=dev).double() * step % bc.n) / bc.n)
+    if max_steps is not None:
+        width = min(width, max_steps)
+    floor = int(bc.lvl[row]) - 1
+    cells = (bc.live[:bc._m] & (bc.lvl[:bc._m] == floor)
+             & (bc.area[:bc._m] == (CHUNK if floor else WORD))).nonzero().flatten()
+    if not cells.numel() or width <= 0:
+        return cells[:0], bc.x[:0]
+    residual = bc._bond_read(bc.MC, bc._row_phase(row))
+    # Фаза целого задаёт направление. Ортогональная компонента —
+    # перекрёстная помеха других адресов MC.
+    axis = bc.Z[row]
+    residual = axis * (residual * axis.conj()).real.clamp_min(0)
+    winner = torch.full((width,), -1, device=dev, dtype=torch.long)
+    amplitude = torch.zeros(width, device=dev)
+    trials = max(2, cells.numel() * width)
+    # Один столбец — один слой. Вычисление равносильно последовательным шагам D.
+    kernel = (advance[:, None] ** torch.arange(width, device=dev)).cfloat()
+    remaining = width
+    while remaining:
+        energy = residual.abs().square().sum()
+        # Вычитание единичной волны уменьшает энергию при s > 1/2.
+        # Случайное поле даёт дисперсию E/(2 n²) на реальной оси.
+        noise = (energy * math.log(trials)).sqrt() / bc.n
+        strength = torch.zeros_like(amplitude)
+        best = torch.full_like(winner, -1)
+        for group in cells.split(128):
+            s, ix = ((bc.Z[group].conj() * residual) @ kernel).real.max(0)
+            s = s / bc.n
+            best = torch.where(s > strength, group[ix], best)
+            strength = torch.maximum(strength, s)
+        t = ((winner < 0) & (strength > noise.clamp_min(0.5))).nonzero().flatten()
+        if not t.numel():
+            break
+        # Контрволна в исходном базисе. При сильной взаимной помехе
+        # вычитаем только сильнейший отклик и пересчитываем остальных.
+        prediction = torch.zeros_like(residual)
+        for block in t.split(64):
+            shift = kernel[:, block].mH
+            prediction.add_((bc.Z[best[block]] * shift).sum(0))
+        if (residual - prediction).abs().square().sum() >= energy:
+            t = t[strength[t].argmax()].reshape(1)
+            prediction = bc.Z[best[t[0]]] * kernel[:, t[0]].conj()
+        residual = residual - prediction
+        winner[t], amplitude[t] = best[t], strength[t]
+        remaining -= t.numel()
+    active = winner >= 0
+    return winner[active], amplitude[active]
+
+
+def legacy(bc, row, limit):
+    """Волны прежних файлов распространялись шагом Чебышёва по соседям."""
+    from memory.core import GRAIN_S
+    from memory.crystal import lattice, OMEGA_ECHO_RAD_S
+    torch, _ = torch_device()
+    pop = (bc.live[:bc._m] & (bc.lvl[:bc._m] < bc.lvl[row]) & bc._speech()).nonzero().flatten()
+    if not len(pop):
+        return []
+    wave = bc._bond_read(bc.MC, bc._row_phase(row))
+    step = lattice(bc.n, bc._lat.k, GRAIN_S, OMEGA_ECHO_RAD_S, order=8).step
+    bar = 1.4 * max(3.6, math.sqrt(2 * math.log(len(pop)))) * wave.norm() / (bc.n * math.sqrt(2))
+    z = bc.Z[pop]
+    scores = []
+    for _ in range(max(240, math.ceil(float(bc.span[row]) / GRAIN_S) + 1) if limit is None else limit):
+        scores.append((z @ wave.conj()).real / bc.n)
+        wave = step(wave)
+    if not scores:
+        return []
+    s = torch.stack(scores)
+    height, ix = s.max(1)
+    local = torch.nn.functional.max_pool1d(s.T[None], 3, stride=1, padding=1)[0].T
+    t = ((height > bar) & (height >= local.gather(1, ix[:, None]).flatten())).nonzero().flatten()
+    return pop[ix[t]].tolist()

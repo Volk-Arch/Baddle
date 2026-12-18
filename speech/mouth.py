@@ -27,6 +27,15 @@ def _exe() -> str:
 
 def _model() -> str:
     voices = sorted(glob.glob(os.path.join(_dir(), "voices", "*.onnx")))
+    requested = os.environ.get("BADDLE_PIPER_VOICE")
+    if requested:
+        for path in voices:
+            if os.path.basename(path) == requested:
+                return path
+        raise FileNotFoundError(f"BADDLE_PIPER_VOICE: {requested}")
+    for path in voices:
+        if os.path.basename(path).lower().startswith("ru_"):
+            return path
     return voices[0] if voices else ""
 
 
@@ -106,6 +115,13 @@ def say_words(words: list[str]) -> dict[str, np.ndarray]:
         return out
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def voice_signature() -> tuple:
+    """При замене модели, её настроек или движка кэш слуха должен остыть."""
+    model = _model()
+    return (model, os.stat(model).st_mtime_ns, os.stat(model + ".json").st_mtime_ns,
+            os.stat(_exe()).st_mtime_ns, NOISE)
 
 
 def say_words_with_ipa(words: list[str]) -> tuple[dict[str, np.ndarray], dict[str, str]]:

@@ -45,7 +45,7 @@ def ask(rt: Runtime, q: str) -> list:
     """Вопрос как в живом разговоре: дверь текста → прожить → припоминание волной (без рта/LLM)."""
     heard = rt.hear(q, source="user_message")
     rt.hear_out(heard["end"])
-    return recalled(rt.substrate, heard["episodes"], keep_known=set(heard.get("matched", ())))
+    return recalled(rt.substrate, heard["episodes"])
 
 
 def stats(rt: Runtime) -> dict:
@@ -178,7 +178,7 @@ def main() -> None:
         t = time.perf_counter()
         sl = rt.sleep()
         say(f"Сон: {time.perf_counter() - t:.1f} с_wall, давление до сна: {sl['pressure']:.3f}, "
-            f"эпизодов вещей проиграно: {sl['replayed']}")
+            f"всего проиграно {sl['replayed']}, из них речевых {sl['speech_replayed']}")
         say(f"Состояние после сна: {stats(rt)}")
         say()
         say("## 5. Те же вопросы ПОСЛЕ сна")

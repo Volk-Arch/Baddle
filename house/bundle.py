@@ -46,12 +46,12 @@ def _pack_binary(data: dict, target_file) -> None:
         arrays["bc_sums_im"] = im
     bc["sum_keys"] = sum_keys
     bc["sums"] = {}
-    for cname in ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MM", "crystal_MR", "crystal_MG"):
+    for cname in ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MP", "crystal_MM", "crystal_MR", "crystal_MG"):
         arr = bc.pop(cname, None)
         if arr is not None:
             arr = np.asarray(arr, dtype=np.complex64)
             # Сохраняем только ненулевые ступени (в холодном/коротком доме 90% нули)
-            if np.any(arr):
+            if cname == "crystal_MP" or np.any(arr):
                 arrays[f"{cname}_re"] = arr.real.astype(np.float16)
                 arrays[f"{cname}_im"] = arr.imag.astype(np.float16)
     soul["belief_core"] = bc
@@ -120,7 +120,7 @@ def _unpack_binary(source: Path) -> dict:
             elif "bc_sums.npy" in names:
                 arr = load_arr("bc_sums")
                 bc["sums"] = {k: [arr[i].real.tolist(), arr[i].imag.tolist()] for i, k in enumerate(sum_keys)}
-        for cname in ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MM", "crystal_MR", "crystal_MG"):
+        for cname in ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MP", "crystal_MM", "crystal_MR", "crystal_MG"):
             if f"{cname}_re.npy" in names:
                 re = load_arr(f"{cname}_re").astype(np.float32)
                 im = load_arr(f"{cname}_im").astype(np.float32)

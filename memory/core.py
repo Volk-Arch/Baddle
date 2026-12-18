@@ -14,6 +14,7 @@ import numpy as np
 
 from house.device import torch_device
 from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, stein
+from memory import echo
 from memory.crystal import K_BONDS, N_UNITS, OMEGA_ECHO_RAD_S, lattice as _crystal_lattice  # noqa: F401
 
 TAU_S = 1.5
@@ -45,103 +46,13 @@ def _independent(Zc) -> float:
 class Core:
     """Волновые законы среды (`WaveCore`); состояние, записи и чтения — `memory/field.BeliefCore`."""
 
-    # ── Чистая физика времени: темпоральная волна 10D кристалла `H_echo` → `H_play` (прямая `U` и обратная `U†`) ──
-    # БЕЗ счётчиков слов, БЕЗ слотов `ρ_p`, БЕЗ `_auto_abstract`!
-    # 1) Запись (на каждом зерне): `H_echo = keep_e * U(H_echo) + Σ_{onset} Z_j`.
-    # 2) Фиксация абстракции (`snapshot_echo`): отматываем `H_echo` назад к началу отрезка оператором `U†^K`
-    #    и кладём волну `H_fwd = Z[w_0] + U†^{t_1} Z[w_1] + U†^{t_2} Z[w_2] + …` в 10D кристалл `MC`!
-    # 3) Живое раскрытие в потоке мысли (`H_play`): как только абстракция `chunk` зажигается в мысли, её волна `H_fwd`
-    #    вливается в живую волну проигрывания `H_play`, которую каждый тик двигает ВПЕРЁД тот же оператор `U`!
-    #    Слова абстракции САМИ вспыхивают в реальном времени в ТОЧНОМ ПРЯМОМ ПОРЯДКЕ `w_0 → w_1 → w_2 → …`,
-    #    толкая дальше по `ME` следующую мысль/абстракцию (непрерывный каскад спича!).
-
-    def _rewind_echo(self, H_vec, grains: int):
-        """Точная отмотка волны назад на `grains` зёрен оператором `U†` (крупным шагом 5 зёрен + остаток по 1 зерну)."""
-        rem = int(grains)
-        while rem >= 5:
-            H_vec = self._lat_echo5.step(H_vec, backward=True)
-            rem -= 5
-        while rem > 0:
-            H_vec = self._lat_echo.step(H_vec, backward=True)
-            rem -= 1
-        return H_vec
-
-    def snapshot_echo(self, r: int) -> None:
-        """Фиксирует отмотанную к началу волну `H_fwd = (U†)^K H_echo` за сборкой `r` в 10D кристалле `MC`."""
-        torch, _dev = torch_device()
-        nrm = float(torch.linalg.vector_norm(self.H_echo))
-        if nrm <= 1e-9 or not self._echo_has:
-            return
-        H_fwd = self._rewind_echo(self.H_echo, self._echo_grains)
-        snap = H_fwd * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(H_fwd).clamp_min(1e-9))
-        self._bond_write(self.MC, self._row_phase(r), snap)
-        self._mc_active = True
-
-    def replay_echo(self, r: int, max_steps: int = 240) -> list[int]:
-        """Раскрытие абстракции `r` ПРЯМОЙ ВОЛНОЙ `U_echo` из `MC` (проигрывает `H_fwd` вперёд во времени:
-        `w_0 → w_1 → w_2 → …` в точном порядке звучания, 0 слотов и 0 таблиц!).
-        Детектирует только истинные локальные пики резонанса по времени (без ложных повторов на склонах волны)."""
+    def replay_echo(self, r: int, max_steps: int | None = None) -> list[int]:
+        """Прямой ход по причинным слоям. Связки до появления слоёв читаем старым U."""
         if not self._mc_active or r >= self._m:
             return []
-        torch, _dev = torch_device()
-        m = self._m
-        lvl_r = float(self.lvl[r])
-        cand = (self.live[:m] & (self.lvl[:m] < lvl_r)
-                & ((self.area[:m] == WORD) | (self.area[:m] == CHUNK) | (self.area[:m] == NAME))).nonzero().flatten()
-        if cand.numel() == 0:
-            return []
-        Hf = self._bond_read(self.MC, self._row_phase(r))
-        hf_norm = float(torch.linalg.vector_norm(Hf))
-        if hf_norm <= 1e-9:
-            return []
-        g = max(3.6, float(np.sqrt(2.0 * np.log(max(4.0, float(cand.numel()))))))
-        # Адаптивный порог над шумом голограммы + защитный зазор от боковых лепестков `U^k`:
-        # каждый из L слов в `H_fwd` даёт пик ≈ |Hf|/(n·√L), а шум голограммы σ = |Hf|/(n·√2).
-        thr = 1.40 * g * hf_norm / (self.n * float(np.sqrt(2.0)))
-        Z_c = self.Z[cand]
-        # Собираем матрицу откликов (T, C) и проверяем локальный максимум именно по кривой победителя wi
-        # (позволяет без потерь различать повторяющиеся/близкие слова в одной фразе!)
-        rows_sc = []
-        best_v = []
-        best_i = []
-        silent = 0
-        seen_any = False
-        for _ in range(max_steps):
-            sc = (Z_c.conj() @ Hf).real / self.n
-            mx_v, mx_i = sc.max(dim=0)
-            v = float(mx_v)
-            ci = int(mx_i)
-            rows_sc.append(sc)
-            best_v.append(v)
-            best_i.append(ci)
-            if v > thr:
-                seen_any = True
-                silent = 0
-            else:
-                silent += 1
-                if seen_any and silent >= 35:
-                    break
-            Hf = self._lat_echo.step(Hf, backward=False)
-        if not rows_sc:
-            return []
-        S = torch.stack(rows_sc, dim=0)
-        events: list[int] = []
-        last_t = -10
-        T = len(best_v)
-        for t in range(T):
-            v = best_v[t]
-            if v <= thr:
-                continue
-            ci = best_i[t]
-            v_prev = float(S[t - 1, ci]) if t > 0 else 0.0
-            v_next = float(S[t + 1, ci]) if t + 1 < T else 0.0
-            if v >= v_prev and v >= v_next:
-                wi = int(cand[ci])
-                if (t - last_t) >= 4 or (not events or events[-1] != wi):
-                    if not events or events[-1] != wi or (t - last_t) >= 8:
-                        events.append(wi)
-                        last_t = t
-        return events
+        if r in self._spectral:
+            return echo.peaks(self, r, max_steps)[0].tolist()
+        return echo.legacy(self, r, max_steps)
 
     # ── Примитивы волновой памяти на связях 10D кристалла (0 матриц M×M!) ──
     def _bond_write(self, M_layer, src_wave, dst_wave) -> None:
@@ -179,6 +90,16 @@ class Core:
         gen = torch.Generator(device=dev).manual_seed(seed)
         hit = self._rp_cache[key] = torch.exp(1j * TWO_PI * torch.rand(self.n, generator=gen, device=dev, dtype=torch.float32)).to(torch.complex64)
         return hit
+
+    def pulse(self, wave, adjoint=False):
+        """MP·G по конусу или G†·MP† по тем же рёбрам при обратном чтении."""
+        lat = self._lat
+        out = wave.new_zeros(wave.shape)
+        if adjoint:
+            out.index_add_(-1, lat.past, wave[..., lat.future] * self.MP.conj())
+            return lat.order(out, adjoint=True)
+        out.index_add_(-1, lat.future, lat.order(wave)[..., lat.past] * self.MP)
+        return out
 
     def _bond_read(self, M_layer, src_wave):
         """Чтение волны-отклика из кристаллических связей `M_layer (n, k)` по подсказке `src_wave (n,)`."""
@@ -255,37 +176,18 @@ class Core:
 
     # ── Префронтальная кора (PFC) на 10D кристалле: 1) ролевой binding, 2) абстрактные правила MR, 3) целеудержание H_goal ──
 
-    def _role_bind(self, wave, pos: int):
-        """Унитарный фазовый ролевой оператор `Φ_role^(pos+1) ⊙ wave` — связывает содержимое с позицией/ролью
-        («субъект» ≠ «объект», VSA/HRR phase binding; перестановка ролей даёт ортогональный отпечаток)."""
-        p = int(pos) + 1
-        phi_p = self._role_cache.get(p)
-        if phi_p is None:
-            phi_p = self._role_phi ** p
-            self._role_cache[p] = phi_p
-        return wave * phi_p
-
-    def role_signature(self, keys: list[str], role_weight: float = 0.866):
-        """Собирает ролевую волну последовательности ключей (семантическое ядро + `Φ_role^pos ⊙ Z[k]`)."""
-        torch, dev = torch_device()
+    def role_signature(self, keys: list[str]):
+        """Та же волна, что возникает на слух при этом порядке событий."""
         rows = [self._r(k) for k in keys if k in self]
-        if not rows:
-            return torch.zeros(self.n, dtype=torch.complex64, device=dev)
-        sem = self.Z[rows].sum(dim=0)
-        sem_u = sem / torch.linalg.vector_norm(sem).clamp_min(1e-12)
-        role = torch.zeros_like(sem)
-        for pos, r in enumerate(rows):
-            role = role + self._role_bind(self.Z[r], pos)
-        role_u = role / torch.linalg.vector_norm(role).clamp_min(1e-12)
-        rw = float(np.clip(role_weight, 0.0, 1.0))
-        sw = float(np.sqrt(max(0.0, 1.0 - rw * rw)))
-        comb = sw * sem_u + rw * role_u
-        return comb * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(comb).clamp_min(1e-12))
+        field = self.H * 0
+        for r in reversed(rows):
+            field = self._advance.conj() * field + self.Z[r]
+        return self._cue(field) if rows else field
 
     def read_position(self, chunk_key: str, pos: int, area: int = WORD) -> "tuple[str | None, float, float]":
         """Прямое O(1) позиционное внимание в свёрнутом чанке (`copy-задача`: «какое слово было pos-м?»).
 
-        Развязывает позицию `pos` (0-индекс) из волны `Z[chunk]` унитарным сопряжением `Φ_role^-(pos+1)`
+        Развязывает позицию `pos` (0-индекс) из волны `Z[chunk]` унитарным сопряжением `D^pos`
         и возвращает `(ключ_победителя, резонанс, видность)`. Не требует прокрутки всей цепочки `replay_echo`
         и не обращается к таблице `_members`.
         """
@@ -298,12 +200,7 @@ class Core:
         if pop.numel() == 0:
             return None, 0.0, 0.0
         z_ch = self.Z[self._r(chunk_key)]
-        p = int(pos) + 1
-        phi_p = self._role_cache.get(p)
-        if phi_p is None:
-            phi_p = self._role_phi ** p
-            self._role_cache[p] = phi_p
-        q_pos = z_ch * phi_p.conj()
+        q_pos = z_ch * self._advance ** int(pos)
         sc = (self.Z[pop].conj() @ q_pos).real / self.n
         k2 = min(2, int(pop.numel()))
         top = torch.topk(sc, k2)
@@ -392,13 +289,14 @@ class Core:
         При `mode="auto"` сам смешивает 4 оси (`content` MA, `causal` ME, `causal2` ME², `rule` MR)
         обучаемыми весами 5-го уровня (`_att_theta` + волновой контекстный гейт `_att_gate @ cue`).
         Также поддерживает явные режимы `"causal"`, `"content"`, `"causal2"`, `"rule"`, `"both"`, `"positional"`
-        (при `mode="positional"` с `pos=k` развязывает `k`-ю позицию из свёрнутого чанка через `Φ_role^-(k+1)`).
+        (при `mode="positional"` с `pos=k` развязывает `k`-ю позицию из свёрнутого чанка через `D^k`).
         """
         from house.laws import visibility
         torch, dev = torch_device()
         zero_w = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         empty = {"wave": zero_w, "weights": [], "visibility": 0.0, "abstain": True,
                  "energy": 0.0, "axis_weights": {}, "meta_plasticity": round(float(self._meta_plasticity), 3)}
+        self._att_last = None
         m = self._m
         if m == 0:
             return empty
@@ -444,12 +342,7 @@ class Core:
                 y = self._bond_read(self.MR, self._context_wave(cue_key) if cue_key else q) if self._mr_active else zero_w
                 ax_w_dict = {"rule": 1.0}
             elif mode == "positional":
-                p = max(0, int(pos or 0)) + 1
-                phi_p = self._role_cache.get(p)
-                if phi_p is None:
-                    phi_p = self._role_phi ** p
-                    self._role_cache[p] = phi_p
-                y, ax_w_dict = q * phi_p.conj(), {"positional": 1.0}
+                y, ax_w_dict = q * self._advance ** max(0, int(pos or 0)), {"positional": 1.0}
             else:
                 y, ax_w_dict = self._bond_read_sum(self._ME_tot, self._MA_tot, q), {"content": 0.5, "causal": 0.5}
             y_nrm = float(torch.linalg.vector_norm(y))
@@ -1064,7 +957,7 @@ class Core:
         live = self.live[:m]
         Zc = self._Zc
         lam = float(torch.clamp(TWO_SIGMA * H.abs().pow(2).sum().sqrt() / (self.n * float(np.sqrt(2.0))), min=self.x_min))
-        b = (Zc.conj() @ H).real / self.n - self.f[:m]
+        b = (Zc @ H.conj()).real / self.n - self.f[:m]
         u = self.u[:m].clone()
         cand = (live & ((b > 0.5 * lam) | (u > 0.5 * lam))).nonzero().flatten()
         if cand.numel() == 0:
@@ -1223,17 +1116,23 @@ class Core:
 
     def tuned(self, area: int, cues) -> np.ndarray:
         torch, _dev = torch_device()
-        rows = self._inside(area)
+        weights = self._inside(area)
+        rows = weights.nonzero().flatten()
         if rows.numel() == 0 or not len(cues):
             return np.ones(len(cues))
         ax = self._axes()[rows]
-        T = (self.x[rows].to(self.Z.dtype)[:, None] * (self.Z[rows] - ax)).sum(0)
+        T = (weights[rows].to(self.Z.dtype)[:, None] * (self.Z[rows] - ax)).sum(0)
         C = torch.exp(1j * torch.as_tensor(cues, device=self.Z.device).double()).to(self.Z.dtype) - ax[0][None, :]
         g = (C.conj() @ T).real / (torch.linalg.vector_norm(C, dim=1) * torch.linalg.vector_norm(T)).clamp_min(1e-12)
-        s = 1.0 - torch.prod(1.0 - self.x[rows].clamp(0.0, 1.0))
+        s = 1.0 - torch.prod(1.0 - weights[rows].clamp(0.0, 1.0))
         return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
 
     # ── L4–L8, L10: один шаг зерна на чистой волне 10D кристалла (0 матриц E/A/K/P!) ──
+    def _response(self, wave, rows):
+        """Положительная проекция сверх пола шума этой волны."""
+        floor = TWO_SIGMA * wave.norm() / (self.n * float(np.sqrt(2.0)))
+        return ((self.Z[rows] @ wave.conj()).real / self.n - floor).clamp_min(0.0)
+
     def _wave_feed(self, out_vec, m: int):
         """Волновая подача через кристалл `ME[0] + MA[0]` + структуру целых `V`: out_vec (m,) → вектор подачи (m,)."""
         torch, dev = torch_device()
@@ -1245,17 +1144,11 @@ class Core:
         # ── L4: волновая подача через полную воду кристалла ME + MA (быстрое + глубокая память после сна!) ──
         y = self._bond_read_sum(self._ME_tot, self._MA_tot, src_w)
         # 3) Проецируем волну-предсказание на сборки (вычитая шумовой пол от нормы волны y):
-        y_norm = torch.linalg.vector_norm(y)
-        sc = ((self.Z[:m].conj() @ y).real / self.n).clamp(min=0.0)
-        floor_bar = TWO_SIGMA * y_norm / (self.n * float(np.sqrt(2.0)))
-        sc = torch.where(sc > floor_bar, sc - floor_bar, torch.zeros_like(sc))
+        sc = self._response(y, slice(m))
         # Подавляем самовозбуждение активных, нормируем как P^T out
         norm = sc.sum().clamp_min(1.0)
         feed = sc / norm * out_vec.sum()
-        # 4) Структурная подача вверх (части → целое), класс-имя → формы, и ЖИВОЕ РАСКРЫТИЕ АБСТРАКЦИЙ `H_play`!
-        #    Когда волна проигрывания `H_play` бежит вперёд по 10D кристаллу (`U_echo`), каждое слово абстракции
-        #    в свой физический момент само входит в резонанс с `H_play` и получает мягкую волновую подачу —
-        #    раскрывая абстракцию в непрерывный спич и толкая дальше по `ME` следующую мысль!
+        # Структурная подача имён и резонанс очередного слоя H_play.
         geo = self._geo
         if geo.V_idx.numel() > 0:
             wh, pt = geo.V_idx[0], geo.V_idx[1]
@@ -1266,7 +1159,7 @@ class Core:
         if self._play_active:
             p_norm = float(torch.linalg.vector_norm(self.H_play))
             if p_norm > 1e-3:
-                sc_p = (self.Z[:m].conj() @ self.H_play).real / self.n
+                sc_p = (self.Z[:m] @ self.H_play.conj()).real / self.n
                 g_p = max(3.6, float(np.sqrt(2.0 * np.log(max(4.0, float(m))))))
                 thr_p = 1.15 * g_p * p_norm / (self.n * float(np.sqrt(2.0)))
                 hit_p = torch.where(sc_p > thr_p, (sc_p - thr_p) * 1.5, torch.zeros_like(sc_p))
@@ -1299,6 +1192,14 @@ class Core:
                             br_hit = torch.sqrt((sc[cand_b] * sb_g).clamp(min=0.0))
                             feed.index_add_(0, cand_b, br_hit * 0.45)
         return feed
+
+    def _clamp_wave(self, wave, Zs, Gi, level):
+        """Установить проекцию на совместный вход, оставив ортогональную часть."""
+        overlap = (Zs.conj() @ wave).real / self.n
+        correction = Gi @ (level - overlap)
+        if level == 0.0:  # Противофаза — расхождение, её вход не объясняет.
+            correction = correction.clamp_max(0.0)
+        return wave + Zs.T @ correction.to(self.Z.dtype)
 
     def _step_grain(self, k: int, ci, Zs, Gi, free, aff, new_alpha, is_first: bool, expl, pressure: float):
         """Один шаг зерна Δ = 30 мс на чистой 10D кристаллической волне (L4–L10, 0 матриц M×M!)."""
@@ -1333,7 +1234,7 @@ class Core:
             add.index_add_(0, pt, (x0 * awake)[wh])
             lift = 1.0 + add.clamp(max=1.0)
         gate = free[:m] * (1.0 - x0) * (1.0 - self.dep[:m]) * homeo * awake * lift / (1.0 + float(pressure))
-        o = (self.Z[:m].conj() @ self.H).real / self.n if m > 0 else torch.zeros(0, device=dev)
+        o = (self.Z[:m] @ self.H.conj()).real / self.n
         # При активном внешнем вводе (ci.numel() > 0) и отсутствии зажиганий не дёргаем 2-й _wave_feed,
         # а при чтении длинной речи обновляем feed_all на каждом 2-м зерне (кэш на 60 мс ≪ τ=1.5 с → ×2 ускорение на 32K!)
         if self._feed_cache is None or self._feed_cache.shape[0] != m or (k % 2 == 0) or is_first:
@@ -1362,8 +1263,7 @@ class Core:
         route = (self.pull[:m] > bar).to(torch.int8) * (1 + (2.0 * through <= J).to(torch.int8))
         H_new = kH + D * g + noise.to(self.H.dtype)
         if ci.numel() > 0:
-            o_in = (Zs.conj() @ H_new).real / self.n
-            H_new = H_new + Zs.T @ (Gi @ (1.0 - o_in)).to(self.Z.dtype)
+            H_new = self._clamp_wave(H_new, Zs, Gi, 1.0)
         self.H.copy_(H_new)
         return self._after_grain(k, m, x0, ci, free, new_alpha, is_first, expl, moments, rec, route)
 
@@ -1412,33 +1312,22 @@ class Core:
             alpha[ci] = new_alpha * (1.0 - u0[ci].clamp(0.0, 1.0))
         ev = (alpha > 0.0).to(x.dtype)
         sounding = (1.0 - free[:m]) * geo.live
-        # L5′: Темпоральная волна-накопитель `H_echo` (пишет внешний слух) и живая волна проигрывания `H_play` (внутренняя речь)!
-        # Унитарный сдвиг `U_echo` БЕЗ затухания внутри одного предложения (амплитуда первого и последнего слова равны!),
-        # а `_echo_grains` считает РОВНОЕ число применённых шагов `U_echo` для точного возврата `(U†)^K` в 0.
-        if self._echo_has:
-            self.H_echo.copy_(self._lat_echo.step(self.H_echo, backward=False))
-            self._echo_grains += 1
         # Эфферентная копия (corollary discharge): когда мир сам говорит словами (внешний слух активен),
         # внутренний монолог `H_play` мягко замолкает, чтобы не перебивать и не подмешиваться в слышимую фразу!
-        ext_hearing = bool(((free[:m] <= 0.0) & (self.area[:m] == WORD)).any())
+        ext_hearing = self._hearing
         if self._play_active:
             decay_p = 0.65 if ext_hearing else float(np.exp(-GRAIN_S / 4.0))
-            self.H_play.copy_(self._lat_echo.step(self.H_play, backward=False) * decay_p)
+            self.H_play.mul_(self._advance).mul_(decay_p)
         # В L8 пишем также авто-след самой сборки в MA[0] с малым весом (0.15 — не зашумляет _MK_tot и _presence,
         # но сохраняет волновую тень сборки в глубоких слоях MA[1..4] после сна для дежавю / savings in relearning!)
-        if bool((alpha > 0.0).any()):
+        has_onset = is_first and ci.numel() > 0 and bool((alpha > 0.0).any())
+        if has_onset:
             a_idx = (alpha > 0.0).nonzero().flatten()
-            w_self = (alpha[a_idx].to(self.Z.dtype)[:, None] * self.Z[a_idx]).sum(dim=0)
-            self._bond_write_both(self.MA[0], self._MA_tot, w_self, w_self * 0.15)
             self._mk_bg_cache = None
-        if bool((alpha > 0.0).any()):
-            for r_j in (alpha > 0.0).nonzero().flatten().tolist():
-                # В эхо предложения вписываются только речевые события этажа ниже CHUNK (WORD / NAME),
-                # чтобы только что свёрнутый CHUNK не загрязнял начало следующего предложения!
-                if int(self.area[r_j]) in (WORD, NAME):
-                    self.H_echo.add_(self.Z[r_j])
-                    self._echo_has = True
+            for r_j in a_idx.tolist():
                 al = float(alpha[r_j])
+                z = self.Z[r_j]
+                self._bond_write_both(self.MA[0], self._MA_tot, z, z * (0.15 * al))
                 fl_j = round(float(self.lvl[r_j]))
                 c_mask = self.live[:m] & (self.lvl[:m].round() == fl_j) & (self.ctx[:m] > 0.0)
                 c_mask[r_j] = False
@@ -1453,25 +1342,15 @@ class Core:
                     w_ctx = (self.ctx[c_idx].to(self.Z.dtype)[:, None] * self.Z[c_idx]).sum(dim=0)
                     self._bond_write_both(self.ME[0], self._ME_tot, w_ctx, self.Z[r_j] * al)
                     self._mass_acc += float(self.ctx[c_idx].sum()) * al
-                t_mask = self.live[:m] & (self.lvl[:m].round() == fl_j) & (self.trace[:m] > 0.0)
-                t_mask[r_j] = False
-                dx = max(0.0, float(x[r_j] - x0[r_j]))
-                if bool(t_mask.any()) and dx > 0.0:
-                    t_idx = t_mask.nonzero().flatten()
-                    tr_w = self.trace[t_idx]
-                    tr_w = tr_w * (dx * al / float(tr_w.sum().clamp_min(1e-12)))
-                    w_tr = (tr_w.to(self.Z.dtype)[:, None] * self.Z[t_idx]).sum(dim=0)
-                    self._bond_write_sym_both(self.MA[0], self._MA_tot, w_tr, self.Z[r_j])
-                    self._mass_acc += 2.0 * dx * al
 
         # L7: следы контекста и членства
         closed = torch.zeros(m, dtype=torch.float32, device=dev)
-        if geo.V_idx.numel() > 0 and bool((ev > 0.0).any()):
+        if geo.V_idx.numel() > 0 and has_onset:
             wh, pt = geo.V_idx[0], geo.V_idx[1]
             closed.index_add_(0, pt, ev[wh])
             closed = closed.clamp(max=1.0)
         other_ctx = torch.zeros(m, dtype=torch.float32, device=dev)
-        if bool((alpha > 0.0).any()):
+        if has_onset:
             for fl_v in torch.unique(self.lvl[:m][alpha > 0.0].round()).tolist():
                 sel = (self.lvl[:m].round() == fl_v)
                 s_al = float((alpha * sel.to(alpha.dtype)).sum())
@@ -1482,13 +1361,11 @@ class Core:
             tr[:m].copy_(torch.maximum(t1 + ev * (1.0 - t1), sounding))
         self.last[:m].copy_(torch.where(ev > 0.0, torch.full((m,), float(k), device=dev), self.last[:m]))
 
-        # L10: зажигание — если абстракция `chunk` с голограммой в MC зажглась САМА В МЫСЛИ (`lit`, когда ухо свободно
-        # от внешней речи, либо при прямом вызове чанка в тишине — эфферентная копия!), она вливает свою волну `H_fwd`
-        # в живой канал проигрывания `H_play` — начиная непрерывный волновой спич без подмешивания в чтение мира!
+        # Зажигание целого возвращает волну из MC в живую речь.
         lit = (x0 <= 0.0) & (x > 0.0) & (free[:m] > 0.0) & (self.ign[:m] < self.x_min)
         if self._mc_active and not ext_hearing:
             # Запускаем проигрывание при автономном зажигании `lit` или когда чанк подан в тишине (кроме только что свёрнутого!)
-            ch_trig = ((lit if self._echo_has else ((x0 <= 0.0) & (x > 0.0))) & (self.area[:m] == CHUNK)).nonzero().flatten()
+            ch_trig = ((lit if self._echoes else ((x0 <= 0.0) & (x > 0.0))) & (self.area[:m] == CHUNK)).nonzero().flatten()
             if ch_trig.numel() > 0:
                 for r_ch in ch_trig[:2].tolist():
                     if r_ch == self._just_wrapped_r:
@@ -1507,7 +1384,7 @@ class Core:
         torch, _dev = torch_device()
         m = self._m
         out = {}
-        for r, _k0, _k1, zin, _dream in on:
+        for r, _k0, _k1, zin, _dream, _stream in on:
             if zin is None or int(self.area[r]) == WORD:
                 continue
             pop = self.live[:m] & (self.area[:m] == self.area[r])
@@ -1524,14 +1401,18 @@ class Core:
         torch, _dev = torch_device()
         m = self._m
         ended = False
-        for r, _k0, k1, zin, dream in on:
+        for r, _k0, k1, zin, dream, _stream in on:
             ended |= self._k >= k1
             if zin is None:
                 continue
             area = int(self.area[r])
+            self._changed.add(r)
             w = torch.zeros(m, dtype=xs.dtype, device=xs.device)
             w[r] = xs[r]
-            if area != WORD and seen[r][1] is not None:
+            # Фаза спектральной сборки — опора для чтения MC.
+            # Чужой вход через ближайшего соседа её не поворачивает.
+            if area != WORD and seen[r][1] is not None and seen[r][1] not in self._spectral:
+                self._changed.add(seen[r][1])
                 w[seen[r][1]] = xs[seen[r][1]]
             w = w * (GRAIN_S / TAU_S)
             nz = (w > 0.0).nonzero().flatten()
@@ -1558,15 +1439,47 @@ class Core:
                 self._new.discard(key)
             else:
                 self._new.add(key)
-        if ended:
-            has = self.live[:m] & (self.wt[:m] > 0.0)
-            if bool(has.any()):
-                h_idx = has.nonzero().flatten()
-                z = self.lex[h_idx] / self.lex[h_idx].abs().clamp_min(1e-12)
+        # Только затронутые входами строки. Интервалы разных органов могут пересекаться.
+        if ended and self._changed:
+            touched = torch.as_tensor(sorted(self._changed), device=self.Z.device)
+            self._changed.clear()
+            h_idx = touched[self.live[touched] & (self.wt[touched] > 0.0)]
+            if h_idx.numel():
+                values = self.lex[h_idx]
+                z = values / values.abs().clamp_min(1e-12)
                 moved = (z - self.Z[h_idx]).abs().amax(1) > 1e-3
                 if bool(moved.any()):
                     self.Z[h_idx[moved]] = z[moved]
                     self._restructure()
+
+    def _together(self, on, body, grains):
+        """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
+        waves = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
+                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
+        external = bool(waves)
+        # Единица афферента — пол подачи J0. Полная шкала тела √n.
+        gain = dict.fromkeys(waves, 1.0)
+        for r, a in body.items():
+            if a > 1.0:
+                waves[r] = self.Z[r]
+                gain[r] = (a - 1.0) * self.x_min
+        if not waves:
+            return
+        total = sum(gain[r] * z for r, z in waves.items())
+        strength = sum(gain.values())
+        # Снимаем предсказание ДО записи всех каналов, иначе порядок обхода учит сам себя.
+        prior = {r: self._bond_read(self._MA_tot, z) for r, z in waves.items()}
+        for r, z in waves.items():
+            a = gain[r]
+            rest = strength - a
+            if not external or rest <= 0:
+                continue
+            step = -np.expm1(-grains * GRAIN_S * a * rest / (strength * TAU_S))
+            error = (total - a * z) / rest - prior[r]
+            self._bond_write_both(self.MA[0], self._MA_tot, z, error * step)
+            self._mass_acc += float(step)
+        return sum(gain[r] * (y - waves[r] * ((waves[r].conj() @ y).real / self.n))
+                   for r, y in prior.items())
 
     # ── жизнь зёрнами ──
     def live_to(self, t: float, pressure: float = 0.0) -> list:
@@ -1584,6 +1497,10 @@ class Core:
             aging = (self._k // AGE_GRAINS + 1) * AGE_GRAINS
             k_next = min([b for b in world | {aging} if self._k < b < k_to], default=k_to)
             on = [s for s in self._src if s[1] <= self._k < s[2]]
+            self._hearing = any(self._key_at[s[0]].startswith(_AREAS[WORD]) for s in on)
+            for r, start, _, _, _, stream in on:
+                if start == self._k and self._key_at[r].startswith(_AREAS[WORD]):
+                    echo.onset(self, stream, r)
             ci = torch.as_tensor(sorted({s[0] for s in on}), dtype=torch.int64, device=dev)
             free = self.live.float()
             if ci.numel() > 0:
@@ -1593,13 +1510,18 @@ class Core:
             if ci.numel() > 0:
                 new = torch.as_tensor([self._surprise(int(r)) if int(r) in starts else 0.0 for r in ci.tolist()],
                                       dtype=torch.float32, device=dev) * self._heft(ci)
-                Gi = torch.linalg.pinv((Zs.conj() @ Zs.T).real / self.n, hermitian=True)
+                gram = (Zs.conj() @ Zs.T).real / self.n
+                Gi = (torch.where(gram > 0, gram.reciprocal(), 0.0) if ci.numel() == 1
+                      else torch.linalg.pinv(gram, hermitian=True))
             else:
                 new, Gi = torch.zeros(0, device=dev), None
             aff = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
+            body = {}
             for r, k0, k1, s_val in self._aff:
                 if k0 <= self._k < k1:
-                    aff[r] = min(float(np.sqrt(self.n)), float(aff[r]) + s_val)
+                    body[r] = min(float(np.sqrt(self.n)), body.get(r, 0.0) + s_val)
+            for r, strength in body.items():
+                aff[r] = strength
             seen = self._explained(on)
             expl = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
             for mask_r, _lead, _e, _same in seen.values():
@@ -1621,6 +1543,9 @@ class Core:
                     lit.append(torch.zeros(0, dtype=torch.int8, device=dev))
             self._k = k_next
             if m > 0:
+                self._forecast = self._together(on, body, k_next - k_seg)
+                if self._forecast is not None and ci.numel():
+                    self._forecast = self._clamp_wave(self._forecast, Zs, Gi, 0.0)
                 self._instar(on, xs, seen)
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])

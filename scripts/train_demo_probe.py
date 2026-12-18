@@ -59,8 +59,7 @@ def probe(q: str) -> None:
         say()
         return
     q_sum = np.sum(waves, axis=0)
-    besides = [k for k in eps if k not in set(heard.get("matched", ()))]
-    surf = bc.surfaced(q_sum, 1, besides)
+    surf = bc.surfaced(q_sum, 1)
     att = bc.attend(q_sum, area=CHUNK, mode="auto", top_k=6)
     say(f"- `surfaced` (LCA-припоминание): {len(surf)}")
     for k, v in surf:
@@ -71,7 +70,7 @@ def probe(q: str) -> None:
         say(f"- `attend(auto)`: {len(att['weights'])}, visibility={att['visibility']:.3f}")
         for k, v in att["weights"]:
             say(f"    - {v:.3f} · {label_of(bc, k)}")
-    lines = recalled(rt.substrate, eps, keep_known=set(heard.get("matched", ())))
+    lines = recalled(rt.substrate, eps)
     say(f"- `recalled` (итог для рта): {len(lines)}")
     for ln in lines:
         say(f"    {ln.strip()}")

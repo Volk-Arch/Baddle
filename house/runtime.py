@@ -180,16 +180,18 @@ class Runtime(PersistenceMixin):
         сосудов синапсов (`BeliefCore._age`: однократное стекает и выцветает, повторённое держится в глубине),
         быстрое отдыхает до покоя (`BeliefCore.wake_at`; вещи и места — сборки среды);
         проснулся — масса пробуждения нынешняя. Её зовут давление и сутки (`_night_moment`) или мир прибора — навязанная
-        ночь. → {pressure — давление сна, с которым уснул; replayed — эпизодов проиграно}."""
+        ночь. Перед старением MA закрепляет связь слов с фразой.
+        Возвращает давление, число всех проигранных эпизодов и отдельно число речевых."""
         with self._core:
             bc = self.substrate.belief_core
             p0 = self.night.pressure(bc.now().mass())
             t = bc.lived_to
             n = self.substrate.hippocampus.replay(bc, span_s)
+            speech = self.substrate.hippocampus.replay_speech(bc, span_s)
             bc.wake_at(t, span_s)
             self.night.woke(bc.now().mass())
             self._pressure = 0.0
-            return {"pressure": p0, "replayed": n}
+            return {"pressure": p0, "replayed": n + speech, "speech_replayed": speech}
 
     # ── время ──
 
@@ -355,11 +357,15 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             now = bc.now()
             keys: list[str] = []
-            if isinstance(target, str):
-                keys = list(now.concrete(target)) if target.startswith("chunk:") else [target]
-            elif isinstance(target, (list, tuple)):
-                for k in target:
-                    keys.extend(list(now.concrete(k)) if str(k).startswith("chunk:") else [str(k)])
+            if isinstance(target, (str, list, tuple)):
+                for item in ([target] if isinstance(target, str) else target):
+                    k = str(item)
+                    if k in bc and bc._r(k) in bc._spectral:
+                        keys.extend(now.members(k))
+                    elif k.startswith("chunk:"):
+                        keys.extend(now.concrete(k))
+                    else:
+                        keys.append(k)
             else:
                 for k, _x in now.held():
                     ks = str(k)
@@ -372,7 +378,7 @@ class Runtime(PersistenceMixin):
             seen: set[str] = set()
             ipa_words: list[str] = []
             for k in keys:
-                if k in seen or k not in bc:
+                if (target is None and k in seen) or k not in bc:
                     continue
                 seen.add(k)
                 r = bc._row[k]
@@ -461,7 +467,7 @@ class Runtime(PersistenceMixin):
 
     def hear_audio(self, wav, sr: int = 22050, source: str = "radio", live_out: bool = True) -> dict:
         """ЕДИНЫЙ СЛУХОВОЙ ТРАКТ (без текста!): принимает сырой звук (радио, микрофон, WAV/MP3) →
-        улитка + VAD (`Ear.hear_audio_events`) → 10D фазы в `BeliefCore` (`WORD` → `H_echo` → `wrap(1)` на паузах)
+        улитка + VAD (`Ear.hear_audio_events`) → 10D фазы в `BeliefCore` (`WORD` → временная волна → `wrap(1)` на паузах)
         + одновременное впекание звука в обратную кохлею `AuditoryCortex.M_aud` (0 строк текста!).
         → {events, episodes, end}."""
         from memory.field import GRAIN_S, WORD
@@ -476,14 +482,15 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             t = max(self.talk.voice_end(source), float(self._clock) + GRAIN_S)
             for ph, dur, w_seg, pause_after in projected:
-                k_word = bc.input(WORD, ph, t, t + dur, label=None)
+                k_word = bc.input(WORD, ph, t, t + dur, label=None, stream=source)
                 self.cortex.imprint(k_word, ph, ipa="", wav=w_seg)
                 t += dur
                 if pause_after:
                     self.at(t, lambda: _sentence_heard(self, source, laid))
                     t += GRAIN_S
-            self.at(t, lambda: self.substrate.belief_core.wrap(2))
-            t += GRAIN_S
+            for floor in (2, 3):
+                self.at(t, lambda level=floor: self.substrate.belief_core.wrap(level, stream=source))
+                t += GRAIN_S
             self.talk.sounds(source, t)
             laid["end"] = t
         if live_out:

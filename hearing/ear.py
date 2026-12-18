@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import re
+from collections import OrderedDict
+from threading import Lock
 
 import numpy as np
 
@@ -25,6 +27,8 @@ KNEE = 10.0 ** (-30.0 / 20.0)
 #:   порядок n = 4: пик на τ_k, ширина σ/τ = 1/√n — узкие локализованные окна во времени вместо перекрывающихся хвостов)
 K = 8
 _ORDER = 4
+_sounds = OrderedDict()
+_sounds_lock = Lock()
 _TAU = GRAIN_S * ((TAU_S / 3.0) / GRAIN_S) ** (np.arange(K) / (K - 1.0))
 
 
@@ -43,9 +47,10 @@ class Ear:
         self._last_ipa: dict = {}                    # транзиентный поток моторных фонем только что услышанных слов
 
     # ── чтение ──
-    def read(self, text: str) -> list:
+    def read(self, text: str, limit: int | None = None) -> list:
         """Текст абзаца → [[слова предложения]]; незнакомые слова ухо учит от рта, слово без кода выпадает."""
-        return self._known(self._sentences(text))
+        from itertools import islice
+        return [ws for ws in self._known(list(islice(self._phrases(text), limit))) if ws]
 
     def code(self, word: str):
         """Код слова — его звук своим голосом; несказанное — сказать ртом; рта нет — None."""
@@ -64,12 +69,16 @@ class Ear:
         return float(self._dur[w]) if w in self._dur else 0.0
 
     def _sentences(self, text: str) -> list:
-        sentences = []
-        for raw in self._SENT_RE.split(text or ""):
-            words = [w.lower() for w in self._WORD_RE.findall(raw)]
+        return list(self._phrases(text))
+
+    def _phrases(self, text: str):
+        text = (text or "") + "."
+        start = 0
+        for pause in self._SENT_RE.finditer(text):
+            words = [w.lower() for w in self._WORD_RE.findall(text[start:pause.start()])]
+            start = pause.end()
             if words:
-                sentences.append(words)
-        return sentences
+                yield words
 
     def _known(self, sentences: list) -> list:
         """Незнакомое говорит рот; слово без кода выпадает."""
@@ -113,23 +122,44 @@ class Ear:
         from speech import mouth as piper_voice
         if not piper_voice.available():
             return 0
-        grain = int(round(GRAIN_S / FRAME_S))
-        wavs, ipas = piper_voice.say_words_with_ipa(list(words))
-        heard = {w: E for w, wav in wavs.items() for E in [self._sounding(wav)] if E.shape[0] >= grain}
-        if not heard:
-            return 0
-        banks = {w: self._bank(E) for w, E in heard.items()}
-        for b in banks.values():
+        # Между домами переиспользуем только детерминированный сигнал до
+        # привыкания. Фон голоса и код конкретного уха остаются индивидуальны.
+        signature = piper_voice.voice_signature()
+        heard, missing = {}, []
+        with _sounds_lock:
+            for w in dict.fromkeys(words):
+                key = (signature, w)
+                if key in _sounds:
+                    _sounds.move_to_end(key)
+                    heard[w] = _sounds[key]
+                else:
+                    missing.append(w)
+        if missing:
+            grain = int(round(GRAIN_S / FRAME_S))
+            wavs, ipas = piper_voice.say_words_with_ipa(missing)
+            for w, wav in wavs.items():
+                env = self._sounding(wav)
+                if len(env) >= grain:
+                    heard[w] = (self._bank(env), len(env) * FRAME_S, wav, ipas.get(w, ""))
+            with _sounds_lock:
+                for w in missing:
+                    if w in heard:
+                        _sounds[signature, w] = heard[w]
+                while len(_sounds) > 512:
+                    _sounds.popitem(last=False)
+        ordered = [w for w in dict.fromkeys(words) if w in heard]
+        for w in ordered:
+            b = heard[w][0]
             self._voice_n += 1
             self._voice_sum = b if self._voice_sum is None else self._voice_sum + b
-        for w, b in banks.items():
+        for w in ordered:
+            b, dur, wav, ipa = heard[w]
             self._codes[w] = self._own(b)
-            self._dur[w] = heard[w].shape[0] * FRAME_S
-            if w in wavs:
-                self._last_wav[w] = wavs[w]
-            if w in ipas:
-                self._last_ipa[w] = ipas[w]
-        return len(banks)
+            self._dur[w] = dur
+            self._last_wav[w] = wav.copy()
+            if ipa:
+                self._last_ipa[w] = ipa
+        return len(ordered)
 
     def pop_sensory(self, word: str) -> tuple["np.ndarray | None", str]:
         """Забирает транзиентный акустический звук и IPA-фонемы только что услышанного слова для слуховой коры

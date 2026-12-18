@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,11 +30,17 @@ _ST, _SI = math.sqrt(TAU), math.sqrt(-_TAU_)
 #: (16 384 × 96 = 1 572 864 локальных 10D связей — оптимум ёмкости, скорости реального времени и VRAM рядом с qwen3-8b!)
 N_UNITS = 16384
 K_BONDS = 96
-#: скорость фазовой дисперсии быстрого поля `H` (рад/с) и темпоральной волны-накопителя `H_wave` (рад/с)
+#: скорость фазовой дисперсии быстрого поля `H` (рад/с) и шага старых записей MC (рад/с)
 OMEGA_RAD_S = 3.0
 OMEGA_ECHO_RAD_S = 15.0
 
 _LATTICE_CACHE: dict = {}
+
+
+def clock(n):
+    """Золотая временная ось. По одному a+bτ в полосе |a+bτ′| ≤ ½ для каждого b."""
+    shadow = np.arange(n) * _TAU_
+    return np.exp(2j * np.pi * (shadow - np.rint(shadow))).astype(np.complex64)
 
 
 def numbers(lo: float, hi: float, rlo: float, rhi: float) -> tuple[np.ndarray, np.ndarray]:
@@ -72,6 +79,19 @@ def crystal(box, r: float, shift=None) -> np.ndarray:
     return P[np.argsort(P[:, 0], kind="stable")]
 
 
+def causal_layers(points, neighbors):
+    """Локальные рёбра 3+1. Внутренние координаты уже участвовали в отборе соседей."""
+    delta = points[:, None, :4] - points[neighbors, :4]
+    dst, slot = np.nonzero(delta[..., 0] > np.linalg.norm(delta[..., 1:], axis=-1))
+    src = neighbors[dst, slot]
+    depth = np.zeros(len(points), dtype=int)
+    times = points[dst, 0]
+    for t in np.unique(times):
+        active = times == t
+        np.maximum.at(depth, dst[active], depth[src[active]] + 1)
+    return src, dst, depth[dst]
+
+
 def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: float = OMEGA_RAD_S, order: int = 6):
     """Кэшированный 10D золотой квазикристалл Z[τ]¹⁰ (4 толстых + 6 тонких осей) на устройстве среды."""
     from house.device import torch_device
@@ -89,7 +109,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     geom = _LATTICE_CACHE.get(geom_key)
     if geom is None:
         cache_dir = Path.home() / ".baddle" / "cache"
-        cache_path = cache_dir / f"lattice_{n}x{k_bonds}.npz"
+        cache_path = cache_dir / f"cone_{n}x{k_bonds}.npz"
         loaded = False
         if cache_path.is_file():
             try:
@@ -98,6 +118,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
                     h_val = data["h_val"]
                     i_nn = data["i_nn"]
                     w_raw = data["w_raw"]
+                    events = data["events"]
                 if h_idx.shape[0] == n and i_nn.shape == (n, k_bonds):
                     loaded = True
             except Exception:
@@ -114,6 +135,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
             pts = pts[np.argsort(np.linalg.norm(pts, axis=1))[:n]].astype(np.float64)
             pts -= pts.mean(axis=0, keepdims=True)
 
+            events = pts[:, :4]
             dists, idxs = cKDTree(pts).query(pts, k=k_bonds + 1)
             d_nn, i_nn = dists[:, 1:], idxs[:, 1:]
             d0 = max(float(np.median(d_nn[:, 0])), 1e-6)
@@ -152,7 +174,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
             try:
                 cache_dir.mkdir(parents=True, exist_ok=True)
                 tmp = cache_path.with_suffix(".tmp.npz")
-                np.savez(tmp, h_idx=h_idx, h_val=h_val, i_nn=i_nn, w_raw=w_raw)
+                np.savez(tmp, h_idx=h_idx, h_val=h_val, i_nn=i_nn, w_raw=w_raw, events=events)
                 os.replace(tmp, cache_path)
             except OSError:
                 swallowed()
@@ -162,9 +184,25 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         nbr = torch.as_tensor(i_nn.astype(np.int64), device=dev)
         w_hop = torch.as_tensor(w_raw, dtype=torch.float32, device=dev)
         w_hop = w_hop / torch.linalg.vector_norm(w_hop, dim=1, keepdim=True).clamp_min(1e-9)
-        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop)
-    else:
-        h_idx_t, h_val_t, nbr, w_hop = geom
+        src, dst, depth = causal_layers(events, i_nn)
+        rank = depth.argsort(kind="stable")
+        past, future = (torch.as_tensor(a[rank], device=dev, dtype=torch.long) for a in (src, dst))
+        sizes = np.bincount(depth)[1:].tolist()
+        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop, past, future, sizes)
+    h_idx_t, h_val_t, nbr, w_hop, past, future, sizes = geom
+    # На развилке энергия делится между выходами, на слиянии — между входами.
+    degree = torch.bincount(future)[future] * torch.bincount(past)[past]
+    weight = degree.float().rsqrt()
+    layers = tuple(zip(past.split(sizes), future.split(sizes), weight.split(sizes)))
+
+    def propagate_order(wave, adjoint=False):
+        """Запаздывающая сумма по всем путям G=(I−A)⁻¹. A нормирован по входам и выходам."""
+        field = wave.clone()
+        for src, dst, weight in reversed(layers) if adjoint else layers:
+            if adjoint:
+                src, dst = dst, src
+            field.index_add_(-1, dst, field.index_select(-1, src) * weight)
+        return field
 
     th = float(omega) * float(dt)
     cf = [complex(jv(0, th))] + [2.0 * ((-1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
@@ -173,7 +211,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     def _spmv(x):
         return (x[h_idx_t] * h_val_t).sum(dim=1)
 
-    def step(x, backward: bool = False):
+    def propagate(x, backward: bool):
         cs = cb if backward else cf
         t0 = x
         out = cs[0] * t0
@@ -185,9 +223,28 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
             t0, t1 = t1, t2
         return out
 
+    # Записываем только линейный шаг с фиксированной геометрией. У каждой
+    # нити и CUDA-очереди свои рабочие буферы, результат не живёт в графе.
+    graphs = threading.local()
+    use_graph = dev.type == "cuda" and os.environ.get("BADDLE_CUDA_GRAPHS", "1") != "0"
+
+    def step(x, backward: bool = False):
+        if not use_graph or x.dtype != torch.complex64 or torch.cuda.is_current_stream_capturing():
+            return propagate(x, backward)
+        from house.device import capture, replay
+        key = (torch.cuda.current_stream().cuda_stream, backward)
+        io = vars(graphs).get(key)
+        if io is None:
+            io = SimpleNamespace(graph=None, wave=x.clone())
+            capture(io, lambda buffers: propagate(buffers.wave, backward))
+            vars(graphs)[key] = io
+        io.wave.copy_(x)
+        return replay(io).clone()
+
     def hop(x):
         y = (x[nbr] * w_hop).sum(dim=1)
         return y / y.abs().clamp_min(1e-6)
 
-    hit = _LATTICE_CACHE[key] = SimpleNamespace(n=n, k=k_bonds, nbr=nbr, w_hop=w_hop, step=step, hop=hop)
+    hit = _LATTICE_CACHE[key] = SimpleNamespace(
+        n=n, k=k_bonds, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, order=propagate_order)
     return hit

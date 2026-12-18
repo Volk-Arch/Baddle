@@ -1,0 +1,91 @@
+"""Два вида, два звука, два имени и две афферентации. Ключи нужны только наблюдателю."""
+from unittest import TestCase
+
+import numpy as np
+
+from memory.field import BeliefCore, GRAIN_S, THING, WORD
+
+
+class PresenceTests(TestCase):
+    def setUp(self):
+        self.bc = BeliefCore(n_units=512, k_bonds=16)
+        self.phases = np.random.default_rng(42).uniform(0, 2*np.pi, (8, self.bc.n))
+
+    def scene(self, *inputs, replay=False, strength=None):
+        bc = self.bc
+        t, end = bc.lived_to, bc.lived_to + 8 * GRAIN_S
+        for i in inputs:
+            ph = self.phases[i]
+            if i < 2:
+                bc.input(THING, ph, t, end, key=f"вещь:{i}", replay=replay)
+            elif i < 6:
+                bc.input(WORD, ph, t, end, stream=str(i % 2))
+            else:
+                bc.feel(f"тело:{i}", ph, t, end, np.sqrt(bc.n) if strength is None else strength)
+        bc.live_to(end)
+        return bc.tuned(THING, self.phases[:2])
+
+    def response(self, i, j):
+        bc = self.bc
+        y = bc._bond_read(bc._MA_tot, bc._z(self.phases[i]))
+        return float((bc._z(self.phases[j]) @ y.conj()).real / bc.n)
+
+    def learn(self):
+        for _ in range(6):
+            self.scene(0, 2, 3, 6)
+            self.scene(1, 4, 5, 7)
+
+    def test_surprise_and_reversal(self):
+        self.learn()
+        self.assertFalse(self.bc._labels)
+        for i in (2, 3, 6):
+            self.assertGreater(self.response(i, 0), self.response(i, 1))
+            self.assertGreater(self.response(0, i), self.response(1, i))
+        np.testing.assert_allclose(self.scene(0, 2), 1)
+        expected, seen = self.scene(1, 2)
+        self.assertGreater(expected, seen)
+        self.assertGreater(self.response(2, 0), self.response(2, 1))
+        first, second = self.scene(2)
+        self.assertGreater(first, second)
+        for _ in range(10):
+            self.scene(1, 2)
+        first, second = self.scene(2)
+        self.assertGreater(second, first)
+
+    def test_body_alone_recalls_without_writing(self):
+        self.learn()
+        left, right = self.scene(6)
+        self.assertGreater(left, right)
+        old = self.bc.MA[0].clone()  # оба замера внутри одного шага старения
+        left, right = self.scene(7)
+        self.assertLess(left, right)
+        self.assertTrue(self.bc.MA[0].equal(old))
+
+    def test_no_reinforcement_and_sleep(self):
+        self.learn()
+        self.scene(1, 2)
+        rare = self.response(2, 1)
+        for _ in range(8):
+            self.scene(0, 2)
+        self.assertLess(self.response(2, 1), rare)
+        self.bc = BeliefCore.from_dict(self.bc.to_dict())
+        old = self.response(2, 0)
+        self.assertGreater(old, self.response(2, 1))
+        self.bc.wake_at(0, slept=30 * 86400)
+        self.assertLess(abs(self.response(2, 0)), old / 10)
+
+    def test_cut_associations_preserves_inputs(self):
+        self.learn()
+        self.scene(0, 2)
+        self.bc.MA.zero_()
+        self.bc._MA_tot.zero_()
+        np.testing.assert_allclose(self.scene(1, 2), 1)
+
+    def test_no_joint_write_from_trace_replay_or_resting_pulse(self):
+        self.scene(0)
+        self.scene(2)
+        self.assertLess(abs(self.response(2, 0)), 0.03)
+        self.scene(1, 4, replay=True)
+        self.assertLess(abs(self.response(4, 1)), 0.03)
+        self.scene(4, 6, strength=1.0)
+        self.assertLess(abs(self.response(4, 6)), 0.03)

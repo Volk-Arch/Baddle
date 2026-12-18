@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import re
+import numpy as np
 
 if TYPE_CHECKING:  # pragma: no cover
     from house.runtime import Runtime
@@ -82,13 +83,20 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
     bc0 = rt.substrate.belief_core
     paras, left = [], max_sentences
     for para in re.split(r"\n\s*\n", text or ""):
-        sentences = rt.ear.read(para)                             # слова без кода ухо не отдаёт
+        if left is not None and left <= 0:
+            break
+        sentences = rt.ear.read(para, left)
         if left is not None:
-            sentences, left = sentences[:left], max(0, left - len(sentences))
-        said = [[(w, bc0.project(rt.ear.code(w)), rt.ear.sound_time(w)) for w in words] for words in sentences]
-        said = [phs for phs in said if phs]
-        if said:
-            paras.append(said)
+            left -= len(sentences)
+        unique = list(dict.fromkeys(w for words in sentences for w in words))
+        if not unique:
+            continue
+        projected = {}
+        for start in range(0, len(unique), 128):
+            batch = unique[start:start + 128]
+            waves = bc0.project_rows(np.stack([rt.ear.code(w) for w in batch])).cpu().numpy()
+            projected.update(zip(batch, waves))
+        paras.append([[(w, projected[w], rt.ear.sound_time(w)) for w in words] for words in sentences])
     n_words = sum(len(phs) for said in paras for phs in said)
     laid = {"sentences": sum(len(said) for said in paras), "episodes": []}
     naming = source == "user_message" and n_words == 1         # одно слово собеседника — имя вещи под глазом
@@ -101,7 +109,7 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
             for phs in said:
                 for w, ph, T in phs:
                     # узнано — та же сборка, нет — новая дорожка; совместное внимание: глаз ведёт вещь, когда приходит слово
-                    k_word = bc.input(WORD, ph, t, t + T, label=w, naming=naming)
+                    k_word = bc.input(WORD, ph, t, t + T, label=w, naming=naming, stream=source)
                     # Впекаем чистую волну слова в слухо-моторную кору (фонемный MC_ph + обратная кохлея M_aud, 0 строк слов!)
                     wav_w, ipa_w = rt.ear.pop_sensory(w)
                     if ipa_w or wav_w is not None:
@@ -109,9 +117,9 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
                     t += T
                 rt.at(t, lambda: _sentence_heard(rt, source, laid))
                 t += GRAIN_S                                        # точка — зерно уха: звучит свёрнутое, цепь закрыта
-            rt.at(t, lambda: rt.substrate.belief_core.wrap(2))      # абзац
+            rt.at(t, lambda: rt.substrate.belief_core.wrap(2, stream=source))      # абзац
             t += GRAIN_S
-        rt.at(t, lambda: rt.substrate.belief_core.wrap(3))          # реплика
+        rt.at(t, lambda: rt.substrate.belief_core.wrap(3, stream=source))          # реплика
         t += GRAIN_S
         rt.talk.sounds(source, t)
         laid["end"] = t
@@ -119,22 +127,12 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
 
 
 def _sentence_heard(rt: "Runtime", source: str, laid: dict) -> None:
-    """Точка: свёртка предложения (`BeliefCore.wrap`) → его целое — эпизод голоса `source`; предложение из одного слова
-    целого не складывает (свёртка — семья самого слова): эпизода нет, слово — лишь адрес припоминания."""
+    """Пауза закрывает волну одного голоса, включая вопросы и повторы."""
     bc, hc = rt.substrate.belief_core, rt.substrate.hippocampus
-    whole = bc.wrap(1)
+    whole = bc.wrap(1, stream=source)
     if whole is not None:
-        if whole.startswith("chunk:"):
-            # Если вопрос/фраза совпала по волне с УЖЕ знакомым эпизодом памяти — НЕ затираем его источник
-            # и запоминаем как «узнанный факт» (`matched`), чтобы `recalled()` не прятала этот факт от ответа!
-            if whole in hc:
-                laid.setdefault("matched", []).append(whole)
-                laid["episodes"].append(whole)
-            else:
-                bc.tag_context(whole, source)
-                laid["episodes"].append(hc.lay(whole, source))
-        else:
-            laid["episodes"].append(whole)
+        bc.tag_context(whole, source)
+        laid["episodes"].append(hc.lay(whole, source))
 
 
 def execute(rt: "Runtime", text: str) -> tuple[str, list[str]]:
@@ -142,7 +140,7 @@ def execute(rt: "Runtime", text: str) -> tuple[str, list[str]]:
     входом себя не припоминает) → ответ рта (что дом держит — `Runtime.held`) → обе реплики в ленте. Круг держит рот от
     выбора до конца звука ответа (`Talk.take` … `said`, `mouth.act_s`) — голос боя молчит, готовившийся снят; рот
     отпускается и тогда, когда язык бросил: внутренний голос не остаётся немым. → (ответ, строки резонанса)."""
-    from speech.language import recalled
+    from speech.language import recalled, recalled_keys
     from speech.mouth import act_s
     act = object()
     with rt._core:
@@ -152,23 +150,12 @@ def execute(rt: "Runtime", text: str) -> tuple[str, list[str]]:
         heard = read_into_field(rt, text, source="user_message")
         rt.hear_out(heard["end"])                   # отвечают на прозвучавшее
         with rt._core:
-            # Эпизоды, которые прямо сейчас УЗНАЛИСЬ в памяти (`matched`), НЕ исключаем из `recalled()` —
-            # именно в них и лежит точный ответ на вопрос собеседника!
-            matched = set(heard.get("matched", ()))
-            lines = recalled(rt.substrate, heard["episodes"], keep_known=matched)
-            surfaced_keys = []
-            if rt.speech_mode in ("phonemes", "wave"):
-                bc = rt.substrate.belief_core
-                now = bc.now()
-                import numpy as _np
-                ws = [_np.exp(1j * now.phases(k)) for k in heard["episodes"] if now.key(k) is not None]
-                besides = [k for k in heard["episodes"] if k not in matched]
-                surfaced_keys = [wh for wh, _v in (bc.surfaced(_np.sum(ws, axis=0), 1, besides) if ws else [])][:2]
+            surfaced_keys = recalled_keys(rt.substrate, heard["episodes"])
+            lines = recalled(rt.substrate, heard["episodes"], selected=surfaced_keys)
         rt.talk.record("user", text)
         if rt.speech_mode == "phonemes":
             # Режим 2: без LLM и без текста — фонемный 10D кристалл MC_ph разворачивает всплывший эпизод напрямую в речь
-            target = surfaced_keys or None
-            ipa, sr, wav = rt.speak_wave_phonemes(target=target)
+            ipa, sr, wav = rt.speak_wave_phonemes(target=surfaced_keys[:2])
             response = f"/{ipa}/" if ipa else "(в кристалле MC_ph нет фонем для этого ответа)"
             rt.talk.record("baddle", response, via="phonemes")
             T = (wav.size / float(sr)) if wav.size else 0.0

@@ -45,7 +45,7 @@ class Now:
 
     def minded(self, area: int) -> bool:
         """Держит ли мысль сборку области (поток, не вход мира)."""
-        return bool(self.bc._inside(area).numel())
+        return bool(self.bc._inside(area).any())
 
     def labile(self, key) -> bool:
         """Сборка ещё лабильна — помечена и не захвачена (метка — Frey & Morris 1997); её нет — нет."""
@@ -240,8 +240,7 @@ class Now:
         return (name if share > HALF_SATURATED else None), float(share), e >= 1.0
 
     def members(self, key) -> list:
-        """Раскрытие абстракции ЧИСТОЙ ОБРАТНОЙ ВОЛНОЙ `U†` из 10D кристалла `MC` (`replay_echo`, 0 слотов и счётчиков!),
-        с фолбэком на `_members` для старых/именных связок."""
+        """Состав услышанного эпизода с повторами. Для старых связок доступно только приближённое чтение."""
         bc = self.bc
         k = self.key(key)
         if k is None:
