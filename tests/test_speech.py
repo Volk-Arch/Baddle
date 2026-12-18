@@ -8,7 +8,7 @@ import numpy as np
 
 from hearing.ear import Ear
 from house.substrate import Substrate
-from memory.core import GRAIN_S, WORD
+from memory.core import GRAIN_S, THING, WORD
 from memory.field import BeliefCore
 from memory.hippocampus import Hippocampus
 from speech.language import recalled, recalled_keys
@@ -219,6 +219,120 @@ class SpeechTests(TestCase):
         self.assertIn(target, recalled_keys(self.state, [cue]))
         self.bc.MC.zero_()
         self.assertEqual(recalled_keys(self.state, [cue]), [])
+
+    def test_name_follows_heard_word_not_queue(self):
+        from house.runtime import Runtime
+        with mock.patch.object(Substrate, "fresh", return_value=self.state):
+            rt = Runtime(auto_load=False)
+        rt.ear = mock.Mock()
+        rt.ear.read.return_value = [["пёс"]]
+        rt.ear.code.return_value = self.rng.normal(size=32)
+        rt.ear.sound_time.return_value = 0.36
+        rt.ear.pop_sensory.return_value = (None, "")
+        bc = self.bc
+        bc._use_labels = False
+        a, b = self.rng.uniform(0, 2*np.pi, (2, bc.n))
+        old = bc.input(THING, a, 0, 0.30)
+        rt.live(0.06)
+        rt.talk.sounds("user_message", 0.60)
+        laid = rt.hear("пёс", source="user_message")
+        self.assertIsNone(bc.now().name_of(old)[0])
+        self.assertFalse((bc.area[:bc._m] == WORD).any())
+        rt.live(0.51)
+        current = bc.input(THING, b, 0.57, 0.96)
+        rt.hear_out(laid["end"])
+        word, = bc.now().members(laid["episodes"][0])
+        self.assertIsNone(bc.now().name_of(old)[0])
+        self.assertEqual(bc.now().name_of(current)[0], word)
+        self.assertFalse(bc._members)
+        self.assertFalse(bc._labels)
+        self.assertEqual(rt.sleep(8*3600)["speech_replayed"], 1)
+        bc._sweep()
+        bc._ME_tot.zero_()
+        self.assertEqual(bc.now().name_of(current)[0], word)
+        bc._MA_tot.zero_()
+        self.assertIsNone(bc.now().name_of(current)[0])
+
+    def test_replay_adds_only_the_part_absent_from_the_cue(self):
+        from house.device import torch_device
+        torch, _ = torch_device()
+        bc = self.bc
+        self.sentence("дом")
+        ma = bc._MA_tot.clone()
+        self.assertEqual(self.hc.replay_speech(bc, 3600), 1)
+        torch.testing.assert_close(bc._MA_tot, ma, atol=1e-6, rtol=1e-5)
+
+        whole = self.sentence("дом стоит у реки")
+        rows = bc.replay_echo(bc._r(whole))
+        cue = bc._cue(bc.Z[rows].sum(0))
+        ma = bc._MA_tot.clone()
+        self.assertEqual(self.hc.replay_speech(bc, 3600), 1)
+        added = bc._bond_read(bc._MA_tot - ma, cue)
+        self.assertLess(abs(float((cue.conj() @ added).real / bc.n)), 1e-5)
+        self.assertGreater(float((bc.Z[bc._r(whole)].conj() @ added).real / bc.n), 0.5)
+
+    def test_borrowed_name_does_not_identify_the_instance(self):
+        bc = self.bc
+        a, b, c = self.rng.uniform(0, 2*np.pi, (3, bc.n))
+        seen = bc.input(THING, a, 0, 0.36)
+        word = bc.input(WORD, b, 0, 0.36, stream="book")
+        bc.live_to(0.36)
+        other = bc.input(THING, c, 0.36, 0.72)
+        bc.link.pop(other, None)
+        self.assertIsNone(bc.now().name_of(other)[0])
+        self.assertEqual(bc.now().name_of(seen)[::2], (word, True))
+        # Даже если узнавание приписало образцу полное сходство.
+        bc.link[other] = (seen, 1.0)
+        self.assertEqual(bc.now().name_of(other)[::2], (word, False))
+
+    def test_reverse_peak_distinguishes_a_similar_view(self):
+        bc = self.bc
+        view, voice = self.rng.uniform(0, 2*np.pi, (2, bc.n))
+        seen = bc.input(THING, view, 0, 0.36)
+        word = bc.input(WORD, voice, 0, 0.36)
+        bc.live_to(0.36)
+        similar = bc.input(THING, view + self.rng.uniform(-1, 1, bc.n), 0.36, 0.72)
+        bc.link.clear()
+        self.assertEqual(bc.now().name_of(seen)[::2], (word, True))
+        self.assertEqual(bc.now().name_of(similar)[::2], (word, False))
+
+    def test_repeated_view_does_not_dilute_the_name(self):
+        bc = self.bc
+        view, voice = self.rng.uniform(0, 2*np.pi, (2, bc.n))
+        seen = bc.input(THING, view, 0, 0.36)
+        word = bc.input(WORD, voice, 0, 0.36)
+        bc.live_to(0.36)
+        self.assertEqual(bc.now().name_of(seen)[0], word)
+        for _ in range(6):
+            t = bc.lived_to
+            again = bc.input(THING, view, t, t + 0.12)
+            bc.live_to(t + 0.12)
+            self.assertEqual(bc.now().name_of(again)[::2], (word, True))
+
+    def test_names_resist_one_mismatch_and_follow_repeated_change(self):
+        bc = self.bc
+        phases = np.random.default_rng(73).uniform(0, 2*np.pi, (4, bc.n))
+        things, names = ["вещь:1", "вещь:2"], ["слово:1", "слово:2"]
+
+        def pair(i, j, stream="book"):
+            t = bc.lived_to
+            bc.input(THING, phases[i], t, t + 0.36, key=things[i])
+            bc.input(WORD, phases[2+j], t, t + 0.36, key=names[j], stream=stream)
+            bc.live_to(t + 0.36)
+
+        def read():
+            return [bc.now().name_of(k)[0] for k in things]
+
+        for _ in range(3):
+            pair(0, 0)
+            pair(1, 1)
+        self.assertEqual(read(), names)
+        pair(0, 1, "user_message")
+        self.assertEqual(read(), names)
+        for _ in range(6):
+            pair(0, 1)
+            pair(1, 0)
+        self.assertEqual(read(), names[::-1])
 
     def test_voice_and_limits(self):
         with mock.patch("speech.mouth.glob.glob", return_value=["en_US-a.onnx", "ru_RU-b.onnx"]):

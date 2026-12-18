@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from house.device import torch_device
-from house.laws import HALF_SATURATED, TWO_PI
+from house.laws import TWO_PI
 from memory import echo
 from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, K_BONDS, LADDER, N_UNITS, NAME, OMEGA_ECHO_RAD_S, OTHER, PLACE,  # noqa: F401
                          TAU_S, THING, WORD, Core, grain_of)
@@ -24,7 +24,7 @@ _ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
 
 
 class BeliefCore(Core):
-    """Волновая среда на 10D золотом квазикристалле Z[τ]¹⁰ (по умолчанию n = 16 384 узлов, 64 связи/узел → 1M связей)."""
+    """Волновая среда на 10D золотом квазикристалле Z[τ]¹⁰ (по умолчанию n = 16 384 узлов, 96 связей/узел → 1 572 864 связей)."""
 
     def __init__(self, n_units: int = N_UNITS, seed: int = 42, k_bonds: int = K_BONDS):
         self.n, self._seed = int(n_units), int(seed)
@@ -110,7 +110,7 @@ class BeliefCore(Core):
 
     # ── запись: вход мира, тело, ключ мира ──
     def input(self, area: int, wave, t0: float, t1: float, onset: bool = True, key: "str | None" = None,
-              label: "str | None" = None, naming: bool = False, replay: bool = False,
+              label: "str | None" = None, replay: bool = False,
               stream: str | None = None) -> str:
         now = self._driving(area)
         if not onset and now is not None:
@@ -129,8 +129,6 @@ class BeliefCore(Core):
                 self.tag[self._row[k]] = 0.0
             if label and self._use_labels:
                 self._labels.setdefault(k, str(label))
-            if naming:
-                self._name(k, wave)
             self._last[area] = k
         self._sound(k, wave, t0, t1, replay, stream, area == WORD and onset)
         return k
@@ -178,14 +176,17 @@ class BeliefCore(Core):
         return Now(self)
 
     # ── законы входа ──
+    def _same_phase(self, score):
+        """Совпадение фазы с точностью до флуктуаций поля."""
+        return float(score) > 1 - 1 / np.sqrt(2 * self.n)
+
     def _coherent(self, area, phases, floor):
-        # Одна и та же волна с точностью до флуктуаций случайного поля.
         m = self._m
         if m:
             mask = self.live[:m] & (self.area[:m] == area) & (self.lvl[:m] == floor)
             response = (self.Z[:m] @ self._z(phases).conj()).real / self.n
             score, row = response.masked_fill(~mask, -1).max(0)
-            if float(score) > 1 - 1 / np.sqrt(2 * self.n):
+            if self._same_phase(score):
                 self.tag[row] = 0
                 return self._key_at[int(row)]
         return self._recruit(_AREAS[area], phases)
@@ -198,32 +199,6 @@ class BeliefCore(Core):
         if lead is not None:
             self.link[key] = (lead, e)
         return key
-
-    def _name(self, form: str, wave) -> None:
-        now = self.now()
-        thing = now.driven(THING)
-        if thing is None:
-            return
-        self.tag[self._r(thing)] = 0.0
-        self._new.discard(thing)
-        own, share = now.name_after(thing)
-        lex = own if share > HALF_SATURATED else now.lexeme_of(form)
-        r = self._r(lex) if lex is not None else self._row[self._recruit("имя:", wave)]
-        m = self._r(form)
-        self.lvl[r] = max(float(self.lvl[r]), 1.0 + float(self.lvl[m]))
-        self.lex[r] += self._z(wave)
-        self.wt[r] += 1.0
-        self.Z[r] = self.lex[r] / self.lex[r].abs().clamp_min(1e-12)
-        d = self._members.setdefault(r, {})
-        d[m] = d.get(m, 0.0) + 1.0
-        r_th = self._r(thing)
-        self._bond_write(self.ME[0], self._row_phase(r_th), self.Z[m])
-        self._bond_write(self._ME_tot, self._row_phase(r_th), self.Z[m])
-        self.tag[r] = self.tag[m] = 0.0
-        # Впекаем волну формы слова в 10D кристалл MC за лексемой `имя:*` (чтобы имена тоже жили в волне MC!)
-        self._bond_write(self.MC, self._row_phase(r), self.Z[m])
-        self._mc_active = True
-        self._restructure()
 
     def _sound(self, key: str, phases, t0: float, t1: float, dream: bool, stream, onset: bool) -> None:
         r = self._r(key)

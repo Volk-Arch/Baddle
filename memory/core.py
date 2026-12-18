@@ -1130,6 +1130,10 @@ class Core:
         return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
 
     # ── L4–L8, L10: один шаг зерна на чистой волне 10D кристалла (0 матриц E/A/K/P!) ──
+    def _residual(self, z, wave):
+        """Компонента волны вне собственной проекции единичного входа."""
+        return wave - z * ((z.conj() @ wave).real / self.n)
+
     def _response(self, wave, rows):
         """Положительная проекция сверх пола шума этой волны."""
         floor = TWO_SIGMA * wave.norm() / (self.n * float(np.sqrt(2.0)))
@@ -1335,12 +1339,6 @@ class Core:
                 c_mask[r_j] = False
                 if bool(c_mask.any()):
                     c_idx = c_mask.nonzero().flatten()
-                    # Вещь→слово (называние в контексте) пишем также по индивидуальной метке вещи, чтобы родня не заимствовала имя!
-                    if int(self.area[r_j]) == WORD:
-                        for rc in c_idx.tolist():
-                            if int(self.area[rc]) == THING:
-                                wc = float(self.ctx[rc]) * al
-                                self._bond_write_both(self.ME[0], self._ME_tot, self._row_phase(rc), self.Z[r_j] * wc)
                     w_ctx = (self.ctx[c_idx].to(self.Z.dtype)[:, None] * self.Z[c_idx]).sum(dim=0)
                     self._bond_write_both(self.ME[0], self._ME_tot, w_ctx, self.Z[r_j] * al)
                     self._mass_acc += float(self.ctx[c_idx].sum()) * al
@@ -1459,6 +1457,10 @@ class Core:
         held = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
         waves = self._incident + [(z, 1.0) for z in held.values()]
+        # Совпали два независимых входа. Удерживаем их носители, пока связь созревает.
+        sensory = {r for r, _, _, z, dream, _ in on if z is not None and not dream and r in held}
+        if sensory and (self._incident or len(sensory) > 1):
+            self.tag[list(sensory)] = 0.0
         external = bool(waves)
         waves.extend((self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0)
         if not waves:
@@ -1483,7 +1485,7 @@ class Core:
             error = (total - a * z) / rest - y
             self._bond_write_both(self.MA[0], self._MA_tot, z, error * step)
             self._mass_acc += float(step)
-        return sum(a * (y - z * ((z.conj() @ y).real / self.n)) for (z, a), y in zip(waves, prior))
+        return sum(a * self._residual(z, y) for (z, a), y in zip(waves, prior))
 
     # ── жизнь зёрнами ──
     def live_to(self, t: float, pressure: float = 0.0) -> list:

@@ -1,4 +1,4 @@
-"""Разговор: текст входит речью — слово звучит субстрату целиком своим временем звука (`BeliefCore.sound`), узнаётся законом
+"""Разговор: текст входит речью — слово звучит субстрату целиком своим временем звука (`BeliefCore.input`), узнаётся законом
 тождества среды (`BeliefCore.hear`): код слова даёт один орган слуха (`hearing.ear.Ear`), в фазы его проецирует
 принимающая среда; «что за чем» и со-удержание звучавшего (внутри целого, что складывается) растут в среде сами, силой
 своего звука; ключи мира — точка, конец абзаца, конец реплики — свёртка одним законом этажа (`BeliefCore.wrap`); целое
@@ -72,11 +72,10 @@ class Talk:
 
 
 def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int | None" = None) -> dict:
-    """ДВЕРЬ ТЕКСТА: текст → звук во времени мира: слово звучит субстрату целиком своим временем (`BeliefCore.sound`) вслед
+    """ДВЕРЬ ТЕКСТА: текст → звук во времени мира: слово звучит субстрату целиком своим временем (`BeliefCore.input`) вслед
     за ещё звучащим тем же голосом (`source`; разные голоса звучат разом), узнаётся законом тождества среды; прожитое ложится
     ключами мира, когда прозвучало (`Runtime.at`), мигами органов: точка, пустая строка, конец реплики — свёртка этажа
-    (`BeliefCore.wrap`), каждый ключ — зерно уха; целое точки — эпизод (`Hippocampus.lay`); одно слово собеседника — имя вещи
-    под взглядом (совместное внимание: взгляд держит вещь, когда слово приходит). Времени дверь не двигает — его живёт мир
+    (`BeliefCore.wrap`), каждый ключ — зерно уха; целое точки — эпизод (`Hippocampus.lay`). Времени дверь не двигает — его живёт мир
     (`Runtime.live`, `Runtime.hear_out`).
     Коды — до замка (рот говорит секундами); волна слова — код уха в фазах среды (`BeliefCore.project`). → {sentences,
     end — с мира, episodes — целые предложений, когда прозвучат}."""
@@ -97,23 +96,23 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
             waves = bc0.project_rows(np.stack([rt.ear.code(w) for w in batch])).cpu().numpy()
             projected.update(zip(batch, waves))
         paras.append([[(w, projected[w], rt.ear.sound_time(w)) for w in words] for words in sentences])
-    n_words = sum(len(phs) for said in paras for phs in said)
     laid = {"sentences": sum(len(said) for said in paras), "episodes": []}
-    naming = source == "user_message" and n_words == 1         # одно слово собеседника — имя вещи под глазом
     with rt._core:
         from memory.field import GRAIN_S, WORD
         bc = rt.substrate.belief_core
+
+        def sound(w, ph, start, end):
+            key = bc.input(WORD, ph, start, end, label=w, stream=source)
+            wav, ipa = rt.ear.pop_sensory(w)
+            if ipa or wav is not None:
+                rt.cortex.imprint(key, ph, ipa=ipa, wav=wav)
+
         # голос идёт вслед за ещё звучащим собой; звук приходит к уху не раньше следующего зерна
         t = max(rt.talk.voice_end(source), float(rt._clock) + GRAIN_S)
         for said in paras:
             for phs in said:
                 for w, ph, T in phs:
-                    # узнано — та же сборка, нет — новая дорожка; совместное внимание: глаз ведёт вещь, когда приходит слово
-                    k_word = bc.input(WORD, ph, t, t + T, label=w, naming=naming, stream=source)
-                    # Впекаем чистую волну слова в слухо-моторную кору (фонемный MC_ph + обратная кохлея M_aud, 0 строк слов!)
-                    wav_w, ipa_w = rt.ear.pop_sensory(w)
-                    if ipa_w or wav_w is not None:
-                        rt.cortex.imprint(k_word, ph, ipa=ipa_w, wav=wav_w)
+                    rt.at(t, lambda w=w, ph=ph, t=t, T=T: sound(w, ph, t, t + T))
                     t += T
                 rt.at(t, lambda: _sentence_heard(rt, source, laid))
                 t += GRAIN_S                                        # точка — зерно уха: звучит свёрнутое, цепь закрыта

@@ -198,46 +198,41 @@ class Now:
         k = bc._key(key)
         return (bc._key(bc.link[k][0]), float(bc.link[k][1])) if k in bc.link else (None, 0.0)
 
-    def name_after(self, key) -> tuple:
-        bc = self.bc
-        k = self.key(key)
-        if k is None:
-            return None, 0.0
-        m = bc._m
-        words = (bc.live[:m] & (bc.area[:m] == WORD)).nonzero().flatten()
-        names = (bc.live[:m] & (bc.area[:m] == NAME)).nonzero().flatten()
-        if words.numel() == 0 or names.numel() == 0:
-            return None, 0.0
-        r_k = bc._row[k]
-        # Собственное имя сборки читается по её индивидуальной фазовой метке (ортогональна похожей неназванной родне!)
-        y = bc._bond_read(bc._ME_tot, bc._row_phase(r_k))
-        rows, w = bc._decode_wave(y, words, floor_min=0.35)
-        tot = float(w.sum())
-        if not tot > 0.0:
-            return None, 0.0
-        w_map = {int(r): float(v) for r, v in zip(rows.tolist(), w.tolist())}
-        best_nm, best_s = None, 0.0
-        for nr in names.tolist():
-            parts = bc._members.get(nr)
-            if not parts:
-                continue
-            s = sum(w_map.get(pt, 0.0) for pt in parts)
-            if s > best_s:
-                best_nm, best_s = bc._key_at[nr], s
-        return best_nm, (best_s / tot if best_nm is not None else 0.0)
-
     def name_of(self, key) -> tuple:
-        name, share = self.name_after(key)
-        k, e, seen = self.bc._key(key), 1.0, {self.bc._key(key)}
-        while not share > HALF_SATURATED:
-            lead, d = self.explained(k)
-            if lead is None or lead in seen:
-                break
-            k, e = lead, e * d
-            seen.add(k)
-            name, share = self.name_after(k)
-            share *= e
-        return (name if share > HALF_SATURATED else None), float(share), e >= 1.0
+        """Форма, вызывающая встречный отклик MA у вещи или объясняющего её образца."""
+        bc = self.bc
+        m = bc._m
+        if key not in bc:
+            return None, 0.0, False
+        words = (bc.live[:m] & (bc.area[:m] == WORD)).nonzero().flatten()
+        if not words.numel():
+            return None, 0.0, False
+        r = bc._r(key)
+        peers = (bc.live[:m] & (bc.area[:m] == bc.area[r])).nonzero().flatten()
+
+        def response(i, rows):
+            z = bc.Z[i]
+            y = bc._bond_read(bc._MA_tot, z)
+            return bc._response(bc._residual(z, y), rows)
+
+        for cue, strength in ((key, 1.0), self.explained(key)):
+            if cue not in bc or strength <= HALF_SATURATED:
+                continue
+            i = bc._r(cue)
+            peak, j = response(i, words).max(0)
+            if not peak > 0:
+                continue
+            word = int(words[j])
+            # Ракурсы одной вещи коррелированы. Повтор того же детектора
+            # не меняет пиковую мощность, но менял бы сумму по строкам.
+            back = response(word, peers).square()
+            power, winner = back.max(0)
+            share = strength * float(back[peers == i].sum() / power.clamp_min(1e-12))
+            if share > HALF_SATURATED:
+                # «Тот самый» — только если максимум вернулся к фазе исходного вида.
+                overlap = (bc.Z[r].conj() @ bc.Z[peers[winner]]).real / bc.n
+                return bc._key_at[word], share, bc._same_phase(overlap)
+        return None, 0.0, False
 
     def members(self, key) -> list:
         """Состав услышанного эпизода с повторами. Для старых связок доступно только приближённое чтение."""
