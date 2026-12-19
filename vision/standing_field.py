@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from house.device import torch_device
-from house.laws import HALF_SATURATED, TWO_PI
+from house.laws import HALF_SATURATED, TWO_PI, cancellation_gain
 from memory.core import TAU_S
 from vision.eye import _BAND_EDGES, ORIENTS, beat_table, cell_of, default_eye
 
@@ -228,12 +228,21 @@ class InnerEye:
         mu = torch.where(rn > 1e-9, torch.clamp(en / torch.clamp(rn, min=1e-12), 0.0, 1.0), torch.ones_like(rn))
         return torch.where(seen[..., None], P + mu[..., None] * E, P), mu, en, rn
 
+    @staticmethod
+    def _unabsorbed(e, pt, seen):
+        """На видимых клетках сравниваем фактуру |z|² с перенесённой фактурой холста."""
+        torch, _ = torch_device()
+        x, p = e * seen[..., None], pt * seen[..., None]
+        gain = cancellation_gain((x * p).sum(), p.square().sum())
+        tot = x.square().sum()
+        left = torch.where(tot > 1e-30, (x - gain * p).square().sum() / tot.clamp_min(1e-30), torch.ones_like(tot))
+        return left.clamp(0.0, 1.0)
+
     def _surface(self, fine, d, geo, delta, share):
         """ХОЛСТ — плотный слой: перенос сдвигом `d` ⊕ уходом родителя от фокуса `delta` по мелкой сетке шага `geo`;
         фактура впитывает вид ВО ВРЕМЕНИ — долю `share` (1 − e^(−Δt/τ) прожитого, в мере магно: свой скачок не впитывается —
-        саккадическое подавление) у всякой видящей клетки: узнать вещь фовеей — пару секунд держать и впитывать (Игорь 10-22);
-        светлота и цвет — в меру чистоты колбочек, периферия держит увиденное фовеей. → невпитанная доля вида под фовеей до
-        этого шага (∈ [0, 1]; не видит — 1)."""
+        саккадическое подавление). Светлота и цвет — в меру чистоты колбочек, периферия держит увиденное фовеей.
+        Возвращает долю квадрата нормы фактуры, оставшуюся после встречного отклика холста до записи."""
         torch, _dev = torch_device()
         fz, fseen, flum, fcol = fine
         c = self._dev().fine
@@ -242,8 +251,7 @@ class InnerEye:
         pl, pc = self._plain(self.lum, rings, spokes, w), self._plain(self.col, rings, spokes, w)
         seen = fseen.to(torch.float32)
         e = fz.real * fz.real + fz.imag * fz.imag
-        tot = (e * seen[..., None]).sum()
-        left = torch.where(tot > 0.0, ((e - pt).abs() * seen[..., None]).sum() / tot.clamp_min(1e-12), torch.ones_like(tot))
+        left = self._unabsorbed(e, pt, seen)
         self.tex.copy_(pt + (seen * share.float())[..., None] * (e - pt))
         pur = self._dev().fine.purity32[:, None]
         cl = seen * pur
@@ -251,7 +259,7 @@ class InnerEye:
         # цвет не читан — nan, не 0: серое — тоже прочтение и стирает цвет
         cs = cl * torch.isfinite(fcol.real).to(torch.float32)
         self.col.copy_(torch.where(cs > 0.0, pc + cs * (fcol - pc), pc))
-        return left.clamp(0.0, 1.0)
+        return left
 
     def _slip_t(self, flum, fseen, d, io):
         """Стабилизатор: сдвиг куска мира под фовеей — минимум невязки светлоты фовеи против поля, перенесённого поворотом `d` без

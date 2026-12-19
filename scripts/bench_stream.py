@@ -121,7 +121,7 @@ def search(state, cortex, frame, views, signal):
     things.wake(cortex)
     start = len(signal)//2
     hear(bc, signal[:start])
-    path = []
+    path, jumps = [], []
     weights = things.template(views)
     for gaze, m, position in look(frame, 12):
         things.rt._clock = bc.lived_to
@@ -129,9 +129,10 @@ def search(state, cortex, frame, views, signal):
         template = things.template if things.minded() else None
         gaze.next(m, None, template, None, None, None, None, OWN, DT)
         path.append(position)
+        jumps.append(m['saccade'])
         hear(bc, signal[start:start+3])
         start += 3
-    return np.array(path), np.array(weights)
+    return np.array(path), np.array(jumps), np.array(weights)
 
 
 def contact(path, angles):
@@ -151,11 +152,13 @@ def gaze(folder, download):
                 angles = np.array([-OFFSET, OFFSET]) * flip
                 frame = scene(zip(photos, angles))
                 for i, signal in enumerate(signals):
-                    path, w = search(state, cortex, frame, views, signal)
+                    path, jumps, w = search(state, cortex, frame, views, signal)
                     hits = contact(path, angles)
                     first = hits.any() and hits[hits.any(axis=1)][0, i]
-                    counts += [w[i] > w[1-i], first, hits[:, i].any(), hits[-1, i]]
-            print("swap", swap, "template, first, ever, last", counts, "of", 2*(k+2), flush=True)
+                    target = hits[:, i]
+                    left = target[:-1] & jumps[1:] & ~target[1:]
+                    counts += [w[i] > w[1-i], first, target.any(), left.any()]
+            print("swap", swap, "template, first, ever, left by saccade", counts, "of", 2*(k+2), flush=True)
 
 
 def main():

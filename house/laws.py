@@ -48,6 +48,11 @@ TWO_SIGMA = 2.0
 OUT_OF_ORDINARY = TWO_SIGMA * 1.4826
 
 
+def cancellation_gain(overlap, power):
+    """Минимум ‖x − a·p‖² при 0 ≤ a ≤ 1 по Re⟨x,p⟩ и ‖p‖². Работает с NumPy и Torch."""
+    return (overlap / power.clip(1e-30, None)).clip(0., 1.)
+
+
 def stein(noise, power):
     """СЖАТИЕ К НУЛЮ на шум своей выборки (James & Stein 1961): доля среднего, стоящая над шумом `noise` при его мощности
     `power`, — 1 − шум/мощность, не ниже нуля; число, numpy или torch."""

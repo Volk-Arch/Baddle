@@ -8,6 +8,22 @@ from house.device import torch_device
 from memory.field import BeliefCore, GRAIN_S, THING, WORD
 
 
+class SurfaceTests(TestCase):
+    def test_only_visible_texture_can_settle_the_eye(self):
+        from vision.standing_field import InnerEye
+        torch, dev = torch_device()
+        x = torch.tensor([[1., 1.], [1., 1.]], device=dev)
+        seen = torch.tensor([1., 0.], device=dev)
+        p = torch.tensor([[2., 0.], [9., 9.]], device=dev)
+        left = InnerEye._unabsorbed
+        self.assertEqual(float(left(x, p, seen)), .5)
+        self.assertEqual(float(left(x, 2*x, seen)), 0.)
+        self.assertEqual(float(left(x, .5*x, seen)), .25)
+        self.assertEqual(float(left(x, 0*x, seen)), 1.)
+        self.assertEqual(float(left(0*x, p, seen)), 1.)
+        self.assertEqual(float(left(x, x, 0*seen)), 1.)
+
+
 class CounterwaveTests(TestCase):
     def setUp(self):
         bc = self.bc = BeliefCore(512, k_bonds=16)
@@ -257,6 +273,24 @@ def compare(state, cue, b, c, bridge):
 
 
 class RelayTests(TestCase):
+    def test_confirmation_releases_bridge_and_exposes_next_prediction(self):
+        state, a, b, c, _ = train(19, route=1)
+        t = PULSE * GRAIN_S
+        for heard in (0, 1):
+            bc = BeliefCore.from_dict(state)
+            bc.wake_at(0)
+            bc.input(WORD, a[0], 0, 2*t, stream="a")
+            for k in range(1, PULSE+1):
+                bc.live_to(k * GRAIN_S)
+            self.assertGreater(*bc.tuned(WORD, b))
+            bc.input(WORD, b[heard], t, 2*t, stream="b")
+            bc.live_to(t + GRAIN_S)
+            if heard == 0:
+                np.testing.assert_allclose(bc.tuned(WORD, b), 1., atol=1e-6)
+                self.assertLess(*bc.tuned(THING, c))
+            else:
+                self.assertGreater(*bc.tuned(WORD, b))
+
     def test_indirect_recall_follows_rewired_bridge(self):
         for route in (0, 1):
             state, a, b, c, bridge = train(19, route)

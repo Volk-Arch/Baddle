@@ -13,7 +13,7 @@ from __future__ import annotations
 import numpy as np
 
 from house.device import torch_device
-from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, stein
+from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, cancellation_gain, stein
 from memory import echo, timewaves
 from memory.crystal import K_BONDS, N_UNITS, OMEGA_ECHO_RAD_S, lattice as _crystal_lattice  # noqa: F401
 
@@ -120,7 +120,7 @@ class Core:
     def _gain(signal, reply):
         """Доля встречной волны, минимизирующая энергию остатка без усиления ответа."""
         power = reply.abs().square().sum()
-        return ((signal.conj() @ reply).real / power.clamp_min(1e-30)).clamp(0, 1)
+        return cancellation_gain((signal.conj() @ reply).real, power)
 
     def counterwave(self, wave, prediction=None):
         """Чтение MA без записи. Возвращает остаток входа, причину в координатах hop и остаток после возврата."""

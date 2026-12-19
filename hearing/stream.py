@@ -7,6 +7,7 @@ from scipy.signal import sosfilt
 from hearing.cochlea import CHANNELS, FRAME_S, SR, _erb_centre_freqs
 from hearing.ear import KNEE
 from house.device import torch_device
+from house.laws import cancellation_gain
 from memory.core import GRAIN_S, TAU_S
 
 
@@ -72,7 +73,7 @@ class SoundStream:
             past = delayed[:len(y)]
             cross = np.add.reduceat(y * past.conj(), edges[:-1])
             power = np.add.reduceat(np.abs(y)**2 + np.abs(past)**2, edges[:-1])
-            coherence[:, i] = 2*np.abs(cross) / np.maximum(power, 1e-30)
+            coherence[:, i] = cancellation_gain(2*np.abs(cross), power)
         # Одна согласованность возбуждает те же моды на любой высоте. Усредняем по полосам,
         # чтобы один устойчивый тон не складывался на всех каналах с полной амплитудой.
         modes = (env[:, :, None] * np.cos(coherence[:, :, None] * self.modes)).mean(1)
