@@ -345,6 +345,34 @@ class StreamTests(TestCase):
         torch.testing.assert_close(count, area[i].long())
         torch.testing.assert_close(gain, sparks[i].long())
 
+    def test_contact_spreads_before_a_local_trace_can_form(self):
+        from scripts.bench_stream import contact_flow, contact_sites, field_turn
+        torch, dev = torch_device()
+        bc = self.bc
+        sites = contact_sites(bc.n)
+        self.assertEqual(len(np.unique(sites)), 3)
+        outside = torch.ones(bc.n, dtype=torch.bool, device=dev)
+        outside[torch.as_tensor(sites, device=dev)] = False
+        phases = np.random.default_rng(13).uniform(0, 2*np.pi, (1, 3, 3, bc.n))
+        signals = torch.exp(1j * torch.as_tensor(phases, device=dev)).to(bc.H.dtype)
+        for pulse in signals[0]:
+            front = torch.zeros_like(pulse)
+            for row, site in enumerate(sites[:, 0]):
+                front[row, site] = pulse[row, site] / np.sqrt(3)
+            bc.incident(front.sum(0), 1.)
+            bc.live_to(bc.lived_to + GRAIN_S)
+        bc.wake_at(0)
+        self.assertGreater(bc._ME_tot.norm().item(), 0)
+        self.assertFalse(bc._ME_tot[outside].any())
+        history = list(contact_flow(bc._lat, signals, sites, 32))
+        # Вклад источников можно измерить раздельно, ход у их суммы тот же.
+        total = history[2][0].sum(0)
+        for _ in range(32):
+            total = bc._lat.step(total)
+        torch.testing.assert_close(history[-1][0].sum(0), total)
+        self.assertGreater(total[outside].norm().item(), 0)
+        self.assertGreater(field_turn(bc._lat, iter(history))[:, outside].norm().item(), 0)
+
     def test_one_field_retains_pairing_until_reset(self):
         from memory.crystal import lattice
         from scripts.bench_stream import port_echo

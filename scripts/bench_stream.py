@@ -64,6 +64,76 @@ def port_echo(lat, field, ports, ticks):
     return torch.stack(samples, dim=-1)
 
 
+def contact_signals(bc, folder):
+    """Одна фиксация, 480 мс звука и поворот с изменением боковой и продольной нагрузки."""
+    from body.vestibular import Vestibular
+    torch, _ = torch_device()
+    body = Vestibular(42, bc.n)
+    episodes = []
+    for i, (stem, name) in enumerate(FILES):
+        image = cv2.imread(str(folder / name))
+        if image is None:
+            raise FileNotFoundError(folder / name)
+        pic = cv2.resize(image, (52, 52), interpolation=cv2.INTER_AREA)[:, :, ::-1]
+        _, m, _ = next(look(scene([(pic, 0)]), 1))
+        view = bc._z(bc.project(floor(bc).cortex.code(m["view"], dt=16*GRAIN_S)))
+        sr, pcm = wavfile.read(folder / (stem + ".wav"))
+        x = pcm.astype(float) / 32768.
+        width = round(sr * GRAIN_S)
+        start = np.clip(np.argmax(abs(x)) - 6*width, 0, len(x) - 16*width)
+        prev, frames = 0, []
+        for t, (z, level) in enumerate(SoundStream(bc, sr).feed(x[start:start+16*width])):
+            sound = (z - prev).sgn() * level
+            prev = z * np.exp(-GRAIN_S / TAU_S)
+            angle = 2*np.pi*(i/len(FILES) + t/32)
+            loads, _ = body.moment(dict(gravity=9.81, g_lat=4*np.cos(angle), g_lon=4*np.sin(angle)))
+            felt = sum(bc._z(ph)*s for _, ph, s in loads)
+            frames.append(torch.stack([view, sound, felt]))
+        episodes.append(torch.stack(frames))
+    return torch.stack(episodes)
+
+
+def contact_sites(n, width=1):
+    """Крайние точки по трём направлениям через 120°, окрестности в полной геометрии."""
+    from memory.crystal import cut
+    pts = cut(n)[0]
+    angle = np.arange(3) * (2*np.pi/3)
+    axes = np.stack((np.cos(angle), np.sin(angle)), axis=1)
+    anchors = (axes @ pts[:, 1:3].T).argmax(1)
+    distances = np.linalg.norm(pts[anchors, None] - pts[None], axis=2)
+    return distances.argsort(axis=1)[:, :width].copy()
+
+
+def contact_flow(lat, signals, sites, silence):
+    """Шаг U для всех входов. Ось источника оставлена для измерения вкладов по линейности."""
+    torch, _ = torch_device()
+    mask = signals.real.new_zeros((len(sites), lat.n))
+    mask.scatter_(1, torch.as_tensor(sites, device=signals.device), 1.)
+    j = signals * mask
+    # Сравниваем расположение при равной энергии входов за весь эпизод.
+    j = j / j.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
+    h = torch.zeros_like(j[:, 0])
+    for x in j.unbind(1):
+        h = lat.step(h) + x
+        yield h
+    for _ in range(silence):
+        h = lat.step(h)
+        yield h
+
+
+def field_turn(lat, history):
+    """Ориентированная площадь на рёбрах для всего прошедшего поля с сохранением амплитуд."""
+    old = next(history).sum(1)
+    src = lat.gather(old).conj()
+    area = 0
+    for parts in history:
+        wave = parts.sum(1)
+        new = lat.gather(wave).conj()
+        area = area + (src[:, lat.nbr] * wave[..., None] - new[:, lat.nbr] * old[..., None])
+        src, old = new, wave
+    return area
+
+
 def regional_transfer(folder, n=16384, k=96, seed=47):
     """Сдвиг при обмене входами, форма (3 оси, обычный и перемешанный вход, новые записи)."""
     from memory.crystal import cut
