@@ -108,11 +108,44 @@ def close(bc, stream, floor):
         bc.lvl[row] = float(floor)
         bc._restructure()
     bc.tag[row] = 0
-    bc._just_wrapped_r = row
     bc._input(row, phase, bc._k, bc._k + 1, False)
     if floor < 3:
         onset(bc, stream, row, floor + 1, start)
     return key
+
+
+def read(bc, row):
+    """Одна и та же волна MC для живого хода и чтения всей фразы."""
+    wave = bc._bond_read(bc.MC, bc._row_phase(row))
+    axis = bc.Z[row]
+    return axis * (wave * axis.conj()).real.clamp_min(0)
+
+
+def start(bc, row):
+    if row in bc._spectral:
+        wave = read(bc, row)
+        bc.H_play = wave if bc.H_play is None else bc.H_play + wave
+
+
+def play(bc, free, keep):
+    """Один ход MC. В следующий такт уходит лишь остаток после произнесённого."""
+    from memory.core import WORD
+    m = bc._m
+    wave = bc.H_play
+    if bc._incident:
+        heard = sum(a * z.sgn() for z, a, _ in bc._incident)
+        wave = wave - bc._gain(wave, heard) * heard
+    score = (bc.Z[:m] @ wave.conj()).real / bc.n
+    # У независимых единичных частей E/n оценивает оставшуюся длину.
+    energy = wave.abs().square().sum()
+    trials = (m * (energy / bc.n).clamp_min(1)).clamp_min(2)
+    noise = (energy * trials.log()).sqrt() / bc.n
+    hit = (score > noise.clamp_min(.5)) & bc.live[:m] & (bc.area[:m] == WORD)
+    # Совпавшее со входом тоже погашено, но в поле вторично не излучается.
+    reply = hit.to(wave.dtype) @ bc.Z[:m]
+    rest = wave - bc._gain(wave, reply) * reply
+    bc.H_play = rest * bc._advance * keep if rest.norm() * bc.x_min * keep > .5 else None
+    return score * hit * free[:m]
 
 
 def peaks(bc, row, max_steps=None):
@@ -128,11 +161,7 @@ def peaks(bc, row, max_steps=None):
              & (bc.area[:bc._m] == (CHUNK if floor else WORD))).nonzero().flatten()
     if not cells.numel() or width <= 0:
         return cells[:0], bc.x[:0]
-    residual = bc._bond_read(bc.MC, bc._row_phase(row))
-    # Фаза целого задаёт направление. Ортогональная компонента —
-    # перекрёстная помеха других адресов MC.
-    axis = bc.Z[row]
-    residual = axis * (residual * axis.conj()).real.clamp_min(0)
+    residual = read(bc, row)
     winner = torch.full((width,), -1, device=dev, dtype=torch.long)
     amplitude = torch.zeros(width, device=dev)
     trials = max(2, cells.numel() * width)

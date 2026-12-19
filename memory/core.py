@@ -1101,16 +1101,6 @@ class Core:
                 focus = feed[rows] * back
                 if focus.any():
                     feed[rows] = focus * (feed[rows].sum() / focus.sum())
-        if self._play_active:
-            p_norm = float(torch.linalg.vector_norm(self.H_play))
-            if p_norm > 1e-3:
-                sc_p = (self.Z[:m] @ self.H_play.conj()).real / self.n
-                g_p = max(3.6, float(np.sqrt(2.0 * np.log(max(4.0, float(m))))))
-                thr_p = 1.15 * g_p * p_norm / (self.n * float(np.sqrt(2.0)))
-                hit_p = torch.where(sc_p > thr_p, (sc_p - thr_p) * 1.5, torch.zeros_like(sc_p))
-                feed = feed + hit_p
-            else:
-                self._play_active = False
         return feed
 
     def _clamp_wave(self, wave, Zs, Gi, level):
@@ -1149,6 +1139,9 @@ class Core:
         else:
             feed_all = self._feed_cache
         feed_ign = self._wave_feed(out * self.ign[:m], m) if (ci.numel() == 0 and bool((self.ign[:m] > 0.0).any())) else torch.zeros(m, device=dev)
+        # Внутренняя речь меняется каждый такт, независимо от кэша подачи ME + MA.
+        if self.H_play is not None:
+            feed_all = feed_all + echo.play(self, free, keep)
         J = (feed_all + J0 * (aff[:m] - o.clamp(min=0.0) / self.x_min).clamp(min=0.0)) * gate
         through = feed_ign * gate
 
@@ -1219,12 +1212,6 @@ class Core:
             alpha[ci] = new_alpha * (1.0 - u0[ci].clamp(0.0, 1.0))
         ev = (alpha > 0.0).to(x.dtype)
         sounding = (1.0 - free[:m]) * geo.live
-        # Эфферентная копия (corollary discharge): когда мир сам говорит словами (внешний слух активен),
-        # внутренний монолог `H_play` мягко замолкает, чтобы не перебивать и не подмешиваться в слышимую фразу!
-        ext_hearing = self._hearing
-        if self._play_active:
-            decay_p = 0.65 if ext_hearing else float(np.exp(-GRAIN_S / 4.0))
-            self.H_play.mul_(self._advance).mul_(decay_p)
         # Само событие оставляет след в MK. В MA остаётся совместный опыт.
         has_onset = is_first and ci.numel() > 0 and bool((alpha > 0.0).any())
         if has_onset:
@@ -1258,19 +1245,9 @@ class Core:
 
         # Зажигание целого возвращает волну из MC в живую речь.
         lit = (x0 <= 0.0) & (x > 0.0) & (free[:m] > 0.0) & (self.ign[:m] < self.x_min)
-        if self._spectral and not ext_hearing:
-            # Запускаем проигрывание при автономном зажигании `lit` или когда чанк подан в тишине (кроме только что свёрнутого!)
-            ch_trig = ((lit if self._echoes else ((x0 <= 0.0) & (x > 0.0))) & (self.area[:m] == CHUNK)).nonzero().flatten()
-            if ch_trig.numel() > 0:
-                for r_ch in ch_trig[:2].tolist():
-                    if r_ch == self._just_wrapped_r:
-                        self._just_wrapped_r = -1
-                        continue
-                    hf = self._bond_read(self.MC, self._row_phase(r_ch))
-                    nrm_hf = float(torch.linalg.vector_norm(hf))
-                    if nrm_hf > 1e-3:
-                        self.H_play.add_(hf * (float(np.sqrt(self.n)) / nrm_hf))
-                        self._play_active = True
+        if self._spectral:
+            for row in (lit & (self.area[:m] == CHUNK)).nonzero().flatten().tolist():
+                echo.start(self, row)
         self.ign[:m].copy_(torch.where(lit, torch.ones(m, device=dev), self.ign[:m] * rec))
         return lit.to(torch.int8) * (1 + route)
 
@@ -1421,17 +1398,25 @@ class Core:
             on = [s for s in self._src if s[1] <= self._k < s[2]]
             if self._incident:
                 k_next = self._k + 1
-            self._hearing = bool(self._incident) or any(self._key_at[s[0]].startswith(_AREAS[WORD]) for s in on)
-            for r, start, _, _, _, stream in on:
+            free = self.live.float()
+            inputs = set()
+            for r, start, _, phase, _, stream in on:
+                # Адрес без входной фазы только разворачивает MC. Подмешивание
+                # фазы целого в H второй раз возбуждало начало той же фразы.
+                if phase is None and r in self._spectral:
+                    free[r] = 0
+                    if start == self._k:
+                        echo.start(self, r)
+                    continue
+                inputs.add(r)
                 if start == self._k:
-                    # Подтверждает лишь уже прожитая фаза. Два входа в одном зерне видят один и тот же wt.
+                    # Два входа в одном зерне видят один и тот же прожитый вес.
                     self.tag[r].mul_(self.wt[r] <= 0)
                     if self._key_at[r].startswith(_AREAS[WORD]):
                         echo.onset(self, stream, r)
-            ci = torch.as_tensor(sorted({s[0] for s in on}), dtype=torch.int64, device=dev)
-            free = self.live.float()
-            if ci.numel() > 0:
-                free[ci] = 0.0
+            ci = torch.as_tensor(sorted(inputs), dtype=torch.int64, device=dev)
+            if ci.numel():
+                free[ci] = 0
             Zs = self.Z[ci] if ci.numel() > 0 else self.Z[:0]
             starts = {s[0] for s in self._src if s[1] == self._k}
             if ci.numel() > 0:

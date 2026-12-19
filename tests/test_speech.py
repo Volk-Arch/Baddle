@@ -8,7 +8,7 @@ import numpy as np
 
 from hearing.ear import Ear
 from house.substrate import Substrate
-from memory.core import GRAIN_S, THING, WORD
+from memory.core import CHUNK, GRAIN_S, THING, WORD
 from memory.field import BeliefCore
 from memory.hippocampus import Hippocampus
 from speech.language import recalled, recalled_keys
@@ -235,6 +235,40 @@ class SpeechTests(TestCase):
         self.assertIn("толчок", line)
         bc.MC.zero_()
         self.assertNotIn(row, bc.now().provenance(key)[0])
+
+    def test_three_phrases_share_one_live_wave_without_restarting_on_close(self):
+        bc = BeliefCore(2048, k_bonds=32)
+        rng = np.random.default_rng(124)
+        rows = []
+        for voice in range(3):
+            for j in range(4):
+                key = bc.input(WORD, rng.uniform(0, 2*np.pi, bc.n),
+                               j*GRAIN_S, (j+1)*GRAIN_S, stream=str(voice))
+                rows.append(bc._r(key))
+        bc.live_to(4*GRAIN_S)
+        chunks = [bc.wrap(1, stream=str(i)) for i in range(3)]
+        bc.live_to(5*GRAIN_S)
+        self.assertIsNone(bc.H_play)
+        for order in (chunks, chunks[::-1]):
+            bc.wake_at(0)
+            for key in order:
+                bc.input(CHUNK, None, 0, GRAIN_S, key=key)
+            for t in range(1, 5):
+                bc.live_to(t*GRAIN_S)
+                self.assertEqual((bc.x[rows] > 0).tolist(), [i < t for i in range(4)] * 3)
+
+    def test_playback_consumes_the_heard_part_and_leaves_the_other_voice(self):
+        from memory import echo
+        bc = self.bc
+        rows = [bc._alloc(f"слово:{i}", self.rng.uniform(0, 2*np.pi, bc.n)) for i in range(3)]
+        a, b, c = bc.Z[rows]
+        for heard, expected in ((a, [1]), (c, [0, 1])):
+            bc.wake_at(0)
+            bc.H_play = a + b
+            bc.incident(heard, 1.)
+            feed = echo.play(bc, bc.live.float(), 1.)
+            self.assertEqual(feed.nonzero().flatten().tolist(), expected)
+            self.assertIsNone(bc.H_play)
 
     def test_boundaries_repeats_and_restart(self):
         self.sentence("слово предназначения")

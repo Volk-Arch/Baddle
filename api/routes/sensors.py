@@ -210,7 +210,7 @@ def api_mind_state():
         return jsonify({
             "ok": True,
             "assemblies": int(bc._m),
-            "h_play": bool(bc._play_active),
+            "h_play": bc.H_play is not None,
             "use_text_labels": bool(rt.use_text_labels),
             "speech_mode": str(rt.speech_mode),
             "phonemes": len(rt.cortex.phonemes),

@@ -402,7 +402,7 @@ def build_demo() -> None:
     def render_drive_frame(left_rgb: np.ndarray, status_banner: str, phase_badge: str, recognized_str: str = "") -> Image.Image:
         now = bc.now()
         img, dr = _new_canvas("СЦЕНА 1/4", "Зрение, фовея, вождение и узнавание в 3D-городе", rt._clock,
-                              f"сборок: {bc._m} · H_play: {'ON' if bc._play_active else 'OFF'}")
+                              f"сборок: {bc._m} · H_play: {'ON' if bc.H_play is not None else 'OFF'}")
         _panel(dr, (18, 72, 742, 514), "POV левого глаза · жёлтое кольцо = живая фовея взгляда", CYAN)
         pov = Image.fromarray(left_rgb).resize((704, 396), Image.BILINEAR)
         pdr = ImageDraw.Draw(pov)
@@ -536,7 +536,7 @@ def build_demo() -> None:
 
     def render_cascade_frame(sub_title: str, voiced_thought: str = "") -> Image.Image:
         img, dr = _new_canvas("СЦЕНА 2/4", "Автономная мысль · живой каскад H_play", rt._clock,
-                              f"H_play: {'ACTIVE' if bc._play_active else 'IDLE'} · вспышек: {len(cascade_words)}")
+                              f"H_play: {'ACTIVE' if bc.H_play is not None else 'IDLE'} · вспышек: {len(cascade_words)}")
         _panel(dr, (18, 72, 540, 620), "10D волна H(t) и живой канал проигрывания H_play", VIOLET)
         c_im = proj.render(bc.H, bc.H_play, bc.H_echo).resize((470, 470), Image.BILINEAR)
         img.paste(c_im, (44, 118))

@@ -67,10 +67,8 @@ class BeliefCore(Core):
         torch, dev = torch_device()
         self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self._advance = torch.as_tensor(clock(self.n), device=dev)
-        self.H_play = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.H_play = None
         self.H_goal = None
-        self._play_active = False
-        self._just_wrapped_r = -1
         # Три 5-ступенчатые лестницы Benna–Fusi + структурная волновая память абстракций `MC` прямо на связях 10D кристалла!
         shape = (LADDER, self.n, self._lat.k)
         self.ME = torch.zeros(shape, dtype=torch.complex64, device=dev)
@@ -160,10 +158,8 @@ class BeliefCore(Core):
         self._echoes.clear()
         self._scene.clear()
         self.H.zero_()
-        self.H_play.zero_()
+        self.H_play = None
         self.clear_goal()
-        self._play_active = False
-        self._just_wrapped_r = -1
         self._EM = None
         for name in _ACTIVE:
             getattr(self, name).zero_()
