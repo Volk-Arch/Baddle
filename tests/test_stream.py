@@ -336,11 +336,35 @@ class StreamTests(TestCase):
                     h = lat.step(h)
             # Считывание получает только поле и выходы. Моменты входа ему неизвестны.
             trace = port_echo(lat, h, ports, 256)
-            torch.testing.assert_close(trace[:, 1], ports @ lat.step(h, backward=True).conj())
+            # Сопряжённый ход используется только как независимая проверка.
+            ref = h
+            for tick in range(16):
+                torch.testing.assert_close(trace[:, tick] / bc.n, ports.conj() @ ref / bc.n)
+                ref = lat.step(ref, backward=True)
             trace = trace / trace.norm(dim=1, keepdim=True)
             same = (trace[:4] @ trace[4:].conj().T).real
             self.assertEqual(same.argmax(1).tolist(), pairs)
         self.assertFalse(port_echo(lat, h*0, ports, 8).any())
+
+    def test_later_pulse_catches_up_and_transfers_energy(self):
+        from memory.crystal import lattice
+        torch, _ = torch_device()
+        lat = lattice(self.bc.n, 16, omega=24., order=12)
+        pulse = self.bc._z(np.random.default_rng(19).uniform(0, 2*np.pi, lat.n))
+        # Одна и та же слабая связь всё время. Знак второго входа меняет направление тока.
+        c, s = np.cos(.001), np.sin(.001)
+        for delay, sign in ((32, 1), (91, -1)):
+            a, b = pulse, pulse * 0
+            flow = []
+            for t in range(1, 3*delay + 1):
+                if t == delay + 1:
+                    b = b + sign * pulse
+                    energy = a.norm()**2 + b.norm()**2
+                u, v = lat.step(a), lat.step(lat.step(b))
+                a, b = c*u - s*v, s*u + c*v
+                flow.append(b.norm()**2 - v.norm()**2)
+            torch.testing.assert_close(a.norm()**2 + b.norm()**2, energy, rtol=3e-5, atol=0)
+            self.assertEqual(int((sign * torch.stack(flow)).argmax()) + 1, 2*delay)
 
     def test_a_meeting_can_be_a_parent_until_paths_end(self):
         from itertools import product

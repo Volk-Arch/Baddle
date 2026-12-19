@@ -54,13 +54,13 @@ class Meetings(SoundStream):
 
 
 def port_echo(lat, field, ports, ticks):
-    """Отразить фазу один раз. Снимаем отклик выходов на обычном прямом ходу."""
+    """Поле и выходы идут вперёд. В их проекции остаётся разность прошедших времён."""
     torch, _ = torch_device()
-    wave = field.conj()
     samples = []
     for _ in range(ticks):
-        samples.append(ports @ wave)
-        wave = lat.step(wave)
+        samples.append(ports.conj() @ field)
+        field = lat.step(field)
+        ports = lat.step(lat.step(ports))
     return torch.stack(samples, dim=-1)
 
 

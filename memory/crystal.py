@@ -463,7 +463,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     cb = [c.conjugate() for c in cf]
 
     def _spmv(x):
-        return (x[h_idx_t] * h_val_t).sum(dim=1)
+        return (x[..., h_idx_t] * h_val_t).sum(dim=-1)
 
     def propagate(x, backward: bool):
         cs = cb if backward else cf
