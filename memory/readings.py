@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 from house.device import torch_device
-from house.laws import HALF_SATURATED, TWO_SIGMA
+from house.laws import TWO_SIGMA
 from memory.core import BODY, CHUNK, LADDER, PLACE, THING, WORD
 
 
@@ -150,7 +150,7 @@ class Now:
         return (bc._key(bc.link[k][0]), float(bc.link[k][1])) if k in bc.link else (None, 0.0)
 
     def name_of(self, key) -> tuple:
-        """Форма, вызывающая встречный отклик MA у вещи или объясняющего её образца."""
+        """Форма, вызывающая встречный отклик MA у самой вещи."""
         bc = self.bc
         m = bc._m
         if key not in bc:
@@ -166,23 +166,15 @@ class Now:
             y = bc._bond_read(bc._MA_tot, z)
             return bc._response(bc._residual(z, y), rows)
 
-        for cue, strength in ((key, 1.0), self.explained(key)):
-            if cue not in bc or strength <= HALF_SATURATED:
-                continue
-            i = bc._r(cue)
-            peak, j = response(i, words).max(0)
-            if not peak > 0:
-                continue
+        peak, j = response(r, words).max(0)
+        if peak > 0:
             word = int(words[j])
-            # Слово должно вернуть и текущий вид, и образец, созвучный этому виду.
-            # При смене ракурса обратный пик обычно остаётся у исходного образца.
             back = response(word, peers)
             peak, j = back.max(0)
-            here = back[peers == i].sum()
+            here = back[peers == r].sum()
             exemplar = int(peers[j])
-            if here > 0 and bc._passage(bc.Z[exemplar], bc.Z[i]) > 0:
-                share = strength * float((here / peak).square())
-                return bc._key_at[word], share, bc._same_view(exemplar, bc.Z[r])
+            if here > 0 and bc._passage(bc.Z[exemplar], bc.Z[r]) > 0:
+                return bc._key_at[word], float((here / peak).square()), bc._same_view(exemplar, bc.Z[r])
         return None, 0.0, False
 
     def provenance(self, key, members=None) -> tuple[dict, dict]:

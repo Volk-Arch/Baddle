@@ -569,7 +569,7 @@ class SpeechTests(TestCase):
         self.assertLess(abs(float((cue.conj() @ added).real / bc.n)), 1e-5)
         self.assertGreater(float((bc.Z[bc._r(whole)].conj() @ added).real / bc.n), 0.5)
 
-    def test_borrowed_name_does_not_identify_the_instance(self):
+    def test_explanation_cannot_lend_a_name_without_a_wave(self):
         bc = self.bc
         a, b, c = self.rng.uniform(0, 2*np.pi, (3, bc.n))
         seen = bc.input(THING, a, 0, 0.36)
@@ -581,7 +581,7 @@ class SpeechTests(TestCase):
         self.assertEqual(bc.now().name_of(seen)[::2], (word, True))
         # Даже если узнавание приписало образцу полное сходство.
         bc.link[other] = (seen, 1.0)
-        self.assertEqual(bc.now().name_of(other)[::2], (word, False))
+        self.assertEqual(bc.now().name_of(other), (None, 0., False))
 
     def test_reverse_peak_distinguishes_a_similar_view(self):
         bc = self.bc
