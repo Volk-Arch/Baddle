@@ -63,11 +63,43 @@ class SpeechTests(TestCase):
                 key, = laid["episodes"]
                 y = bc._bond_read(bc._MK_tot, bc._row_phase(bc._r(key)))
                 self.assertAlmostEqual(float((bc._z(view).conj() @ y).real / bc.n), expected, delta=.08)
-                self.assertEqual(recalled(restored, [], selected=[key]), ["  • я про это читал — город стоял на реке"])
+                line, = recalled(restored, [], selected=[key])
+                self.assertEqual(line.splitlines()[0], "  • я про это читал — город стоял на реке")
+                self.assertEqual("Одновременно воспринималось" in line, expected > 0)
+                self.assertEqual("мысленно" in line, replay)
                 restored.hippocampus.lay(key, "user_message")
                 line, = recalled(restored, [], selected=[key])
                 self.assertIn("говорил собеседник", line)
                 self.assertIn("я про это читал", line)
+
+    def test_provenance_separates_observation_from_association_without_sources(self):
+        bc = BeliefCore(2048, k_bonds=32)
+        a, b, _, body = np.random.default_rng(41).uniform(0, 2*np.pi, (4, 2, bc.n))
+        end = 8*GRAIN_S
+        for _ in range(4):
+            for i in (0, 1):
+                bc.wake_at(0)
+                bc.input(WORD, a[i], 0, end)
+                bc.input(THING, b[i], 0, end, key=f"вещь:{i}")
+                bc.live_to(end)
+        bc.wake_at(0)
+        bc.input(WORD, a[0], 0, end)
+        bc.input(THING, b[1], 0, end, key="вещь:1")
+        bc.feel("тело:толчок", body[0], 0, end, 1 + .5*np.sqrt(bc.n))
+        bc.live_to(end)
+        key = bc.wrap(1)
+        hc = Hippocampus()
+        hc.lay(key)
+        restored = Substrate.from_dict(Substrate(hc, bc).to_dict())
+        bc = restored.belief_core
+        bc.wake_at(0, slept=28800)
+        self.assertFalse(bc._labels or restored.hippocampus.voices(key))
+        seen, inner = bc.now().provenance(key)
+        self.assertEqual(set(seen), {"вещь:1", "тело:толчок"})
+        self.assertIn("вещь:0", inner)
+        self.assertNotIn("вещь:1", inner)
+        bc._MK_tot.zero_()
+        self.assertEqual(bc.now().provenance(key), ({}, {}))
 
     def test_stream_scene_includes_sound_and_body_before_word_closure(self):
         from memory import echo
@@ -83,6 +115,13 @@ class SpeechTests(TestCase):
         from house.device import torch_device
         torch, _ = torch_device()
         torch.testing.assert_close(y, .75*bc._z(sound) + .5*bc._z(body))
+        self.hc.lay(key)
+        self.assertEqual(set(bc.now().provenance(key)[0]), {row, "тело:толчок"})
+        line, = recalled(self.state, [], selected=[key])
+        self.assertIn("я это слышал", line)
+        self.assertIn("толчок", line)
+        bc.MC.zero_()
+        self.assertNotIn(row, bc.now().provenance(key)[0])
 
     def test_boundaries_repeats_and_restart(self):
         self.sentence("слово предназначения")

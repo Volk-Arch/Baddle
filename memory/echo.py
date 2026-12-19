@@ -25,9 +25,42 @@ def onset(bc, stream, row, floor=1, start=None):
     bc.tag[row] = 0
 
 
+def observe(bc, on, body, grains, xs, free):
+    """Два встречных тока за один интервал фразы. Внешний вход и достроенное полем."""
+    from memory.core import _AREAS, PLACE, THING, WORD
+    streams = {s for _, _, s in bc._incident if s is not None}
+    streams.update(s for r, _, _, z, _, s in on if z is not None and bc._key_at[r].startswith(_AREAS[WORD]))
+    if not streams:
+        return
+    senses = [a*z for z, a, _ in bc._incident]
+    senses.extend(bc.Z[r] * ((a-1)*bc.x_min) for r, a in body.items() if a > 1.)
+    inside = []
+    for r, _, _, z, dream, _ in on:
+        if dream:
+            inside.append(bc.Z[r] if z is None else z)
+        elif bc._key_at[r].startswith(_AREAS[PLACE]):
+            senses.append(bc.Z[r] if z is None else z)
+        elif z is not None and bc._key_at[r].startswith(_AREAS[THING]):
+            senses.append(z)
+    # Прогноз до записи встречи, после вычитания предъявленного. Учитываем лишь ожившие сборки.
+    if bc._forecast is not None:
+        rows = (xs * free[:bc._m]).nonzero().flatten()
+        if rows.numel():
+            torch, _ = torch_device()
+            w = torch.minimum(xs[rows] / grains, bc._response(bc._forecast, rows))
+            inside.append(w.to(bc.Z.dtype) @ bc.Z[rows])
+    for stream in streams:
+        span, outer, inner = bc._scene.get(stream, (0, None, None))
+        if senses:
+            outer = sum(senses) * grains + (0 if outer is None else outer)
+        if inside:
+            inner = sum(inside) * grains + (0 if inner is None else inner)
+        bc._scene[stream] = span + grains, outer, inner
+
+
 def close(bc, stream, floor):
     from memory.core import CHUNK, GRAIN_S
-    span, signal = bc._scene.pop(stream, (0, None)) if floor == 1 else (0, None)
+    scene = bc._scene.pop(stream, None) if floor == 1 else None
     pending = bc._echoes.pop((stream, floor), None)
     if pending is None:
         return None
@@ -36,8 +69,16 @@ def close(bc, stream, floor):
     phase = np.angle(field.cpu().numpy())
     key = bc._coherent(CHUNK, phase, floor)
     row = bc._r(key)
-    if signal is not None:
-        bc._bond_write_both(bc.MK[0], bc._MK_tot, bc._row_phase(row), signal / span)
+    if scene is not None and (scene[1] is not None or scene[2] is not None):
+        span, outer, inner = scene
+        address = bc._row_phase(row)
+        if outer is not None:
+            bc._bond_write_both(bc.MK[0], bc._MK_tot, address, outer / span)
+        if inner is not None:
+            # Та же связь, записанная навстречу адресу. Читается сопряжённым ходом.
+            delta = address[:, None] * (inner / span)[bc._lat.nbr].conj()
+            bc.MK[0].add_(delta)
+            bc._MK_tot.add_(delta)
         bc._mk_active = True
         bc._mk_bg_cache = None
     if row not in bc._spectral:

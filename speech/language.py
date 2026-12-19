@@ -44,6 +44,25 @@ def recalled_keys(substrate, episodes) -> list[str]:
     return [k for k, _ in ranked]
 
 
+def _impressions(now, amplitudes):
+    """В речь идут ощущения в момент фразы. Имя объекта остаётся ассоциацией."""
+    details = []
+    for key in sorted(amplitudes, key=amplitudes.get, reverse=True):
+        kind, _, part = key.partition(":")
+        if kind == "вещь":
+            word, _, exact = now.name_of(key)
+            name = now.voice(word) if word and exact else None
+            details.append(f"образ, связанный со словом «{name}»" if name else "зрительный образ")
+        elif kind == "место":
+            details.append("обстановка места")
+        elif kind == "тело":
+            details.append(part)
+        elif kind == "слово":
+            word = now.voice(key)
+            details.append(f"«{word}»" if word else "звук")
+    return ", ".join(dict.fromkeys(details))
+
+
 def recalled(substrate, episodes, *, selected=None) -> list[str]:
     """Перевод уже проверенных эпизодов в речь с указанием источника."""
     bc, hc = substrate.belief_core, substrate.hippocampus
@@ -53,20 +72,29 @@ def recalled(substrate, episodes, *, selected=None) -> list[str]:
     for whole in picked:
         if whole not in hc:
             continue
-        text = " ".join(w for k in now.members(whole) for w in [now.voice(k)] if w)
-        if not text:
+        members = now.members(whole)
+        text = " ".join(w for k in members for w in [now.voice(k)] if w)
+        sensed, inferred = now.provenance(whole, members)
+        heard = any(k in sensed for k in members)
+        if not text and not heard:
             continue
         # Обстановка в MK относится к моменту восприятия слов. Событие в рассказе могло быть вымышленным.
         voices = hc.voices(whole)
         origins = []
         if "user_message" in voices:
             origins.append("мне это говорил собеседник")
-        if voices & {"radio", "microphone"}:
+        if heard:
             origins.append("я это слышал")
         if "book" in voices or any(v.startswith(("etalon:", "self:")) for v in voices):
             origins.append("я про это читал")
         said = ", ".join(origins) or "вспомнилось"
-        lines.append(f"  • {said} — {text}")
+        line = f"  • {said} — {text or 'звук без расшифровки'}"
+        scene = _impressions(now, {k: a for k, a in sensed.items() if k not in members})
+        if scene:
+            line += f"\n    Одновременно воспринималось — {scene}"
+        if inferred:
+            line += f"\n    Тогда мысленно возникло — {_impressions(now, inferred)}"
+        lines.append(line)
     return lines
 
 

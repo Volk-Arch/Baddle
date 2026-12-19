@@ -1526,20 +1526,6 @@ class Core:
         external = bool(waves)
         felt = [(self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0]
         waves.extend(felt)
-        # Фраза впитывает только одновременные входы мира. Внутреннее H и следы в них не входят.
-        streams = {s for _, _, s in self._incident if s is not None}
-        streams.update(s for r, _, _, z, dream, s in on
-                       if not dream and z is not None and self._key_at[r].startswith(_AREAS[WORD]))
-        if streams:
-            views = [(z, 1.) for r, z in held.items() if self._key_at[r].startswith(_AREAS[PLACE])
-                     or (r in sensory and self._key_at[r].startswith(_AREAS[THING]))]
-            inputs = sound + views + felt
-            scene = grains * sum(a*z for z, a in inputs) if inputs else None
-            for stream in streams:
-                span, wave = self._scene.get(stream, (0, None))
-                if scene is not None:
-                    wave = scene if wave is None else wave + scene
-                self._scene[stream] = span + grains, wave
         if not waves:
             return
         total = sum(a * z for z, a in waves)
@@ -1665,6 +1651,7 @@ class Core:
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
                         for i, row in enumerate(codes)]
+            echo.observe(self, on, body, k_next - k_seg, xs, free)
             self._incident.clear()
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]

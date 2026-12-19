@@ -7,8 +7,8 @@ from __future__ import annotations
 import numpy as np
 
 from house.device import torch_device
-from house.laws import HALF_SATURATED, visibility
-from memory.core import LADDER, NAME, WORD
+from house.laws import HALF_SATURATED, TWO_SIGMA, visibility
+from memory.core import BODY, LADDER, NAME, PLACE, THING, WORD
 
 
 class Now:
@@ -231,6 +231,49 @@ class Now:
             if share > HALF_SATURATED:
                 return bc._key_at[word], share, bc._same_view(int(peers[winner]), bc.Z[r])
         return None, 0.0, False
+
+    def provenance(self, key, members=None) -> tuple[dict, dict]:
+        """Отклик эпизода на сенсорных сборках и встречный ход от достроенного. Значения — амплитуды."""
+        bc = self.bc
+        if key not in bc or not bc._mk_active:
+            return {}, {}
+        torch, _ = torch_device()
+        m = bc._m
+        area = bc.area[:m]
+        pop = bc.live[:m] & ((area == THING) | (area == PLACE) | (area == WORD) | (area == BODY))
+        q = bc._row_phase(bc._r(key))
+        # Убираем общий ток соседей. Амплитуду восстанавливает мощность остатка адреса.
+        u = bc._lat.hop(q)
+        edges = u[bc._lat.nbr]
+        edges -= edges.mean(1, keepdim=True)
+        power = edges.abs().square().mean().clamp_min(1e-12)
+        seen = (bc._MK_tot * edges).mean(1)
+        inner = bc._bond_read_back(bc._MK_tot, q)
+        # Две проекции на сборку. Поправка на число проб по хвосту нормального шума.
+        scale = float(np.sqrt(TWO_SIGMA**2 + 2*np.log(2*m))) / (bc.n * np.sqrt(2.))
+        score = (bc.Z[:m] @ seen.conj()).real / bc.n
+        mental = (bc.Z[:m] @ inner.conj()).real / bc.n
+        # Соседний фрагмент может звучать похоже. Для слов нужен также временной отклик MC.
+        if members is None:
+            members = self.members(key)
+        phrase = torch.zeros_like(pop)
+        phrase[[bc._r(w) for w in members if w in bc]] = True
+        noise = seen.norm() * scale
+        rows = (pop & ((area != WORD) | phrase) & (score > noise)).nonzero().flatten()
+        outer = {}
+        for r in rows.tolist():
+            # Обратный ход от кандидата. Убираем его связь с собой, затем общий ток.
+            z = bc.Z[r]
+            v = bc._lat.hop(z)[bc._lat.nbr]
+            current = bc._MK_tot * z.conj()[:, None]
+            current -= (current * v).real.mean() * v.conj()
+            current -= current.mean(1, keepdim=True)
+            back = bc._scatter_bonds(current) / bc._lat.k
+            match = (back @ u).real / bc.n
+            if match > torch.hypot(noise, back.norm() * scale):
+                outer[bc._key_at[r]] = float(match / power)
+        other = (pop & ~phrase & (mental > inner.norm() * scale)).nonzero().flatten()
+        return outer, {bc._key_at[i]: a for i, a in zip(other.tolist(), mental[other].tolist())}
 
     def members(self, key) -> list:
         """Состав услышанного эпизода с повторами. Для старых связок доступно только приближённое чтение."""

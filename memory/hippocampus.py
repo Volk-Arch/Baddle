@@ -26,10 +26,12 @@ class Hippocampus:
         self._voices: dict = {}
         self._pending: dict[str, None] = {}
 
-    def lay(self, whole: str, voice: str) -> str:
-        """Целое `whole`, сказанное голосом `voice`, — эпизод; голос добавляется к прежним. → ключ целого."""
+    def lay(self, whole: str, voice: str | None = None) -> str:
+        """Индекс эпизода существует и без имени голоса. Известные голоса накапливаются."""
         k = str(whole)
-        self._voices[k] = (self._voices[k] if k in self._voices else frozenset()) | {str(voice)}
+        sources = self._voices.setdefault(k, frozenset())
+        if voice is not None:
+            self._voices[k] = sources | {str(voice)}
         self._pending[k] = None
         return k
 
