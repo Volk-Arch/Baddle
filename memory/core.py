@@ -68,17 +68,7 @@ class Core:
         M_tot.add_(change)
 
     def _bond_write_both(self, M0, M_tot, src_wave, dst_wave) -> None:
-        """Однопроходная запись в M[0] и M_tot с одним hop() и одним outer-произведением (×2 быстрее на 32K×96!)."""
-        u = self._lat.hop(src_wave)
-        delta = u[self._lat.nbr].conj() * dst_wave[:, None]
-        self._deposit(M0, M_tot, delta)
-
-    def _bond_write_sym_both(self, M0, M_tot, a_wave, b_wave) -> None:
-        """Симметричная запись A→B и B→A в MA[0] и _MA_tot (2 hop() вместо 4)."""
-        ua = self._lat.hop(a_wave)
-        ub = self._lat.hop(b_wave)
-        delta = ua[self._lat.nbr].conj() * b_wave[:, None] + ub[self._lat.nbr].conj() * a_wave[:, None]
-        self._deposit(M0, M_tot, delta)
+        self._deposit(M0, M_tot, self._bond_write(None, src_wave, dst_wave))
 
     def _row_phase(self, r: int):
         """Уникальная ортогональная фазовая метка сборки по её постоянному ключу `key` (не по индексу слота `r`!),
@@ -141,63 +131,20 @@ class Core:
         a = self._gain(r, reply)
         return r, a * cause, r - a * reply
 
-    def _bond_read_sum(self, M1, M2, src_wave):
-        """Однопроходное чтение суммы (M1 + M2) с одним hop() и одним gather u[nbr] (вдвое меньше VRAM-трафика!)."""
-        u = self._lat.hop(src_wave)
-        return ((M1 + M2) * u[self._lat.nbr]).sum(dim=1) / float(self._lat.k)
-
-    def _mk_deep_background(self) -> tuple[float, float, bool]:
-        """Калибрует фоновый отклик (mu, sd) глубоких слоёв MA[1..4] + MK[1..4] по 12 нуль-зондам."""
-        if self._mk_bg_cache is not None:
-            return self._mk_bg_cache
-        torch, dev = torch_device()
-        C_deep = torch.as_tensor(2.0 ** np.arange(1, LADDER), dtype=torch.float32, device=dev)
-        deep_stack = self.MA[1:] + self.MK[1:]
-        m_deep = torch.tensordot(C_deep, deep_stack.real, dims=([0], [0])) + 1j * torch.tensordot(
-            C_deep, deep_stack.imag, dims=([0], [0])
-        )
-        if float(m_deep.abs().amax()) <= 1e-9:
-            self._mk_bg_cache = (0.0, 1e-6, False)
-            return self._mk_bg_cache
-        vals = []
-        for i in range(self._null_probes.shape[0]):
-            zp = self._null_probes[i]
-            yp = self._bond_read(m_deep, zp)
-            vals.append(float((zp.conj() @ yp).real) / self.n)
-        arr = np.asarray(vals, dtype=np.float64)
-        mu = float(arr.mean())
-        sd = max(float(arr.std()), 1e-5)
-        self._mk_bg_cache = (mu, sd, True)
-        return self._mk_bg_cache
-
     def familiarity(self, wave) -> dict:
-        """Степень узнавания («дежавю») волны по 5 ступеням Benna–Fusi в 10D кристалле `MA + MK`."""
-        torch, dev = torch_device()
-        z = wave if isinstance(wave, torch.Tensor) else self._z(wave)
-        z = z.to(device=dev, dtype=torch.complex64)
-        nrm = float(torch.linalg.vector_norm(z))
-        if nrm > 1e-12:
-            z = z * (float(np.sqrt(self.n)) / nrm)
-        by_level = []
-        weighted = []
-        C = [float(2 ** i) for i in range(LADDER)]
-        for i in range(LADDER):
-            yi = self._bond_read_sum(self.MA[i], self.MK[i], z)
-            v = float((z.conj() @ yi).real) / self.n
-            by_level.append(round(v, 5))
-            weighted.append(round(C[i] * v, 5))
-        deep_val = float(sum(weighted[1:]))
-        mu, sd, has_deep = self._mk_deep_background()
-        z_score = (deep_val - mu) / sd if has_deep else 0.0
-        return {
-            "total": round(float(sum(weighted)), 5),
-            "deep": round(deep_val, 5),
-            "background": round(mu, 5),
-            "z_score": round(float(z_score), 2),
-            "deja_vu": bool(has_deep and z_score >= 4.0 and deep_val > 0.0),
-            "by_level": by_level,
-            "weighted_by_level": weighted,
-        }
+        """Узнавание по глубоким слоям без общего эха геометрии hop."""
+        if self._deep is None:
+            bonds = self._mix(self._capacity[1:], self.MA[1:] + self.MK[1:])
+            # Вычитаем проекцию на обратный ход i → j → i, общий для независимых входов.
+            back = self._lat.reverse
+            gain = (bonds.real * back).sum() / back.square().sum().clamp_min(1e-12)
+            self._deep = bonds - gain * back
+        z = self._cue(wave)
+        reply = self._bond_read(self._deep, z)
+        match = (z.conj() @ reply).real
+        score = float(match * float(np.sqrt(2.)) / reply.norm().clamp_min(1e-12))
+        return dict(deep=float(match / self.n), z_score=score,
+                    deja_vu=bool(score > np.sqrt(2 * np.log(self.n))))
 
     # ── Префронтальная кора (PFC) на 10D кристалле: 1) ролевой binding, 2) абстрактные правила MR, 3) целеудержание H_goal ──
 
@@ -337,7 +284,7 @@ class Core:
             elif mode == "positional":
                 y, ax_w_dict = q * self._advance ** max(0, int(pos or 0)), {"positional": 1.0}
             else:
-                y, ax_w_dict = self._bond_read_sum(self._ME_tot, self._MA_tot, q), {"content": 0.5, "causal": 0.5}
+                y, ax_w_dict = self._bond_read(self._ME_tot + self._MA_tot, q), {"content": 0.5, "causal": 0.5}
             y_nrm = float(torch.linalg.vector_norm(y))
             if y_nrm <= 1e-9:
                 empty["axis_weights"] = ax_w_dict
@@ -471,7 +418,7 @@ class Core:
         if key not in self:
             return torch.zeros(self.n, dtype=torch.complex64, device=dev)
         z = self.Z[self._r(key)]
-        y = self._bond_read_sum(self._MA_tot, self._ME_tot, z)
+        y = self._bond_read(self._MA_tot + self._ME_tot, z)
         nrm = float(torch.linalg.vector_norm(y))
         if nrm <= 1e-6:
             return z
@@ -601,7 +548,7 @@ class Core:
             pop = (self.live[:self._m] & (self.area[:self._m] == area)).nonzero().flatten()
             pop = pop[(pop != a) & (pop != b)]
             def response(r):
-                wave = self._bond_read_sum(self._MA_tot, self._ME_tot, self.Z[r])
+                wave = self._bond_read(self._MA_tot + self._ME_tot, self.Z[r])
                 return self._passage(wave, self.Z[pop])
             both = (response(a) * response(b)).sqrt()
             hits = [(self._key_at[int(pop[i])], float(both[i])) for i in both.nonzero().flatten()]
@@ -704,12 +651,21 @@ class Core:
         self._EM = self._bond_write(self._EM, src_u, elig_wave)
         return pulls
 
-    def _water(self, M_stack):
-        torch, dev = torch_device()
-        C = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=dev)
-        re = torch.tensordot(C, M_stack.real, dims=([0], [0]))
-        im = torch.tensordot(C, M_stack.imag, dims=([0], [0]))
-        return torch.complex(re, im)
+    @staticmethod
+    def _mix(weights, layers):
+        """Один перенос между уровнями для обеих компонент комплексного поля."""
+        torch, _ = torch_device()
+        return torch.view_as_complex(torch.tensordot(weights, torch.view_as_real(layers), dims=([-1], [0])))
+
+    def _water(self, layers):
+        return self._mix(self._capacity, layers)
+
+    def _refresh(self):
+        self._ME_tot = self._water(self.ME)
+        self._MA_tot = self._water(self.MA)
+        self._MK_tot = self._water(self.MK)
+        self._mk_active = bool((self._MK_tot.abs() > 0).any())
+        self._deep = None
 
     # ── L1 волна ──
     def _z(self, phases):
@@ -1086,7 +1042,7 @@ class Core:
         act = (out_vec > 0.0).nonzero().flatten()
         src_w = (out_vec[act].to(self.Z.dtype)[:, None] * self.Z[act]).sum(dim=0)
         # ── L4: волновая подача через полную воду кристалла ME + MA (быстрое + глубокая память после сна!) ──
-        y = self._bond_read_sum(self._ME_tot, self._MA_tot, src_w)
+        y = self._bond_read(self._ME_tot + self._MA_tot, src_w)
         # Встречная волна снимает собственное эхо до проекции на сборки.
         y = y - self._gain(y, src_w) * src_w
         sc = self._response(y, slice(m))
@@ -1195,10 +1151,10 @@ class Core:
                 for rh in h_idx.tolist():
                     wh_val = float(held[rh]) * (3.0 * moments)
                     rp = self._row_phase(rh)
-                    self._bond_write_sym_both(self.MK[0], self._MK_tot, w_p_n, rp * wh_val)
+                    both = self._bond_write(None, w_p_n, rp * wh_val)
+                    self._deposit(self.MK[0], self._MK_tot, self._bond_write(both, rp * wh_val, w_p_n))
                     self.place_wt[rh] += wh_val
             self._mk_active = True
-            self._mk_bg_cache = None
 
         # L6: усталость и депрессия
         spent = x.clamp(max=1.0)
@@ -1217,7 +1173,6 @@ class Core:
         if has_onset:
             a_idx = (alpha > 0.0).nonzero().flatten()
             self._mk_active = True
-            self._mk_bg_cache = None
             for r_j in a_idx.tolist():
                 al = float(alpha[r_j])
                 z = self.Z[r_j]
@@ -1512,24 +1467,11 @@ class Core:
         M += np.diag(g[:-1] / C[1:], -1) + np.diag(g[:-1] / C[:-1], 1)
         return torch.linalg.matrix_exp(torch.as_tensor(M * float(dt))).to(device=dev, dtype=torch.float32)
 
-    def _sleep(self, slept: float) -> None:
-        """СОН: часы сна проходят по лестнице кристалла (L11)."""
-        self._age(slept)
-
     def _age(self, dt: float) -> None:
-        """Старение волновой памяти на 5-ступенчатой лестнице кристалла (O(n·k), не зависит от числа слов!)."""
-        torch, _dev = torch_device()
+        """Один закон переноса во время бодрствования и сна."""
         phi = self._ladder(dt)
         for stack in (self.ME, self.MA, self.MK):
-            re = torch.tensordot(phi, stack.real, dims=([1], [0]))
-            im = torch.tensordot(phi, stack.imag, dims=([1], [0]))
-            stack.copy_(torch.complex(re, im))
-        self._ME_tot = self._water(self.ME)
-        self._MA_tot = self._water(self.MA)
-        self._MK_tot = self._water(self.MK)
-        self._mk_active = bool((self._MK_tot.abs() > 0).any())
-        self._mk_bg_cache = None
-        # Вес места затухает вместе с суммой уровней.
-        C = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=phi.device)
-        keep_water = float((C @ phi[:, 0]).clamp(0.0, 1.0))
+            stack.copy_(self._mix(phi, stack))
+        self._refresh()
+        keep_water = float((self._capacity @ phi[:, 0]).clamp(0.0, 1.0))
         self.place_wt.mul_(keep_water)

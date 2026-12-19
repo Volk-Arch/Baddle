@@ -51,7 +51,6 @@ class Hippocampus:
             delta = bc._residual(cue, bc.Z[r])
             bc._bond_write_both(bc.MA[0], bc._MA_tot, cue, delta)
             count += 1
-        bc._mk_bg_cache = None
         self._pending.clear()
         return count
 

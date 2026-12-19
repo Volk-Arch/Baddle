@@ -384,6 +384,13 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         nbr = torch.as_tensor(i_nn.astype(np.int64), device=dev)
         w_hop = torch.as_tensor(w_raw, dtype=torch.float32, device=dev)
         w_hop = w_hop / torch.linalg.vector_norm(w_hop, dim=1, keepdim=True).clamp_min(1e-9)
+        # Связь i ← j может вернуть часть i через hop(j). Обратного ребра
+        # может не быть. Храним только веса на существующих связях.
+        rows = np.repeat(np.arange(n), k_bonds)
+        cols = i_nn.ravel()
+        hop_matrix = sparse.csr_matrix((w_hop.cpu().numpy().ravel(), (rows, cols)), shape=(n, n))
+        back = np.asarray(hop_matrix[cols, rows]).reshape(i_nn.shape)
+        reverse = torch.as_tensor(back, device=dev)
         src, dst, depth = causal_layers(events, i_nn)
         rank = depth.argsort(kind="stable")
         past, future = (torch.as_tensor(a[rank], device=dev, dtype=torch.long) for a in (src, dst))
@@ -393,8 +400,8 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         ones = torch.ones(n, dtype=torch.float32, device=dev)
         send = (cone.step(ones, True) + torch.bincount(past, minlength=n)).rsqrt().nan_to_num(posinf=0.)
         receive = (cone.step(ones) + torch.bincount(future, minlength=n)).rsqrt().nan_to_num(posinf=0.)
-        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop, past, future, ticks, cone, send, receive)
-    h_idx_t, h_val_t, nbr, w_hop, past, future, ticks, cone, send, receive = geom
+        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop, reverse, past, future, ticks, cone, send, receive)
+    h_idx_t, h_val_t, nbr, w_hop, reverse, past, future, ticks, cone, send, receive = geom
     weight = send[past] * receive[future]
     delays, spectrum = delayed_edges(n, past, future, weight, ticks)
 
@@ -499,6 +506,6 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         return y / y.abs().clamp_min(1e-6)
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
-        n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=order_response,
+        n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, reverse=reverse, step=step, hop=hop, past=past, future=future, front=front, order=order_response,
         delays=delays, arrive=arrive, ticks=ticks, layers=cone)
     return hit

@@ -84,10 +84,8 @@ class BeliefCore(Core):
         self._MA_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._MK_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._mk_active = False
-        # 12 нуль-зондов на GPU для самокалибровки фона глубоких слоёв MK[1..4] (дежавю / savings in relearning)
-        _ngen = torch.Generator(device=dev).manual_seed((self._seed * 11400714819323198485 ^ 0xD3A7B1) & 0x7FFFFFFFFFFFFFFF)
-        self._null_probes = torch.exp(1j * TWO_PI * torch.rand((12, self.n), generator=_ngen, device=dev, dtype=torch.float32)).to(torch.complex64)
-        self._mk_bg_cache = None
+        self._capacity = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=dev)
+        self._deep = None
         # 5-й уровень обучения (мета-внимание + мета-пластичность без backprop):
         # обучает веса между 4 осями `attend(mode="auto")` (content/causal/causal2/rule), остроту `p`,
         # волновой контекстный гейт `_att_gate (4, n)` и скорость пластичности от удивления RPE.
@@ -149,7 +147,7 @@ class BeliefCore(Core):
 
     def wake_at(self, t: float, slept: float = 0.0) -> None:
         if slept > 0.0:
-            self._sleep(slept)
+            self._age(slept)
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
         self._forecast = self._pending = self._absorbed = None
@@ -307,13 +305,7 @@ class BeliefCore(Core):
         key = f"{kind}#{self._born}"
         self._born += 1
         r = self._alloc(key, phases)
-        # Экономия при переучивании («дежавю» Эббингауза): если забытая после сна сборка
-        # всё ещё имеет глубокую волновую тень в MA[1..4]/MK[1..4] (z_score >= 4.0), она сразу
-        # захватывается (`tag = 0.0`) без повторного вымывания!
-        if self.familiarity(phases)["deja_vu"]:
-            self.tag[r] = 0.0
-        else:
-            self.tag[r] = 1.0
+        self.tag[r] = float(not self.familiarity(self.Z[r])["deja_vu"])
         return key
 
     def _sweep(self) -> None:
@@ -502,10 +494,7 @@ class BeliefCore(Core):
                 inst._meta_plasticity = float(am["meta_plasticity"])
             if "updates" in am:
                 inst._att_updates = int(am["updates"])
-        inst._ME_tot = inst._water(inst.ME)
-        inst._MA_tot = inst._water(inst.MA)
-        inst._MK_tot = inst._water(inst.MK)
-        inst._mk_active = bool((inst._MK_tot.abs() > 0).any())
+        inst._refresh()
         if inst._spectral and inst.MC is None:
             inst.MC = torch.zeros_like(inst._MA_tot)
         inst._restructure()

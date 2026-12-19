@@ -386,6 +386,23 @@ class StreamTests(TestCase):
         bc.live_to(GRAIN_S)
         torch.testing.assert_close(bc.ME, old)
 
+    def test_familiarity_ignores_the_return_path_of_the_lattice(self):
+        bc = BeliefCore(512, k_bonds=16)
+        rng = np.random.default_rng(20261219)
+        waves = [bc._z(ph) for ph in rng.uniform(0, 2*np.pi, (256, bc.n))]
+        for z in waves[:128]:
+            bc._bond_write_both(bc.MK[0], bc._MK_tot, z, z)
+        self.assertFalse(bc.familiarity(waves[0])["deja_vu"])
+        bc.wake_at(0, slept=28800)
+        first = [bc.familiarity(z) for z in waves]
+        self.assertGreater(sum(x["deja_vu"] for x in first[:128]), 96)
+        self.assertFalse(any(x["deja_vu"] for x in first[128:]))
+        # Добавить только геометрию возврата. После загрузки ответ должен сохраниться.
+        bc.MK[1] += 2 * bc._lat.reverse
+        restored = BeliefCore.from_dict(bc.to_dict())
+        np.testing.assert_allclose([restored.familiarity(z)["z_score"] for z in waves],
+                                   [x["z_score"] for x in first], atol=1e-4)
+
     def test_fast_noise_and_sleep_on_the_same_bonds(self):
         from memory.night import Night
         torch, _ = torch_device()

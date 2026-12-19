@@ -99,7 +99,6 @@ def close(bc, stream, floor):
             delta = address[:, None] * (inner / span)[bc._lat.nbr].conj()
             bc._deposit(bc.MK[0], bc._MK_tot, delta)
         bc._mk_active = True
-        bc._mk_bg_cache = None
     if row not in bc._spectral:
         bc.MC = bc._bond_write(bc.MC, bc._row_phase(row), field)
         imprint(bc, row, cue)
