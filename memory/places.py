@@ -34,13 +34,18 @@ from memory.perirhinal import Familiarity
 _STEP_VIEWS, _STEP_MIN = 120.0, 30
 
 
-def layout(hv) -> "np.ndarray":
-    """Раскладка места на карте головы: внешняя треть колец ⊕ цвет поверхности поля (фовеи, перенесённый, не цвет
-    периферии), половины единичные; без цвета места не различаются. Равномерная сетка — второй глаз: у её клеток нет
-    эксцентриситета (`planning/rejected.md`)."""
-    from vision.eye import RINGS
-    return np.concatenate([unit(hv.amp[2 * RINGS // 3:], float),
-                           unit(np.concatenate([hv.hue.real.ravel(), hv.hue.imag.ravel()]), float)])
+def _measure():
+    """Квадрат амплитуды клетки входит в норму с её телесным углом."""
+    from vision.eye import default_eye
+    return np.sqrt(default_eye().area())[:, None]
+
+
+def layout(hv) -> np.ndarray:
+    """Форма и цвет на одной карте головы. У каждого канала своя единица."""
+    scale = _measure()
+    hue = hv.hue * scale
+    return np.concatenate([unit(hv.amp * scale[..., None], float),
+                           unit(np.stack([hue.real, hue.imag]), float)])
 
 
 class PlaceFloor:
@@ -64,7 +69,7 @@ class PlaceFloor:
     def layout_width() -> int:
         """Ширина раскладки (`layout`)."""
         from vision.eye import ORIENTS, RINGS, SPOKES
-        return (RINGS - 2 * RINGS // 3) * SPOKES * ORIENTS + 2 * RINGS * SPOKES
+        return RINGS * SPOKES * (ORIENTS + 2)
 
     def prepare(self, f) -> None:
         """Проектор раскладки — вне замка ядра (строить дорого; под замком только читается)."""
@@ -88,20 +93,17 @@ class PlaceFloor:
 
     @staticmethod
     def mismatch(hv, want) -> "np.ndarray | None":
-        """Расхождение карты головы (`hv`: внешняя треть колец, громкость мод единичным вектором) с раскладкой, которая
-        ждётся (`want`, `next_layout`), назад на клетки взгляда: там мир меняется в знакомое — взгляду. None — ничего не
-        ждётся."""
-        from vision.eye import _BAND_EDGES
+        """Вернуть ошибку формы в амплитудах глаза, сняв меру карты головы."""
         if want is None:
             return None
-        lo = _BAND_EDGES[2]
-        a = hv.amp[lo:].ravel()
+        scale = _measure()[..., None]
+        a = hv.amp * scale
         w = np.asarray(want, dtype=float).ravel()[:a.size]
         na, nw = float(np.linalg.norm(a)), float(np.linalg.norm(w))
         if not (na > 1e-9 and nw > 1e-9 and w.size == a.size):
             return None
-        mem = np.zeros(hv.amp.shape[:2])
-        mem[lo:] = (na * np.abs(a / na - w / nw)).reshape(hv.amp[lo:].shape).sum(axis=2)
+        expected = w.reshape(a.shape) * (na / nw) / scale
+        mem = np.abs(hv.amp - expected).sum(axis=2)
         return np.where(hv.back >= 0, mem.reshape(-1)[np.maximum(hv.back, 0)], 0.0)
 
     def moment(self, f, walked: float, surprise: float) -> "str | None":

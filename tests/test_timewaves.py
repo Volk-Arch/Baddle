@@ -153,6 +153,29 @@ class FixationTests(TestCase):
         torch.testing.assert_close(restored._views[restored._r(key)][1], bc._views[bc._r(key)][1],
                                    atol=.0001, rtol=.001)
 
+    def test_place_reads_solid_angle_and_returns_error_to_the_eye(self):
+        from memory.places import PlaceFloor, layout
+        from vision.eye import ORIENTS, RINGS, SPOKES, default_eye
+        amp = np.zeros((RINGS, SPOKES, ORIENTS))
+        back = np.arange(RINGS * SPOKES).reshape(RINGS, SPOKES)
+        head = SimpleNamespace(amp=amp, hue=np.zeros_like(back, complex), back=back)
+        # Обе детали внутри узкого кадра, на разных кольцах.
+        amp[2, 0, 0] = amp[5, 0, 0] = 1.
+        head.hue[2, 0] = head.hue[5, 0] = 1j
+        want = layout(head)
+        self.assertEqual(want.size, PlaceFloor.layout_width())
+        area = default_eye().area()
+        for channel in (want[:amp.size].reshape(amp.shape)[:, 0, 0], want[-back.size:].reshape(back.shape)[:, 0]):
+            self.assertGreater(channel[2], 0.)
+            self.assertAlmostEqual((channel[5] / channel[2])**2, area[5] / area[2])
+        amp *= 2
+        np.testing.assert_allclose(PlaceFloor.mismatch(head, want), 0., atol=1e-12)
+        amp[5, 0, :2] = (0., 2.)
+        back[3, 1], back[5, 0] = back[5, 0], -1
+        error = np.zeros_like(back, float)
+        error[3, 1] = 4.
+        np.testing.assert_allclose(PlaceFloor.mismatch(head, want), error, atol=1e-12)
+
     def test_surround_predicts_hidden_center_after_sleep(self):
         # По кругу четыре вида. Напротив те же соседи в обратном порядке.
         bc = BeliefCore(512, k_bonds=16)
