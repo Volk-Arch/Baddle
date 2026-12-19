@@ -40,6 +40,28 @@ class CounterwaveTests(TestCase):
                 bc.live_to(t+.24)
         bc.wake_at(0)
 
+    def test_feed_cancels_self_echo_before_sharing_current(self):
+        torch, _ = torch_device()
+        bc = self.bc
+        for phase in self.ph[:3]:
+            bc.input(WORD, phase, 0, GRAIN_S)
+        bc._flow()
+        z, a, b = self.z[:3]
+        other = bc._residual(z, .8*a + .4*b)
+        out = bc.x.new_tensor([1., 0., 0.])
+        bc._bond_write(bc._MA_tot, z, .6*z)
+        torch.testing.assert_close(bc._wave_feed(out, 3), out*0)
+        bc._bond_write(bc._MA_tot, z, other)
+        feed = bc._wave_feed(out, 3)
+        self.assertGreater(float(feed[1]), float(feed[2]))
+        self.assertGreater(float(feed[2]), 0.)
+        self.assertLessEqual(float(feed.sum()), 1.)
+        sc = bc._response(other, slice(3))
+        torch.testing.assert_close(feed / feed.sum(), sc.square() / sc.square().sum())
+        bc._MA_tot.zero_()
+        bc._bond_write(bc._MA_tot, z, other)
+        torch.testing.assert_close(bc._wave_feed(out, 3), feed)
+
     def test_pending_wave_settles_on_the_expected_view(self):
         self.teach()
         bc = self.bc

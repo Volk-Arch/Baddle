@@ -1206,11 +1206,12 @@ class Core:
         src_w = (out_vec[act].to(self.Z.dtype)[:, None] * self.Z[act]).sum(dim=0)
         # ── L4: волновая подача через полную воду кристалла ME + MA (быстрое + глубокая память после сна!) ──
         y = self._bond_read_sum(self._ME_tot, self._MA_tot, src_w)
-        # 3) Проецируем волну-предсказание на сборки (вычитая шумовой пол от нормы волны y):
+        # Встречная волна снимает собственное эхо до проекции на сборки.
+        y = y - self._gain(y, src_w) * src_w
         sc = self._response(y, slice(m))
-        # Подавляем самовозбуждение активных, нормируем как P^T out
-        norm = sc.sum().clamp_min(1.0)
-        feed = sc / norm * out_vec.sum()
+        # Доли тока пропорциональны мощности. Суммарная доля — амплитуда отклика, не более единицы.
+        amplitude = sc.norm()
+        feed = sc.square() / (amplitude * amplitude.clamp_min(1.)).clamp_min(1e-30) * out_vec.sum()
         # Структурная подача имён и резонанс очередного слоя H_play.
         geo = self._geo
         if geo.V_idx.numel() > 0:
