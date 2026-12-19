@@ -8,7 +8,7 @@ import numpy as np
 
 from house.device import torch_device
 from memory.crystal import lattice
-from memory.field import BeliefCore, GRAIN_S, THING, WORD
+from memory.field import BeliefCore, GRAIN_S, PLACE, THING, WORD
 from memory.night import DAY_S, Night
 from memory.perirhinal import Familiarity
 from memory.things import ThingFloor
@@ -152,6 +152,39 @@ class FixationTests(TestCase):
         self.assertNotIn("episodes", restored.to_dict())
         torch.testing.assert_close(restored._views[restored._r(key)][1], bc._views[bc._r(key)][1],
                                    atol=.0001, rtol=.001)
+
+    def test_surround_predicts_hidden_center_after_sleep(self):
+        # По кругу четыре вида. Напротив те же соседи в обратном порядке.
+        bc = BeliefCore(512, k_bonds=16)
+        rng = np.random.default_rng(72)
+        views = rng.standard_normal((4, 64))
+        centers = bc.project_rows(views).cpu().numpy()
+
+        def surround(i):
+            return bc.project(np.concatenate([views[(i-1) % 4], views[(i+1) % 4]]))
+
+        for i, center in enumerate(centers):
+            t = bc.lived_to
+            bc.input(PLACE, surround(i), t, t+.18)
+            bc.input(THING, center, t, t+.18)
+            bc.live_to(t+.18)
+        bc.wake_at(0, slept=28800)
+        bc._sweep()
+        bc = roundtrip(bc)
+        self.assertFalse(bool((bc.area == THING).any()))
+
+        def read(layout):
+            bc.wake_at(0)
+            bc.input(PLACE, layout, 0, GRAIN_S)
+            bc.live_to(GRAIN_S)
+            return bc.orient(centers)
+
+        for i in range(4):
+            weights = read(surround(i))
+            self.assertGreater(weights[i], max(np.delete(weights, i)))
+        bc.MA.zero_()
+        bc._refresh()
+        np.testing.assert_allclose(read(surround(0)), 1.)
 
     def test_two_nights_without_a_visual_address_or_replay(self):
         bc = BeliefCore(512, k_bonds=16)
