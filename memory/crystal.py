@@ -270,8 +270,8 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     def arrive(history):
         """Запаздывающий шаг A на тех же рёбрах, что и сумма путей."""
         read, write, w, _ = delays
-        signal = torch.stack(history).flatten().index_select(0, read)
-        return torch.zeros_like(history[0]).index_add_(0, write, signal * w)
+        signal = torch.stack(history, dim=-2).flatten(-2).index_select(-1, read)
+        return torch.zeros_like(history[0]).index_add_(-1, write, signal * w)
 
     def layers_for(taps):
         return tuple(zip(past.split(sizes), future.split(sizes), taps.split(sizes)))

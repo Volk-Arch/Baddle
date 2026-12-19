@@ -38,24 +38,6 @@ class OrderTests(TestCase):
         self.assertAlmostEqual(response(other, b), 0, delta=.08)  # старая запись, новая проба
         self.assertEqual(response(u, b) + response(u, -b), 0)
 
-    def test_direction_in_a_single_real_channel(self):
-        from memory.crystal import encounters
-
-        def read(signal):
-            a = np.sign(np.diff(np.abs(signal)))[:, None]
-            k = np.arange(1, 6)
-            i = np.zeros_like(k)
-            pair = encounters(a, a, i, i, k)
-            chain = encounters(a[:-1], a[:-1]*a[1:], i, i, k)
-            return pair, chain
-
-        signal = np.array([0., 3., 2., -1., 6., 7., 8., 9., 4., 2.])
-        pair, chain = read(signal)
-        back, reverse = read(signal[::-1])
-        np.testing.assert_array_equal(pair, back)
-        self.assertFalse(np.array_equal(chain, reverse))
-        np.testing.assert_array_equal(chain, read(-signal)[1])
-
 
 class StreamTests(TestCase):
     def setUp(self):
@@ -177,6 +159,55 @@ class StreamTests(TestCase):
                 np.testing.assert_array_equal(wav, audio)
         _, silence = SoundStream(self.bc).listen(np.zeros(sr), final=True)
         self.assertFalse(any(z is not None for _, z, _ in silence))
+
+    def test_a_meeting_can_be_a_parent_until_paths_end(self):
+        from itertools import product
+        from scripts.bench_stream import Meetings
+        torch, dev = torch_device()
+        lat = self.bc._lat
+        # У двух групп с противоположным произведением знаков совпадают все
+        # распределения на любом неполном наборе тактов. Выделяем вклад всей цепи.
+        signs = torch.tensor(list(product((-1., 1.), repeat=6)), device=dev)
+        for cls in (SoundStream, Meetings):
+            stream = cls(self.bc)
+            silence = torch.zeros_like(self.bc.H)
+            stream.history = [silence.expand(len(signs), -1)] * lat.delays[-1]
+            expected = torch.ones_like(silence)
+            for k, j in enumerate(signs.T, 1):
+                event = stream.interfere(j[:, None])
+                if k == 1:
+                    continue
+                expected = lat.arrive([expected] + [silence] * (lat.delays[-1]-1))
+                joint = (event * signs[:, :k].prod(1, keepdim=True)).mean(0)
+                torch.testing.assert_close(joint, expected if cls is Meetings or k == 2 else silence)
+                self.assertEqual(bool(expected.any()), k <= 5)
+
+    def test_direction_in_a_single_real_channel(self):
+        from memory.crystal import encounters
+
+        def read(signal):
+            a = np.sign(np.diff(np.abs(signal)))[:, None]
+            k = np.arange(1, 6)
+            i = np.zeros_like(k)
+            pair = encounters(a, a, i, i, k)
+            chain = encounters(a[:-1], a[:-1]*a[1:], i, i, k)
+            return pair, chain
+
+        signal = np.array([0., 3., 2., -1., 6., 7., 8., 9., 4., 2.])
+        pair, chain = read(signal)
+        back, reverse = read(signal[::-1])
+        np.testing.assert_array_equal(pair, back)
+        self.assertFalse(np.array_equal(chain, reverse))
+        np.testing.assert_array_equal(chain, read(-signal)[1])
+
+        from scripts.bench_stream import Meetings, order_readout
+        torch, _ = torch_device()
+        batch = np.stack((signal, signal[::-1], -signal))
+        a, b, _ = order_readout(SoundStream(self.bc), batch, 5)
+        torch.testing.assert_close(a, b)
+        a, b, inverted = order_readout(Meetings(self.bc), batch, 5)
+        torch.testing.assert_close(a, inverted)
+        self.assertGreater(float((a-b).norm()), 0.)
 
     def test_direction(self):
         torch, _ = torch_device()

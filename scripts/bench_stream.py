@@ -43,6 +43,30 @@ class Instant(SoundStream):
         return j * self.core._lat.front(j).conj()
 
 
+class Meetings(SoundStream):
+    """Контроль. На следующий переход уходит вход вместе с результатом встречи."""
+
+    def interfere(self, j):
+        event = j * self.core._lat.arrive(self.history).conj()
+        self.history = [j + event] + self.history[:-1]
+        return event
+
+
+def order_readout(stream, pcm, width=64):
+    """Независимые моносигналы (запись × время). Смотрим, что встретит следующий отсчёт."""
+    torch, dev = torch_device()
+    a = torch.as_tensor(pcm, dtype=torch.float32, device=dev).abs().diff().sign()
+    n = stream.core.n
+    stream.history = [a.new_zeros((len(a), n))] * len(stream.history)
+    events = a.new_empty((*a.shape, n))
+    for j, out in zip(a.T, events.unbind(1)):
+        stream.interfere(j[:, None])
+        out.copy_(stream.history[0])
+    # Каждая строка — сдвиг к будущему на 1…width. На правом краю нет продолжения.
+    future = torch.nn.functional.pad(a, (0, width)).unfold(1, a.shape[1], 1)[:, 1:]
+    return future @ events
+
+
 class UnitDelay(SoundStream):
     """Контроль с одним тактом на каждом ребре."""
 
@@ -186,7 +210,7 @@ def main():
         events = deepcopy(ear).hear_audio_events(x, sr)
         peak = max(events, key=lambda e: np.mean(e["wav"]**2))
         row = {"peak": bc._z(bc.project(peak["code"]))}
-        for cls in (Instant, UnitDelay, SoundStream):
+        for cls in (Instant, UnitDelay, Meetings, SoundStream):
             stream = cls(bc, sr)
             row[cls.__name__] = sum(z for z, _ in stream.feed(x))
         row["end"] = stream.trace
