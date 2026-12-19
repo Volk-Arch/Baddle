@@ -304,6 +304,30 @@ class SpeechTests(TestCase):
         self.assertEqual(self.bc.now().members(paragraph), [a, b, a])
         self.assertEqual(self.bc.now().members(self.bc.wrap(3, stream="book")), [paragraph])
 
+    def test_shared_part_recovers_each_order_through_the_same_bonds(self):
+        bc = self.bc
+        a, x, b = [self.sentence(s) for s in ("шёл дождь", "вот дом", "у реки")]
+        p = bc.wrap(2, stream="book")
+        self.assertEqual(x, self.sentence("вот дом"))
+        c = self.sentence("за лесом")
+        q = bc.wrap(2, stream="book")
+        story = bc.wrap(3, stream="book")
+        state = Substrate.from_dict(self.state.to_dict())
+        bc = state.belief_core
+        bc.wake_at(0, slept=28800)
+        now = bc.now()
+        self.assertEqual(dict(now.enclosing(x)), {p: [a, x, b], q: [x, c]})
+        self.assertEqual(dict(now.enclosing(p)), {story: [p, q]})
+        self.assertEqual(list(now.enclosing(story)), [])
+        self.assertIn("в ряду других фраз", recalled(state, [], selected=[x])[0])
+        mp = bc.MP.clone()
+        bc.MP.zero_()
+        self.assertEqual(list(now.enclosing(x)), [])
+        self.assertEqual(recalled(state, [], selected=[x]), ["  • вспомнилось — вот дом"])
+        bc.MP.copy_(mp)
+        bc.MC.zero_()
+        self.assertEqual(list(now.enclosing(x)), [])
+
     def test_one_shared_neighbour_cannot_transfer(self):
         self.sentence("aaa xxx")
         self.sentence("bbb xxx")

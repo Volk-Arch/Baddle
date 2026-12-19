@@ -8,7 +8,7 @@ import numpy as np
 
 from house.device import torch_device
 from house.laws import HALF_SATURATED, TWO_SIGMA, visibility
-from memory.core import BODY, LADDER, NAME, PLACE, THING, WORD
+from memory.core import BODY, CHUNK, LADDER, NAME, PLACE, THING, WORD
 
 
 class Now:
@@ -294,6 +294,27 @@ class Now:
         outer = {bc._key_at[i]: a for i, a in zip(hits.tolist(), (reverse[hits] / power).tolist())}
         other = separate(mental, pop & ~phrase, inner.norm().clamp_min(bc.n**.5) * scale)
         return outer, {bc._key_at[i]: a for i, a in zip(other.tolist(), mental[other].tolist())}
+
+    def enclosing(self, key):
+        """Целые, в которых часть поднимает адрес по MP и возвращается в порядке MC."""
+        from memory import echo
+        bc = self.bc
+        key = self.key(key)
+        if key is None or not bc._mc_active:
+            return
+        torch, _ = torch_device()
+        r = bc._r(key)
+        parents = (bc.live[:bc._m] & (bc.lvl[:bc._m] == bc.lvl[r] + 1)
+                   & (bc.area[:bc._m] == CHUNK)).nonzero().flatten().tolist()
+        if not parents:
+            return
+        pulse = bc.Z[r] * bc._row_phase(r)
+        response = echo.excite(bc, pulse[None], torch.stack([bc._row_phase(p) for p in parents]))[0]
+        for i in response.nonzero().flatten().tolist():
+            parent = bc._key_at[parents[i]]
+            parts = self.members(parent)
+            if key in parts:
+                yield parent, parts
 
     def members(self, key) -> list:
         """Состав услышанного эпизода с повторами. Для старых связок доступно только приближённое чтение."""

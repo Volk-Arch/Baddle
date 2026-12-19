@@ -13,12 +13,24 @@ def imprint(bc, row, cue):
     bc.MP.add_(bc._row_phase(row)[lat.future] * lat.order(cue)[lat.past].conj())
 
 
+def excite(bc, src, dst, adjoint=False):
+    """Детекторы на другом конце волны. Порог единичного вклада и фона поля."""
+    torch, _ = torch_device()
+    scale = max(1, bc.MP.numel())
+    peaks = []
+    for group in src.split(16):
+        y = bc.pulse(group, adjoint)
+        noise = y.norm(dim=1, keepdim=True) * math.sqrt(math.log(max(2, len(dst)))) / scale
+        signal = (y @ dst.mH).real / scale
+        peaks.append(signal.masked_fill(signal <= noise.clamp_min(0.5), 0).clamp_max(1))
+    return torch.cat(peaks)
+
+
 def onset(bc, stream, row, floor=1, start=None):
     """Один слой причинной цепи голоса. Все прежние вклады проходят один и тот же шаг."""
     key = stream, floor
     start, height, wave, cue = bc._echoes.get(key, (bc._k if start is None else start, 0, 0, 0))
-    if floor == 1:
-        cue = cue + bc.Z[row] * bc._row_phase(row)
+    cue = cue + bc.Z[row] * bc._row_phase(row)
     bc._echoes[key] = start, height + 1, bc._advance * wave + bc.Z[row], cue
     bc.tag[row] = 0
 
@@ -92,8 +104,7 @@ def close(bc, stream, floor):
         bc._mk_bg_cache = None
     if row not in bc._spectral:
         bc._bond_write(bc.MC, bc._row_phase(row), field)
-        if floor == 1:
-            imprint(bc, row, cue)
+        imprint(bc, row, cue)
         bc._mc_active = True
         bc._spectral[row] = height
         bc.span[row] = max(1, bc._k - start) * GRAIN_S

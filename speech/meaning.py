@@ -1,8 +1,6 @@
 """Резонанс на причинных связях. MC разворачивает только вход и выбранные ответы."""
 from __future__ import annotations
 
-import math
-
 from house.device import torch_device
 from memory import echo
 from memory.core import BODY, PLACE, THING, WORD
@@ -53,19 +51,6 @@ def context_power(bc, rows, incoming):
     return power / power.max()
 
 
-def excite(bc, src, dst, adjoint=False):
-    """Детекторы на другом конце волны. Порог единичного вклада и фона поля."""
-    torch, _ = torch_device()
-    scale = max(1, bc.MP.numel())
-    peaks = []
-    for group in src.split(16):
-        y = bc.pulse(group, adjoint)
-        noise = y.norm(dim=1, keepdim=True) * math.sqrt(math.log(max(2, len(dst)))) / scale
-        signal = (y @ dst.mH).real / scale
-        peaks.append(signal.masked_fill(signal <= noise.clamp_min(0.5), 0).clamp_max(1))
-    return torch.cat(peaks)
-
-
 def resonance(bc, hc, episodes):
     torch, dev = torch_device()
     keys = list(hc.sentences(bc))
@@ -92,7 +77,7 @@ def resonance(bc, hc, episodes):
     spent = q > 0
     drive = q * amplitude.square()
     while (active := drive > 0).any():
-        response = excite(bc, words[active], wholes) * gain
+        response = echo.excite(bc, words[active], wholes) * gain
         energy = response * drive[active, None]
         energy = energy.masked_fill(energy <= 0.5, 0)
         lit = energy.sum(0) > 0
@@ -106,11 +91,11 @@ def resonance(bc, hc, episodes):
 
         # Не возвращаем волну по тому же пути. Только перекрёстные
         # члены мощности от разных соседей возбуждают новое окружение.
-        near = excite(bc, wholes[lit], words, True).amax(0)
+        near = echo.excite(bc, wholes[lit], words, True).amax(0)
         near[spent] = 0
         if not near.any():
             break
-        paths = excite(bc, words[near > 0], wholes) * near[near > 0, None]
+        paths = echo.excite(bc, words[near > 0], wholes) * near[near > 0, None]
         cross = paths.sum(0).square() - paths.square().sum(0)
         # Доля когерентной энергии, общая для двух окружений.
         transfer = (cross.relu() / (near.square().sum() * size)).sqrt() * gain
@@ -118,7 +103,7 @@ def resonance(bc, hc, episodes):
         if not bridge.any():
             break
         spent |= near > 0
-        back = excite(bc, wholes[bridge], words, True)
+        back = echo.excite(bc, wholes[bridge], words, True)
         drive = (back * transfer[bridge, None]).amax(0)
         drive[spent] = 0
         spent |= drive > 0

@@ -79,6 +79,8 @@ def recalled(substrate, episodes, *, selected=None) -> list[str]:
         if not text and not heard:
             continue
         said = "я это слышал" if heard else "вспомнилось"
+        if any(k != whole and k in hc for _, parts in now.enclosing(whole) for k in parts):
+            said += " в ряду других фраз"
         line = f"  • {said} — {text or 'звук без расшифровки'}"
         scene = _impressions(now, {k: a for k, a in sensed.items() if k not in members})
         if scene:
