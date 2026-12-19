@@ -1102,16 +1102,15 @@ class Core:
         s = jj / (jj + J0 * J0)
         D = self.Z[:m].T @ (Jd * GRAIN_S).to(self.Z.dtype) if m > 0 else torch.zeros_like(self.H)
         kH = self._lat.step(self.H) * keep
+        # До внешнего входа ‖kH + gD‖² = ‖kH‖² + room·s.
+        # Не занятая током доля потерь остаётся потерей.
         dd, bb = D.abs().pow(2).sum(), (kH.conj() * D).real.sum()
         g = torch.where(dd > 0, (torch.sqrt((bb * bb + dd * room * s).clamp(min=0.0)) - bb) / dd.clamp_min(1e-30),
                         torch.zeros_like(dd))
-        gen = torch.Generator(device=dev).manual_seed(self._seed * 1_000_003 + k + 1)
-        rand = torch.rand(self.n, generator=gen, device=dev, dtype=torch.float64)
-        bar = TWO_SIGMA * torch.sqrt((1.0 - s) / (2.0 * self.n))
-        noise = torch.exp(1j * TWO_PI * rand) * torch.sqrt((1.0 - s) * room / self.n).double()
+        bar = self._floor(kH)
         self.pull[:m].copy_(self.pull[:m] * keep + J * (GRAIN_S * g))
         route = (self.pull[:m] > bar).to(torch.int8) * (1 + (2.0 * through <= J).to(torch.int8))
-        H_new = kH + D * g + noise.to(self.H.dtype)
+        H_new = kH + D * g
         if ci.numel() > 0:
             H_new = self._clamp_wave(H_new, Zs, 1.0)
         self.H.copy_(H_new)

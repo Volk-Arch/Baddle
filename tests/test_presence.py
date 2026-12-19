@@ -11,6 +11,46 @@ class PresenceTests(TestCase):
         self.bc = BeliefCore(n_units=512, k_bonds=16)
         self.phases = np.random.default_rng(42).uniform(0, 2*np.pi, (8, self.bc.n))
 
+    def test_unused_rows_cannot_drive_the_field(self):
+        import torch
+        empty = self.bc
+        wave = empty._z(self.phases[1])
+        empty.H.copy_(wave)
+        empty.live_to(8 * GRAIN_S)
+        for release in (False, True):
+            bc = BeliefCore(512, k_bonds=16)
+            row = bc._alloc("слово:а", self.phases[0])
+            if release:
+                bc._release([row])
+            bc.live_to(8 * GRAIN_S)
+            self.assertEqual(float(bc.H.norm()), 0.)
+            # Один и тот же импульс без обратного тока затухает свободно.
+            bc.H.copy_(wave)
+            bc.live_to(16 * GRAIN_S)
+            torch.testing.assert_close(bc.H, empty.H)
+
+    def test_joint_prediction_and_next_event_survive_one_pass(self):
+        # А и Б всегда вместе. За ними идут либо ВГ, либо ЖЗ.
+        phases = np.random.default_rng(122).uniform(-np.pi, np.pi, (8, 512))
+        keys = [f"слово:{letter}" for letter in "абвгдежз"]
+        for order in ((0, 2, 4, 6), (0, 6, 4, 2)):
+            bc = BeliefCore(512, k_bonds=16)
+            for pair in order:
+                t = bc.lived_to
+                for i in (pair, pair + 1):
+                    bc.input(WORD, phases[i], t, t+.24, key=keys[i], stream=str(i % 2))
+                bc.live_to(t+.24)
+            bc.wake_at(0, slept=28800)
+            bc.input(WORD, phases[0], 0, .24, key=keys[0], stream="0")
+            bc.live_to(.24)
+
+            # По той же подсказке прогноз восстанавливает Б, поле уже идёт дальше.
+            prediction = bc.tuned(WORD, phases[1:])
+            self.assertGreater(prediction[0], prediction[1:].max())
+            active = bc.x[[bc._r(key) for key in keys]].tolist()
+            pair = order[1]
+            self.assertGreater(min(active[pair:pair+2]), max(active[1:pair] + active[pair+2:]))
+
     def scene(self, *inputs, replay=False, strength=None):
         bc = self.bc
         t, end = bc.lived_to, bc.lived_to + 8 * GRAIN_S
