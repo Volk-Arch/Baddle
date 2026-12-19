@@ -44,12 +44,7 @@ async function loadChatThread() {
 
 eventBus.on('thought', (e) => {
   loadChatThread();
-  if (!e) return;
-  try {
-    if (e.mode === 'phonemes') playCortexAudio('/api/voice/phoneme_thought', { skipIfBusy: true });
-    else if (e.mode === 'wave') playCortexAudio('/api/voice/wave_audio', { skipIfBusy: true });
-    else if (e.text) playSubstrateVoice(e.text, { skipIfBusy: true });
-  } catch (_) {}
+  if (e?.audio) playCortexAudio(null, { audio: e.audio, skipIfBusy: true });
 });
 
 // ── Живой 10D рентген (кристалл + внутренний образ V1 + активные сборки) ──

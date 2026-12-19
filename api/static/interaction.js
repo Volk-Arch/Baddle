@@ -7,7 +7,7 @@ async function toggleAudio() {
   const btn = document.getElementById('audio-toggle');
   const icon = document.getElementById('audio-icon');
   if (!btn) return;
-  // The toggle controls the SUBSTRATE'S VOICE (playSubstrateVoice reads the is-on class).
+  // The toggle controls the SUBSTRATE'S VOICE (playCortexAudio reads the is-on class).
   // PERSISTED (Igor: «не говорит, хотя в настройках включено» — the on-state silently reset
   // on every page reload/restart).
   if (btn.classList.contains('is-on')) {
@@ -36,7 +36,7 @@ if (audioBtn) {
   } catch (e) {}
 }
 
-// audio-volume slider value is read live by playSubstrateVoice — no binding needed here.
+// audio-volume slider value is read live by playCortexAudio — no binding needed here.
 
 // ── Глаз — вид на то, что видит субстрат (POV хоста) ─────────────────────
 

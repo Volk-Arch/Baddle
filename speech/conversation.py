@@ -133,13 +133,13 @@ def _sentence_heard(rt: "Runtime", source: str, laid: dict) -> None:
         laid["episodes"].append(hc.lay(whole))
 
 
-def execute(rt: "Runtime", text: str) -> tuple[str, list[str]]:
+def execute(rt: "Runtime", text: str) -> tuple[str, list[str], str, str]:
     """Круг разговора: вход в поле → реплика прозвучала → припоминание волной (`speech.language.recalled`; прожитое этим
     входом себя не припоминает) → ответ рта (что дом держит — `Runtime.held`) → обе реплики в ленте. Круг держит рот от
-    выбора до конца звука ответа (`Talk.take` … `said`, `mouth.act_s`) — голос боя молчит, готовившийся снят; рот
-    отпускается и тогда, когда язык бросил: внутренний голос не остаётся немым. → (ответ, строки резонанса)."""
+    выбора до конца звука ответа (`Talk.take` … `said`, `mouth.render`) — голос боя молчит, готовившийся снят; рот
+    отпускается и тогда, когда язык бросил: внутренний голос не остаётся немым. → (ответ, строки резонанса, режим, WAV в base64)."""
     from speech.language import recalled, recalled_keys
-    from speech.mouth import act_s
+    from speech.mouth import render
     act = object()
     with rt._core:
         rt.talk.take(act)
@@ -151,24 +151,16 @@ def execute(rt: "Runtime", text: str) -> tuple[str, list[str]]:
             surfaced_keys = recalled_keys(rt.substrate, heard["episodes"])
             lines = recalled(rt.substrate, heard["episodes"], selected=surfaced_keys)
         rt.talk.record("user", text)
-        if rt.speech_mode == "phonemes":
-            # Режим 2: без LLM и без текста — фонемный 10D кристалл MC_ph разворачивает всплывший эпизод напрямую в речь
-            ipa, sr, wav = rt.speak_wave_phonemes(target=surfaced_keys[:2])
+        mode = str(rt.speech_mode)
+        response = rt.llm_gateway.chat(text, rt.held(), wave_lines=lines) if mode == "llm" else ""
+        ipa, T, audio = render(rt, mode, response, target=surfaced_keys[:2])
+        if mode == "phonemes":
             response = f"/{ipa}/" if ipa else "(в кристалле MC_ph нет фонем для этого ответа)"
-            rt.talk.record("baddle", response, via="phonemes")
-            T = (wav.size / float(sr)) if wav.size else 0.0
-        elif rt.speech_mode == "wave":
-            # Режим 3: без LLM, без текста и без фонем — прямая обратная кохлея M_aud от живой волны H(t)
-            sr, wav = rt.hear_wave_thought(n_iter=20)
+        elif mode == "wave":
             preview = "; ".join(ln.strip().lstrip("•").strip() for ln in lines[:2])
-            response = f"〰 сырая волна H(t) ({len(wav)/sr:.2f} с)" + (f" · {preview}" if preview else "")
-            rt.talk.record("baddle", response, via="wave")
-            T = (wav.size / float(sr)) if wav.size else 0.7
-        else:
-            response = rt.llm_gateway.chat(text, rt.held(), wave_lines=lines)
-            rt.talk.record("baddle", response)
-            T = act_s(response)
+            response = f"〰 сырая волна H(t) ({T:.2f} с)" + (f" · {preview}" if preview else "")
+        rt.talk.record("baddle", response, via="" if mode == "llm" else mode)
     finally:
         with rt._core:
             rt.talk.said(act, rt._clock + T)
-    return response, lines
+    return response, lines, mode, audio

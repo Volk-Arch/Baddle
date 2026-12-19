@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from flask import Blueprint, Response, jsonify, request
 
+from speech.mouth import wav_bytes
 from .._core import get_runtime
 
 bp = Blueprint("sensors", __name__)
@@ -43,8 +44,6 @@ def api_stream_events():
 @bp.route("/api/voice/say", methods=["POST"])
 def api_voice_say():
     """{"text"} → piper WAV (16-bit mono, the mouth's rate), neutral voice."""
-    import io as _io
-    from scipy.io import wavfile as _wavfile
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
@@ -60,21 +59,14 @@ def api_voice_say():
     wave = _np.asarray(wave)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty waveform"}), 500
-    peak = float(_np.max(_np.abs(wave))) or 1.0
-    pcm = (wave / peak * 0.85 * 32767).astype(_np.int16)
-    buf = _io.BytesIO()
-    _wavfile.write(buf, sr_out, pcm)
-    buf.seek(0)
-    return Response(buf.read(), mimetype="audio/wav")
+    return Response(wav_bytes(sr_out, wave, .85), mimetype="audio/wav")
 
 
 @bp.route("/api/voice/phoneme_thought", methods=["POST"])
 def api_voice_phoneme_thought():
     """Способ 1 (без текста): разворачивает текущую мысль/чанк Baddle через 10D фонемный кристалл `MC_ph`
     и синтезирует речь напрямую из моторных фонем → WAV (+ X-Phonemes)."""
-    import io as _io
     import numpy as _np
-    from scipy.io import wavfile as _wavfile
     rt = get_runtime()
     data = request.get_json(silent=True) or {}
     target = data.get("target")
@@ -82,12 +74,7 @@ def api_voice_phoneme_thought():
     wave = _np.asarray(wave, dtype=_np.float32)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "no phonemes decoded from current 10D wave", "ipa": ipa}), 404
-    peak = float(_np.max(_np.abs(wave))) or 1.0
-    pcm = (wave / peak * 0.88 * 32767).astype(_np.int16)
-    buf = _io.BytesIO()
-    _wavfile.write(buf, sr_out, pcm)
-    buf.seek(0)
-    return Response(buf.read(), mimetype="audio/wav", headers={"X-Phonemes": ipa.encode("utf-8").decode("latin-1", "ignore")})
+    return Response(wav_bytes(sr_out, wave, .88), mimetype="audio/wav", headers={"X-Phonemes": ipa.encode("utf-8").decode("latin-1", "ignore")})
 
 
 @bp.route("/api/voice/strip_labels", methods=["POST"])
@@ -104,9 +91,7 @@ def api_voice_strip_labels():
 def api_voice_wave_audio():
     """Способ 2 (обратная кохлея, 0 текста и 0 фонем): проецирует текущую 10D волну `bc.H` (или сборку `target`)
     напрямую через слуховую кору `M_aud` → Griffin–Lim → WAV."""
-    import io as _io
     import numpy as _np
-    from scipy.io import wavfile as _wavfile
     rt = get_runtime()
     data = request.get_json(silent=True) or {}
     target = data.get("target")
@@ -114,12 +99,7 @@ def api_voice_wave_audio():
     wave = _np.asarray(wave, dtype=_np.float32)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty wave audio"}), 404
-    peak = float(_np.max(_np.abs(wave))) or 1.0
-    pcm = (wave / peak * 0.88 * 32767).astype(_np.int16)
-    buf = _io.BytesIO()
-    _wavfile.write(buf, sr_out, pcm)
-    buf.seek(0)
-    return Response(buf.read(), mimetype="audio/wav")
+    return Response(wav_bytes(sr_out, wave), mimetype="audio/wav")
 
 
 @bp.route("/api/audio/feed", methods=["POST"])

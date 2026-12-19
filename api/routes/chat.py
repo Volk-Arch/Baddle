@@ -16,10 +16,11 @@ def api_chat():
         return jsonify({"error": "empty text"}), 400
     rt = get_runtime()
     try:
-        response, _lines = rt.chat(text)
+        from speech.conversation import execute
+        response, _lines, mode, audio = execute(rt, text)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
-    return jsonify({"response": response, "speech_mode": str(rt.speech_mode), "use_text_labels": bool(rt.use_text_labels)})
+    return jsonify({"response": response, "speech_mode": mode, "audio": audio, "use_text_labels": bool(rt.use_text_labels)})
 
 
 @bp.route("/api/chat-history")

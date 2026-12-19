@@ -1,5 +1,5 @@
 """Рот — piper, один голос с диска: говорит нейтральным голосом и учит ухо — код слова есть его звук своим голосом; свой акт
-речи длится своим синтезом (`act_s`).
+речи длится своим синтезом (`render`).
 $BADDLE_PIPER_DIR (умолчание %LOCALAPPDATA%/baddle_piper): piper/piper.exe ⊕ voices/*.onnx. Нет рта — исключение, не
 подмена; рот, разошедшийся со словами, — исключение."""
 from __future__ import annotations
@@ -84,13 +84,33 @@ def synthesize(text: str) -> tuple[int, np.ndarray]:
         shutil.rmtree(out_dir, ignore_errors=True)
 
 
-def act_s(text: str) -> float:
-    """Время акта речи, с — длина синтеза рта: копия акта знает свою длительность с моторной стороны, ухо своей фразы не
-    слушает и не учит (von Holst & Mittelstaedt 1950; Houde et al. 2002); рта нет — акт беззвучен, 0."""
-    if not available() or not str(text).strip():
-        return 0.0
-    sr, x = synthesize(str(text))
-    return x.size / float(sr)
+def wav_bytes(sr, wave, level=.88):
+    """Один и тот же PCM16 для реплики и ручного прослушивания."""
+    import io
+    from scipy.io import wavfile
+    wave = np.asarray(wave, dtype=np.float32)
+    peak = float(np.abs(wave).max()) or 1.
+    buf = io.BytesIO()
+    wavfile.write(buf, sr, (wave / peak * level * 32767).astype(np.int16))
+    return buf.getvalue()
+
+
+def render(rt, mode, text="", *, target=None):
+    """Один акт рта. Отсчёты, определившие его длительность, уходят слушателю."""
+    from base64 import b64encode
+    ipa = ""
+    if mode == "phonemes":
+        ipa, sr, wave = rt.speak_wave_phonemes(target=target)
+    elif mode == "wave":
+        sr, wave = rt.hear_wave_thought(n_iter=20)
+    elif text.strip() and available():
+        sr, wave = synthesize(text)
+    else:
+        return "", 0., ""
+    if not wave.size:
+        return ipa, 0., ""
+    data = wav_bytes(sr, wave, .85 if mode == "llm" else .88)
+    return ipa, wave.size / float(sr), b64encode(data).decode("ascii")
 
 
 def say_words(words: list[str]) -> dict[str, np.ndarray]:

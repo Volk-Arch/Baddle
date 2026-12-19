@@ -674,6 +674,44 @@ class SpeechTests(TestCase):
             pair(1, 0)
         self.assertEqual(read(), names[::-1])
 
+    def test_answer_plays_the_exact_act_and_manual_listen_reads_again(self):
+        import base64
+        import threading
+        from flask import Flask
+        from api.routes import chat, sensors
+        from house.runtime import Runtime
+        from speech.conversation import Talk
+        from speech.mouth import wav_bytes
+        app = Flask(__name__)
+        app.register_blueprint(chat.bp)
+        app.register_blueprint(sensors.bp)
+        rt = mock.Mock(_core=threading.RLock(), _clock=1., talk=Talk(), use_text_labels=False)
+        rt.speech_mode = "phonemes"
+        sr, wav = 22050, np.arange(1000, dtype=np.float32)
+        rt.speak_wave_phonemes.return_value = ("a", sr, wav)
+        rt.hear_wave_thought.return_value = (sr, -wav)
+        client = app.test_client()
+        with mock.patch.object(chat, "get_runtime", return_value=rt), \
+             mock.patch.object(sensors, "get_runtime", return_value=rt), \
+             mock.patch("speech.conversation.read_into_field", return_value={"episodes": [], "end": 1.}), \
+             mock.patch("speech.language.recalled_keys", return_value=["a"]), \
+             mock.patch("speech.language.recalled", return_value=[]):
+            reply = client.post("/api/chat", json={"text": "звук"}).get_json()
+            self.assertEqual(base64.b64decode(reply["audio"]), wav_bytes(sr, wav))
+            rt.speak_wave_phonemes.assert_called_once_with(target=["a"])
+            self.assertAlmostEqual(rt.talk.voice_end("baddle"), 1 + len(wav)/sr)
+            self.assertNotIn("audio", rt.talk.turns[-1])
+            rt.speech_mode = "wave"
+            act = object()
+            rt.talk.take(act)
+            Runtime._say(rt, ["звук"], act)
+            event = rt.emit.call_args.args[1]
+            self.assertEqual(base64.b64decode(event["audio"]), wav_bytes(sr, -wav))
+            rt.hear_wave_thought.assert_called_once()
+            rt.hear_wave_thought.return_value = (sr, wav)
+            self.assertEqual(client.post("/api/voice/wave_audio").data, wav_bytes(sr, wav))
+            self.assertEqual(rt.hear_wave_thought.call_count, 2)
+
     def test_voice_and_limits(self):
         with mock.patch("speech.mouth.glob.glob", return_value=["en_US-a.onnx", "ru_RU-b.onnx"]):
             with mock.patch.dict(os.environ, BADDLE_PIPER_VOICE=""):

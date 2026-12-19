@@ -275,35 +275,26 @@ class Runtime(PersistenceMixin):
             self.voice_thread.start()
 
     def _say(self, itog: list, act) -> None:
-        """Что прошёл бой → автоматический вывод по выбранному `speech_mode`:
-          • "llm":      фраза рта через LLM (`speech.language.phrase`) → текст + озвучка;
-          • "phonemes": без LLM и без текста — фонемный кристалл `MC_ph` (`speak_wave_phonemes`) → поток IPA;
-          • "wave":     сырая волна `bc.H` → обратная кохлея `M_aud` (фронт сам играет `/api/voice/wave_audio`)."""
+        """Фиксируем звучание до того, как поле продолжит движение."""
         from speech.language import phrase
-        from speech.mouth import act_s
+        from speech.mouth import render
         T = 0.0
         mode = str(self.speech_mode)
-        ipa = ""
         try:
             gist = ", ".join(itog)
-            if mode == "phonemes":
-                ipa, sr, wav = self.speak_wave_phonemes()
-                text = f"/{ipa}/" if ipa else gist
-                T = (wav.size / float(sr)) if wav.size else act_s(gist)
+            text = phrase(self.llm_gateway, gist, self.held()) if mode == "llm" and self.llm_gateway.active() else gist
+            ipa, T, audio = render(self, mode, text)
+            if mode == "phonemes" and ipa:
+                text = f"/{ipa}/"
             elif mode == "wave":
-                sr, wav = self.hear_wave_thought(n_iter=15)
                 text = f"〰 волна H(t) · {gist}" if gist else "〰 волна H(t)"
-                T = (wav.size / float(sr)) if wav.size else 0.7
-            else:
-                text = phrase(self.llm_gateway, gist, self.held()) if self.llm_gateway.active() else gist
-                T = act_s(text)
         finally:
             with self._core:
                 spoke = self.talk.said(act, self._clock + T)
         if not spoke:
             return
         self.talk.record("baddle", text, via="settled_thought")
-        self.emit("thought", {"text": text, "itog": itog, "mode": mode, "ipa": ipa})
+        self.emit("thought", {"text": text, "itog": itog, "mode": mode, "ipa": ipa, "audio": audio})
 
     def theme(self, k: int = 64) -> list:
         """О чём мысль — ЗВЕЗДА держимого (`BeliefCore.star`: держимое потоком слово весом своей роли — соседи по
@@ -512,7 +503,7 @@ class Runtime(PersistenceMixin):
     def chat(self, text: str) -> tuple[str, list[str]]:
         """→ (ответ, строки резонанса)."""
         from speech.conversation import execute
-        return execute(self, text)
+        return execute(self, text)[:2]
 
     # ── события наружу ──
 
