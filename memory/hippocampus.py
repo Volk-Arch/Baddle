@@ -50,7 +50,6 @@ class Hippocampus:
             # В общий опыт входит лишь то, чего ещё нет в подсказке.
             delta = bc._residual(cue, bc.Z[r])
             bc._bond_write_both(bc.MA[0], bc._MA_tot, cue, delta)
-            bc._mass_acc += float(delta.norm()) * bc.x_min
             count += 1
         bc._mk_bg_cache = None
         self._pending.clear()

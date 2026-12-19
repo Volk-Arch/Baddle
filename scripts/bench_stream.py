@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hearing.ear import Ear
 from hearing.stream import SoundStream
 from house.device import host_threads, torch_device
+from memory.core import TAU_S
 from memory.field import BeliefCore, GRAIN_S
 from memory.things import ThingFloor
 from vision.colliculus import Gaze
@@ -185,6 +186,58 @@ def gaze(folder, download):
             print("swap", swap, "template, first, ever, left by saccade", counts, "of", 2*(k+2), flush=True)
 
 
+def flow(folder):
+    """Один проход без границ в памяти. Файлы знает только измеритель."""
+    torch, _ = torch_device()
+    ref = [stem for stem, _ in FILES]
+    audio = [wavfile.read(folder / (stem + ".wav")) for stem in ref + CHECK]
+    sr = audio[0][0]
+    assert all(rate == sr and len(x) == 5*sr for rate, x in audio)
+    pcm = [x / 32768. for _, x in audio]
+
+    def stream(bc, signals):
+        ear = SoundStream(bc, sr)
+        return [p for block in signals for p in ear.feed(block)]
+
+    # Другое окружение и сдвиг сетки зёрен. Внутри записей время идёт вперёд.
+    test = stream(BeliefCore(2048, k_bonds=32), reversed(pcm))
+    r = torch.stack([z for z, _ in test])
+    a = r.real.new_tensor([w for _, w in test])
+    z = r.clone()
+    z[1:] -= np.exp(-GRAIN_S / TAU_S) * r[:-1]
+    z = z.sgn()
+    edges = np.rint(np.arange(len(pcm)+1)*5 / GRAIN_S).astype(int)
+    rng = np.random.default_rng(8807)
+    order = [np.arange(i, min(j, len(z))) for i, j in zip(edges[:-1], edges[1:])]
+    shuffled = [rng.permutation(ix) for ix in order]
+
+    def measure(bc, known):
+        # Фиксированные связи. Волна в i предсказывает продолжение без доступа к i+1.
+        y = torch.stack([bc._bond_read(bc._ME_tot, x) for x in z])
+        y = y / y.norm(dim=1, keepdim=True).clamp_min(1e-12) / np.sqrt(bc.n)
+
+        def score(ix):
+            w = a[ix[:-1]] * a[ix[1:]]
+            f = (z[ix[1:]].conj() * y[ix[:-1]]).real.sum(1)
+            b = (z[ix[:-1]].conj() * y[ix[1:]]).real.sum(1)
+            return (w @ (f-b)) / w.sum().clamp_min(1e-12)
+
+        results = []
+        for rows in (order, shuffled):
+            d = torch.stack([score(ix) for ix in reversed(rows)]).cpu().numpy()
+            results.append(int((d[known, None] > d[None, ~known]).sum()))
+        return results
+
+    for known in (np.arange(len(pcm)) < len(ref), np.arange(len(pcm)) >= len(ref)):
+        bc = BeliefCore(2048, k_bonds=32)
+        hear(bc, stream(bc, (x for x, keep in zip(pcm, known) if keep)))
+        before = measure(bc, known)
+        bc = BeliefCore.from_dict(bc.to_dict())
+        bc.wake_at(0, slept=8*3600)
+        print(f"flow {known.sum()} recordings, ordered and shuffled of {len(ref)*len(CHECK)}, "
+              f"awake {before}, restored after sleep {measure(bc, known)}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", type=Path, default=ROOT / "scratchpad")
@@ -226,6 +279,7 @@ def main():
             hits = np.count_nonzero(margins > 0)
             votes = np.count_nonzero(margins.mean(1) > 0)
             print(f"{part} {name}: {hits}/{margins.size}, mean per recording {votes}/{len(group)}")
+    flow(args.folder)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ def observe(bc, on, body, grains, xs, free):
     streams.update(s for r, _, _, z, _, s in on if z is not None and bc._key_at[r].startswith(_AREAS[WORD]))
     if not streams:
         return
-    senses = [a*z for z, a, _ in bc._incident]
+    senses = [a*z.sgn() for z, a, _ in bc._incident]
     senses.extend(bc.Z[r] * ((a-1)*bc.x_min) for r, a in body.items() if a > 1.)
     inside = []
     for r, _, _, z, dream, _ in on:
@@ -98,8 +98,7 @@ def close(bc, stream, floor):
         if inner is not None:
             # Та же связь, записанная навстречу адресу. Читается сопряжённым ходом.
             delta = address[:, None] * (inner / span)[bc._lat.nbr].conj()
-            bc.MK[0].add_(delta)
-            bc._MK_tot.add_(delta)
+            bc._deposit(bc.MK[0], bc._MK_tot, delta)
         bc._mk_active = True
         bc._mk_bg_cache = None
     if row not in bc._spectral:

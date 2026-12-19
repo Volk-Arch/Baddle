@@ -311,7 +311,7 @@ class PersistenceMixin:
             self.thing, self.thought = ThingFloor(self), Thought()
             self.thing.wake(data["things"])
             night = Night(self.night.week_s)
-            night.wake(data["night"])
+            night.wake(data["night"], substrate.belief_core.now().mass())
             self.night, self._pressure = night, 0.0
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
         self.data_path = source

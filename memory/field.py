@@ -62,7 +62,7 @@ class BeliefCore(Core):
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
         self._ax_buf, self._zc_buf = None, None
         self._feed_cache = self._forecast = self._pending = self._absorbed = None
-        self._mass_acc: float = 0.0
+        self._front = None
         self._rp_cache: dict = {}
         self.Z = None
         self._alloc_tensors(64)
@@ -144,9 +144,9 @@ class BeliefCore(Core):
         return k
 
     def incident(self, wave, strength: float, stream=None) -> None:
-        """Свободный вход на следующее зерно. Собственная сборка на каждый кадр не нужна."""
+        """След R на следующее зерно. Амплитуда нужна для вычитания хвоста до перехода к фазе."""
         if strength > 0:
-            self._incident.append((wave.sgn(), strength, stream))
+            self._incident.append((wave, strength, stream))
 
     def feel(self, key: str, wave, t0: float, t1: float, a: float) -> None:
         r = self._r(key) if key in self else self._alloc(str(key), wave)
@@ -168,6 +168,7 @@ class BeliefCore(Core):
         self._src, self._aff, self._last = [], [], {}
         self._forecast = self._pending = self._absorbed = None
         self._incident.clear()
+        self._front = None
         self._echoes.clear()
         self._scene.clear()
         self.H.zero_()
@@ -473,7 +474,7 @@ class BeliefCore(Core):
             "unfold": unfold,
             "spectral": {key[r]: height for r, height in self._spectral.items()},
             "born": int(self._born),
-            "mass": float(self._mass_acc),
+            "mass": self.now().mass(),
             "new": sorted(k for k in self._new if k in self._row),
             "episodes": [[np.round(ep.phases, 6).tolist(), ep.place, ep.age] for ep in self.episodes],
             # Сырые комплексные массивы 10D кристалла — упаковщик `.baddle` кладёт их прямо в бинарные `.npy`!
@@ -530,7 +531,6 @@ class BeliefCore(Core):
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
         inst.link = {str(k): (str(lead), float(e)) for k, lead, e in d["links"]}
         inst._born = int(d["born"])
-        inst._mass_acc = float(d["mass"])
         inst._new = {str(k) for k in d["new"]}
         inst.episodes = [ViewEpisode(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
                          for ph, at, age in d["episodes"]]

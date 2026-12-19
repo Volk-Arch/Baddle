@@ -249,6 +249,13 @@ class StreamTests(TestCase):
             if z is not None:
                 torch.testing.assert_close(z, y, atol=1e-5, rtol=1e-4)
                 np.testing.assert_array_equal(wav, audio)
+        other = BeliefCore(self.bc.n, k_bonds=16)
+        for bc, signal in ((self.bc, grains), (other, parts)):
+            for wave, level in signal:
+                bc.incident(wave, level)
+                bc.live_to(bc.lived_to + GRAIN_S)
+        self.assertGreater(float(self.bc.ME.norm()), 0.)
+        self.assertLess(float((self.bc.ME - other.ME).norm()), 1e-4 * float(self.bc.ME.norm()))
         _, silence = SoundStream(self.bc).listen(np.zeros(sr), final=True)
         self.assertFalse(any(z is not None for _, z, _ in silence))
 
@@ -350,6 +357,61 @@ class StreamTests(TestCase):
         self.assertFalse(b.interfere(v).any())
         self.assertFalse(b.interfere(u).any())
 
+    def test_order_without_rows_or_boundaries(self):
+        from memory.core import TAU_S
+        torch, _ = torch_device()
+        z, y = [self.bc._z(p) for p in np.random.default_rng(52).uniform(0, 2*np.pi, (2, self.bc.n))]
+        keep = np.exp(-GRAIN_S / TAU_S)
+
+        def run(x, target, gap=False):
+            bc = BeliefCore(self.bc.n, k_bonds=16)
+            bc.incident(x, 1.)
+            bc.live_to(GRAIN_S)
+            self.assertEqual(bc.now().mass(), 0.)
+            if gap:
+                bc.live_to(2*GRAIN_S)
+            bc.incident(target + keep*x, 1.)
+            bc.live_to(bc.lived_to + GRAIN_S)
+            self.assertEqual(bc._m, 0)
+            return bc
+
+        bc = run(z, y)
+        self.assertGreater(float((y.conj() @ bc._bond_read(bc._ME_tot, z)).real), 0.)
+        torch.testing.assert_close(bc._ME_tot, -run(y, z)._ME_tot)
+        torch.testing.assert_close(run(z, z)._ME_tot, bc.ME[0]*0)
+        self.assertEqual(run(z, y, gap=True).now().mass(), 0.)
+        old = bc.ME.clone()
+        bc.wake_at(0)
+        bc.incident(z, 1.)
+        bc.live_to(GRAIN_S)
+        torch.testing.assert_close(bc.ME, old)
+
+    def test_fast_noise_and_sleep_on_the_same_bonds(self):
+        from memory.night import Night
+        torch, _ = torch_device()
+        bc = self.bc
+        for _ in range(24):
+            bc._deposit(bc.ME[0], bc._ME_tot, torch.ones_like(bc._ME_tot))
+
+        def sensitivity():
+            before = bc._ME_tot.clone()
+            bc._deposit(bc.ME[0], bc._ME_tot, torch.ones_like(before))
+            return float((bc._ME_tot - before).real.mean())
+
+        self.assertLess(sensitivity(), .5)
+        mass = bc.now().mass()
+        bc = BeliefCore.from_dict(bc.to_dict())
+        bc.wake_at(0, slept=8*3600)
+        self.assertGreater(bc.now().mass(), .95*mass)
+        self.assertGreater(sensitivity(), .95)
+        torch.testing.assert_close(bc._ME_tot, bc._water(bc.ME))
+        clock = Night(0)
+        clock.wake({"mass_waking": 1234}, bc.now().mass())
+        self.assertEqual(clock.pressure(bc.now().mass()), 0.)
+        saved = clock.to_dict()
+        clock.wake(saved, 0.)
+        self.assertEqual(clock.mass_waking, bc.now().mass())
+
     def test_simultaneous_waves_see_the_same_field(self):
         torch, _ = torch_device()
         a, b = np.random.default_rng(24).uniform(0, 2*np.pi, (2, self.bc.n))
@@ -361,7 +423,7 @@ class StreamTests(TestCase):
                     bc.incident(wave, strength)
                 bc.live_to(bc.lived_to + GRAIN_S)
         self.assertGreater(float(other.H.norm()), 0)
-        for name in ("H", "_MA_tot", "_forecast", "_pending"):
+        for name in ("H", "_MA_tot", "_ME_tot", "_forecast", "_pending"):
             torch.testing.assert_close(getattr(self.bc, name), getattr(other, name))
 
     def test_hearing_can_recall_without_word_rows(self):

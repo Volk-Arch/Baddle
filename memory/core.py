@@ -59,20 +59,29 @@ class Core:
         u = self._lat.hop(src_wave)
         M_layer.add_(u[self._lat.nbr].conj() * dst_wave[:, None])
 
+    @staticmethod
+    def _noise(bonds):
+        """Дисперсия реальной проекции отклика на k независимых фазах."""
+        return bonds.norm().square() / (2 * bonds.numel() * bonds.shape[1])
+
+    def _deposit(self, M0, M_tot, delta):
+        """Быстрый слой ограничивает приём. Глубокий след остаётся доступен чтению."""
+        change = delta / (1 + self._noise(M0))
+        M0.add_(change)
+        M_tot.add_(change)
+
     def _bond_write_both(self, M0, M_tot, src_wave, dst_wave) -> None:
         """Однопроходная запись в M[0] и M_tot с одним hop() и одним outer-произведением (×2 быстрее на 32K×96!)."""
         u = self._lat.hop(src_wave)
         delta = u[self._lat.nbr].conj() * dst_wave[:, None]
-        M0.add_(delta)
-        M_tot.add_(delta)
+        self._deposit(M0, M_tot, delta)
 
     def _bond_write_sym_both(self, M0, M_tot, a_wave, b_wave) -> None:
         """Симметричная запись A→B и B→A в MA[0] и _MA_tot (2 hop() вместо 4)."""
         ua = self._lat.hop(a_wave)
         ub = self._lat.hop(b_wave)
         delta = ua[self._lat.nbr].conj() * b_wave[:, None] + ub[self._lat.nbr].conj() * a_wave[:, None]
-        M0.add_(delta)
-        M_tot.add_(delta)
+        self._deposit(M0, M_tot, delta)
 
     def _row_phase(self, r: int):
         """Уникальная ортогональная фазовая метка сборки по её постоянному ключу `key` (не по индексу слота `r`!),
@@ -1404,7 +1413,6 @@ class Core:
                     c_idx = c_mask.nonzero().flatten()
                     w_ctx = (self.ctx[c_idx].to(self.Z.dtype)[:, None] * self.Z[c_idx]).sum(dim=0)
                     self._bond_write_both(self.ME[0], self._ME_tot, w_ctx, self.Z[r_j] * al)
-                    self._mass_acc += float(self.ctx[c_idx].sum()) * al
 
         # L7: следы контекста и членства
         closed = torch.zeros(m, dtype=torch.float32, device=dev)
@@ -1518,11 +1526,27 @@ class Core:
                     self.Z[h_idx[moved]] = z[moved]
                     self._restructure()
 
+    def _turn(self, waves, strength):
+        """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
+        prev = self._front
+        # В R уха ещё звучит старый фронт. Снимаем его до перехода к фазе.
+        raw = sum(z for z, _, _ in self._incident)
+        fresh = raw if prev is None else raw - np.exp(-GRAIN_S / TAU_S) * prev[0]
+        now = fresh.sgn() * sum(a for _, a, _ in self._incident)
+        z = (now + sum(a * x for x, a in waves[len(self._incident):])).sgn()
+        u = self._lat.hop(z).conj()
+        a = sum(w*w for _, w in waves) / strength
+        self._front = raw, z, u, a
+        if prev is not None:
+            _, old, v, b = prev
+            turn = v[self._lat.nbr] * z[:, None] - u[self._lat.nbr] * old[:, None]
+            self._deposit(self.ME[0], self._ME_tot, turn * (a * b * GRAIN_S / TAU_S))
+
     def _together(self, on, body, grains):
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
         held = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
-        sound = [(z, a) for z, a, _ in self._incident]
+        sound = [(z.sgn(), a) for z, a, _ in self._incident]
         waves = sound + [(z, 1.0) for z in held.values()]
         # Совпали два независимых входа. Удерживаем их носители, пока связь созревает.
         sensory = {r for r, _, _, z, dream, _ in on if z is not None and not dream and r in held}
@@ -1549,20 +1573,25 @@ class Core:
                 overlap = (q.conj() @ self.H).real / self.n
                 drive = drive + q * (a - overlap.clamp_min(0)).clamp_min(0)
             self.H.add_(drive)
+            self._turn(waves, strength)
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
         # энергии входа, которую вернувшаяся волна сняла с общего остатка.
         prediction = sum(predictions)
         r, _, e = self.counterwave(total, prediction)
         released = ((r - e).conj() @ (r + e)).real.clamp_min(0)
         forecast = prediction * (released.sqrt() / total.norm().clamp_min(1e-12))
+        # Все встречные токи зерна видят одну подвижность быстрого слоя.
+        delta = None
         for (z, a), y in zip(waves, prior):
             rest = strength - a
             if not external or rest <= 0:
                 continue
             step = -np.expm1(-grains * GRAIN_S * a * rest / (strength * TAU_S))
             error = (total - a * z) / rest - y
-            self._bond_write_both(self.MA[0], self._MA_tot, z, error * step)
-            self._mass_acc += float(step)
+            current = self._lat.hop(z)[self._lat.nbr].conj() * (error * step)[:, None]
+            delta = current if delta is None else delta + current
+        if delta is not None:
+            self._deposit(self.MA[0], self._MA_tot, delta)
         return forecast
 
     # ── жизнь зёрнами ──
@@ -1624,6 +1653,8 @@ class Core:
                     self._absorbed.mul_(keep)
             if self._incident:
                 self._forecast = self._together(on, body, 1)
+            else:
+                self._front = None
             for k in range(self._k, k_next):
                 if m > 0:
                     code = self._step_grain(k, ci, Zs, Gi, free, aff, new, k == k_seg, expl, pressure)
@@ -1701,9 +1732,7 @@ class Core:
         self._MK_tot = self._water(self.MK)
         self._mk_active = bool((self._MK_tot.abs() > 0).any())
         self._mk_bg_cache = None
-        # Масса стареет тем же полным законом сохранения воды на лестнице (а не только 1-го сосуда phi[0,0]!),
-        # чтобы после сна масса пробуждения отражала полную накопленную воду и не вызывала ложный авто-сон на первом предложении!
+        # Вес места затухает вместе с суммой уровней.
         C = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=phi.device)
         keep_water = float((C @ phi[:, 0]).clamp(0.0, 1.0))
         self.place_wt.mul_(keep_water)
-        self._mass_acc *= keep_water
