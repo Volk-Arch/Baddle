@@ -21,8 +21,9 @@ class OrderTests(TestCase):
         a = p / [TAU**.5, 1] - TAU * b
         np.testing.assert_allclose([a, b], np.rint([a, b]), atol=1e-12)
 
-    def test_two_internal_meetings_have_a_common_future_in_silence(self):
-        from memory.crystal import TAU, cut, causal_layers, proper_ticks, confluence, later
+    @staticmethod
+    def full_order():
+        from memory.crystal import cut, causal_layers, proper_ticks
         torch, dev = torch_device()
         # Полный порядок 3+1. Для достижимости достаточно одной точки на проекцию.
         p = np.unique(cut(2048)[0][:, :4], axis=0)
@@ -33,6 +34,45 @@ class OrderTests(TestCase):
             return tuple(tuple(torch.as_tensor(v[mask & (depth == d)], device=dev) for v in (src, dst))
                          for d in np.unique(depth))
 
+        return p, layers(direct), layers(np.ones_like(direct))
+
+    def test_same_pairs_different_joint_histories(self):
+        from itertools import product
+        from memory.crystal import meeting_trace, continuations, later
+        torch, dev = torch_device()
+        p, links, _ = self.full_order()
+        boundary = ~later(torch.ones(len(p), dtype=torch.bool, device=dev), links)
+        roots = boundary.nonzero().flatten()
+        indices = np.random.default_rng(8807).choice(len(roots), 7, replace=False)
+        inputs = torch.arange(len(p), device=dev) == roots[indices, None]
+        # При обеих чётностях каждая пара входов встречается ровно один раз.
+        # Меняется только их совместность. В след не входят даже места самих входов.
+        histories = [[], []]
+        for i, j, k in product(range(2), repeat=3):
+            active = inputs[i] | inputs[2+j] | inputs[4+k]
+            histories[i ^ j ^ k].append(meeting_trace(active, links))
+        for parity, rows in enumerate(histories):
+            history = torch.stack(rows)
+            self.assertFalse(history[:, boundary].any())
+            for ix, (i, j) in enumerate(product(range(2), repeat=2)):
+                cue = inputs[i] | inputs[2+j]
+                possible = continuations(cue, history, links) & boundary
+                torch.testing.assert_close(possible, inputs[4+(i ^ j ^ parity)])
+                left = torch.cat((history[:ix], history[ix+1:]))
+                self.assertFalse((continuations(cue, left, links) & boundary).any())
+            self.assertFalse((continuations(inputs[6] | inputs[2], history, links) & boundary).any())
+
+        # При накоплении противоположных историй обе ветви остаются возможны.
+        cue = inputs[0] | inputs[2]
+        both = torch.stack(histories[0] + histories[1])
+        for trace in (both, both.flip(0)):
+            torch.testing.assert_close(continuations(cue, trace, links) & boundary, inputs[4] | inputs[5])
+        self.assertFalse(continuations(cue, both[:0], links).any())
+
+    def test_two_internal_meetings_have_a_common_future_in_silence(self):
+        from memory.crystal import TAU, confluence, later
+        torch, dev = torch_device()
+        p, links, full = self.full_order()
         # Четыре несравнимых начала, два места встречи и их общий потомок.
         t = TAU**.5
         sample = [[-t, -TAU, 0, 0], [-t, 0, -TAU, 0], [-t, -1, 0, -1], [-t, 0, -1, -1],
@@ -40,7 +80,6 @@ class OrderTests(TestCase):
         ix = np.linalg.norm(p[:, None] - sample, axis=-1).argmin(0)
         np.testing.assert_allclose(p[ix], sample)
         seeds = torch.arange(len(p), device=dev) == torch.as_tensor(ix[:4, None], device=dev)
-        links = layers(direct)
         count, gain = confluence(seeds.any(0), links)
         self.assertEqual(count[ix].tolist(), [1, 1, 1, 1, 2, 2, 4])
         self.assertEqual(gain[ix].tolist(), [1, 1, 1, 1, 1, 1, 2])
@@ -54,7 +93,7 @@ class OrderTests(TestCase):
             self.assertEqual(wave[:, ix[-3:]].sum(0).tolist(), expected)
 
         # Замыкание порядка и повторное чтение занятой области не добавляют событий.
-        torch.testing.assert_close(confluence(count > 0, layers(np.ones_like(direct))), (count, gain))
+        torch.testing.assert_close(confluence(count > 0, full), (count, gain))
         self.assertEqual(int(confluence(seeds[:2].any(0), links)[1][ix[-1]]), 0)
 
         def first(region):

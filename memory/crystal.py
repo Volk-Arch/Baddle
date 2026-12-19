@@ -145,6 +145,36 @@ def confluence(active, layers):
     return count, count - _past_max(count, layers)
 
 
+def meeting_trace(active, layers):
+    """След одного среза. Храним высоту только там, где впервые сошлись несколько начал."""
+    count, gain = confluence(active, layers)
+    return (count - 1).masked_fill(gain == 0, 0)
+
+
+def continuations(cue, history, layers):
+    """Чем можно дополнить антицепь cue на одно начало? Строка истории — один след встреч."""
+    layers = tuple(layers)
+    back = tuple((j, i) for i, j in reversed(layers))
+    count, _ = confluence(cue, layers)
+    visible = count > 0
+    if history.ndim not in (1, 2) or history.shape[-1] != cue.numel():
+        raise ValueError("Для каждого следа нужна высота на каждом узле")
+    traces = history.reshape(-1, cue.numel())
+    # В будущем подсказки одно дополнительное начало даёт 0 или 1 сверх её вклада.
+    # За его пределами одиночная ветвь не создаёт встреч.
+    missing = traces.maximum(_past_max(traces, layers)) - (count - 1).clamp_min(0)
+    needs = missing == 1
+    fits = ((missing == 0) | (needs & visible)).all(-1)
+    allowed = cue.new_zeros(cue.shape)
+    for need in needs[fits & needs.any(-1)]:
+        # Общее прошлое всех недостающих точек задают минимальные из них.
+        first = need & ~later(need, layers)
+        seen, _ = confluence(first, back)
+        # Уже объяснённые точки не должны получить ещё один вклад.
+        allowed |= (seen == first.sum()) & ~later(cue | (visible & ~need), back)
+    return allowed & ~visible
+
+
 def proper_ticks(points, src, dst):
     """Счёт Commit_Labs в 3+1. Единица — интервал без промежуточных событий."""
     # Разные тонкие координаты могут дать одну проекцию. Сохраняем кратность событий.
