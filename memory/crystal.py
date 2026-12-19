@@ -109,6 +109,42 @@ def causal_layers(points, neighbors):
     return src, dst, depth[dst]
 
 
+def _past_max(values, layers):
+    """Максимум по строгому прошлому. Рёбра сгруппированы по глубине назначения."""
+    reached = values.new_zeros(values.shape)
+    for i, j in layers:
+        incoming = values.index_select(-1, i).maximum(reached.index_select(-1, i))
+        reached.scatter_reduce_(-1, j.expand_as(incoming), incoming, 'amax')
+    return reached
+
+
+def later(active, layers):
+    """Строгое будущее булевой маски. Повторный путь ничего не добавляет."""
+    # На CUDA детерминированный максимум поддерживает byte, включая повторные индексы.
+    return _past_max(active.byte(), layers).bool()
+
+
+def confluence(active, layers):
+    """Число начал в прошлом (включая точку) и прирост к максимуму по родителям.
+
+    Начала — минимальные точки занятой области. Прирост показывает, сколько
+    уровней счёта впервые достигнуто здесь.
+    """
+    from house.device import torch_device
+    torch, _ = torch_device()
+    if active.ndim != 1 or active.dtype != torch.bool:
+        raise ValueError("Ожидается одна булева маска событий")
+    layers = tuple(layers)
+    starts = (active & ~later(active, layers)).nonzero().flatten()
+    sites = torch.arange(len(active), device=active.device)
+    count = torch.zeros_like(sites)
+    # Каждый конус учитывается один раз, без хранения матрицы достижимости.
+    for batch in starts.split(32):
+        seeds = sites == batch[:, None]
+        count += (seeds | later(seeds, layers)).sum(0)
+    return count, count - _past_max(count, layers)
+
+
 def proper_ticks(points, src, dst):
     """Счёт Commit_Labs в 3+1. Единица — интервал без промежуточных событий."""
     # Разные тонкие координаты могут дать одну проекцию. Сохраняем кратность событий.
@@ -273,8 +309,10 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         signal = torch.stack(history, dim=-2).flatten(-2).index_select(-1, read)
         return torch.zeros_like(history[0]).index_add_(-1, write, signal * w)
 
+    layers = tuple(zip(past.split(sizes), future.split(sizes)))
+
     def layers_for(taps):
-        return tuple(zip(past.split(sizes), future.split(sizes), taps.split(sizes)))
+        return tuple((i, j, w) for (i, j), w in zip(layers, taps.split(sizes)))
 
     dc = layers_for(weight)
 
@@ -335,5 +373,5 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
         n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=propagate_order,
-        delays=delays, arrive=arrive, ticks=ticks)
+        delays=delays, arrive=arrive, ticks=ticks, layers=layers)
     return hit

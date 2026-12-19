@@ -21,6 +21,51 @@ class OrderTests(TestCase):
         a = p / [TAU**.5, 1] - TAU * b
         np.testing.assert_allclose([a, b], np.rint([a, b]), atol=1e-12)
 
+    def test_two_internal_meetings_have_a_common_future_in_silence(self):
+        from memory.crystal import TAU, cut, causal_layers, proper_ticks, confluence, later
+        torch, dev = torch_device()
+        # Полный порядок 3+1. Для достижимости достаточно одной точки на проекцию.
+        p = np.unique(cut(2048)[0][:, :4], axis=0)
+        src, dst, depth = causal_layers(p, np.broadcast_to(np.arange(len(p)), (len(p), len(p))))
+        direct = proper_ticks(p, src, dst) == 1
+
+        def layers(mask):
+            return tuple(tuple(torch.as_tensor(v[mask & (depth == d)], device=dev) for v in (src, dst))
+                         for d in np.unique(depth))
+
+        # Четыре несравнимых начала, два места встречи и их общий потомок.
+        t = TAU**.5
+        sample = [[-t, -TAU, 0, 0], [-t, 0, -TAU, 0], [-t, -1, 0, -1], [-t, 0, -1, -1],
+                  [0, -1, -1, 0], [0, -1, -1, -1], [t, -1, -1, 0]]
+        ix = np.linalg.norm(p[:, None] - sample, axis=-1).argmin(0)
+        np.testing.assert_allclose(p[ix], sample)
+        seeds = torch.arange(len(p), device=dev) == torch.as_tensor(ix[:4, None], device=dev)
+        links = layers(direct)
+        count, gain = confluence(seeds.any(0), links)
+        self.assertEqual(count[ix].tolist(), [1, 1, 1, 1, 2, 2, 4])
+        self.assertEqual(gain[ix].tolist(), [1, 1, 1, 1, 1, 1, 2])
+        # Только фронт предыдущего такта, без повторной подачи начал.
+        wave = seeds
+        for expected in ([2, 2, 0], [0, 0, 4]):
+            arrival = torch.zeros_like(wave, dtype=torch.long)
+            for i, j in links:
+                arrival.index_add_(1, j, wave[:, i].long())
+            wave = arrival.bool()
+            self.assertEqual(wave[:, ix[-3:]].sum(0).tolist(), expected)
+
+        # Замыкание порядка и повторное чтение занятой области не добавляют событий.
+        torch.testing.assert_close(confluence(count > 0, layers(np.ones_like(direct))), (count, gain))
+        self.assertEqual(int(confluence(seeds[:2].any(0), links)[1][ix[-1]]), 0)
+
+        def first(region):
+            return region & ~later(region, links)
+
+        a, b, c, d = seeds | later(seeds, links)
+        left, right = first(a & b), first(c & d)
+        both = (left | later(left, links)) & (right | later(right, links))
+        torch.testing.assert_close(both, count == 4)
+        self.assertTrue(first(both)[ix[-1]])
+
     def test_reciprocity_requires_two_independent_probes(self):
         from memory.crystal import encounters
         # Общая волна в обоих потоках сохраняется даже при разрыве обеих связей.
@@ -159,6 +204,23 @@ class StreamTests(TestCase):
                 np.testing.assert_array_equal(wav, audio)
         _, silence = SoundStream(self.bc).listen(np.zeros(sr), final=True)
         self.assertFalse(any(z is not None for _, z, _ in silence))
+
+    def test_a_split_history_does_not_meet_itself(self):
+        from memory.crystal import confluence, later
+        torch, dev = torch_device()
+        lat = self.bc._lat
+        initial = torch.zeros(lat.n, dtype=torch.bool, device=dev)
+        self.assertFalse(confluence(initial, lat.layers)[0].any())
+        # Находим развилку со слиянием в самой локальной сети.
+        roots = torch.where((torch.bincount(lat.past, minlength=lat.n) > 0)
+                            & (torch.bincount(lat.future, minlength=lat.n) == 0))[0]
+        sparks = torch.arange(lat.n, device=dev) == roots[:, None]
+        area = sparks | later(sparks, lat.layers)
+        incoming = torch.zeros_like(area, dtype=torch.long).index_add_(1, lat.future, area[:, lat.past].long())
+        i = (incoming > 1).any(1).nonzero()[0, 0]
+        count, gain = confluence(area[i], lat.layers)
+        torch.testing.assert_close(count, area[i].long())
+        torch.testing.assert_close(gain, sparks[i].long())
 
     def test_a_meeting_can_be_a_parent_until_paths_end(self):
         from itertools import product
