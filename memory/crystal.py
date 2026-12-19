@@ -418,7 +418,11 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         frames = torch.stack(history, dim=-2)
         return cached(arrival, frames) if frames.ndim == 2 else arrival(frames)
 
-    def front(wave):
+    def front(wave, adjoint=False):
+        """Один слой порядка A или A† на тех же локальных рёбрах и проекциях."""
+        if adjoint:
+            back = send * cone.step(wave * receive, adjoint=True)
+            return back.index_add_(-1, past, wave.index_select(-1, future) * weight)
         return direct(wave).index_add_(-1, future, wave.index_select(-1, past) * weight)
 
     # На развилках прихода и выхода проекции нужны два временных буфера.
@@ -501,11 +505,14 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
             return propagate_order(wave, adjoint, rate=rate)
         return cached(propagate_order, wave, adjoint)
 
+    def gather(x):
+        return (x[..., nbr] * w_hop).sum(dim=-1)
+
     def hop(x):
-        y = (x[..., nbr] * w_hop).sum(dim=-1)
+        y = gather(x)
         return y / y.abs().clamp_min(1e-6)
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
-        n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, reverse=reverse, step=step, hop=hop, past=past, future=future, front=front, order=order_response,
+        n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, reverse=reverse, step=step, gather=gather, hop=hop, past=past, future=future, front=front, order=order_response,
         delays=delays, arrive=arrive, ticks=ticks, layers=cone)
     return hit

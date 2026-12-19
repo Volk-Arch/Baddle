@@ -90,6 +90,20 @@ class Core:
         out.index_add_(-1, lat.future, lat.order(wave)[..., lat.past] * self.MP)
         return out
 
+    def free_current(self, wave):
+        """Мгновенный ток замкнутого поля при фиксированной памяти, в единицах ω.
+
+        Для порядка берём разность ходов, для совместности — сумму с поворотом
+        на четверть периода. Тогда K† = −K и Re⟨H, KH⟩ = 0 для любого H.
+        """
+        lat = self._lat
+        bonds = self._ME_tot - 1j * self._MA_tot
+        # До выделения фазы hop линеен. На пути назад нужен и сопряжённый сбор.
+        forward = lat.front(wave) + self._read_hop(bonds, lat.gather(wave))
+        back = self._bond_read_back(bonds, wave)
+        reverse = lat.front(wave, adjoint=True) + self._scatter_bonds(lat.w_hop * back[:, None])
+        return (forward - reverse) * .5
+
     def _bond_read(self, M_layer, src_wave):
         """Чтение волны-отклика из кристаллических связей `M_layer (n, k)` по подсказке `src_wave (n,)`."""
         return self._read_hop(M_layer, self._lat.hop(src_wave))

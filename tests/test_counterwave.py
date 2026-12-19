@@ -24,6 +24,17 @@ class SurfaceTests(TestCase):
         self.assertEqual(float(left(x, x, 0*seen)), 1.)
 
 
+def evolve(bc, wave, step, count):
+    # exp(step K) до пятого порядка для малых шагов теста, без подкачки и нормировки.
+    for _ in range(count):
+        term = result = wave
+        for j in range(1, 6):
+            term = bc.free_current(term) * (step / j)
+            result = result + term
+        wave = result
+    return wave
+
+
 class CounterwaveTests(TestCase):
     def setUp(self):
         bc = self.bc = BeliefCore(512, k_bonds=16)
@@ -39,6 +50,32 @@ class CounterwaveTests(TestCase):
                 bc.input(WORD, self.ph[i+1], t, t+.24)
                 bc.live_to(t+.24)
         bc.wake_at(0)
+
+    def test_free_current_is_skew_adjoint_with_lived_bonds(self):
+        torch, _ = torch_device()
+        bc = self.bc
+        x, y, a, b = self.z[:4]
+        bc._bond_write(bc._ME_tot, a, x + 1j*y)
+        bc._bond_write(bc._MA_tot, y, b)
+        k = bc.free_current
+        torch.testing.assert_close(x.conj() @ k(y) / bc.n, -k(x).conj() @ y / bc.n)
+        torch.testing.assert_close(k(1j*x + y), 1j*k(x) + k(y))
+        torch.testing.assert_close(evolve(bc, evolve(bc, x, .09, 8), -.09, 8), x)
+
+    def test_empty_crystal_returns_a_mode_after_one_period(self):
+        torch, _ = torch_device()
+        bc = self.bc
+        # Степенной метод только для подготовки начальной моды.
+        x = torch.ones_like(bc.H, dtype=torch.complex128)
+        for _ in range(128):
+            x = bc.free_current(x)
+            x = x / x.norm()
+        speed = bc.free_current(x).norm().item()
+        self.assertGreater(speed, 0.)
+        y = x
+        for sign in (-1, 1):
+            y = evolve(bc, y, np.pi / (32 * speed), 32)
+            torch.testing.assert_close(y, sign * x, atol=2e-7, rtol=1e-6)
 
     def test_goal_needs_a_return_path_even_with_a_weak_shortcut(self):
         torch, _ = torch_device()
@@ -336,6 +373,19 @@ def compare(state, cue, b, c, bridge):
 
 
 class RelayTests(TestCase):
+    def test_free_wave_follows_rewired_bridge_without_active_rows(self):
+        torch, _ = torch_device()
+        for route in (0, 1):
+            state, a, b, c, _ = train(19, route)
+            bc = BeliefCore.from_dict(state)
+            for i in (0, 1):
+                wave = bc._z(a[i])
+                for pair, target in ((b, i), (c, i ^ route)):
+                    wave = evolve(bc, wave, bc._lat.omega * GRAIN_S, PULSE)
+                    torch.testing.assert_close(wave.norm(), bc._z(a[i]).norm())
+                    response = (torch.stack([bc._z(p) for p in pair]).conj() @ wave).abs()
+                    self.assertGreater(response[target].item(), response[1-target].item())
+
     def test_confirmation_releases_bridge_and_exposes_next_prediction(self):
         state, a, b, c, _ = train(19, route=1)
         t = PULSE * GRAIN_S
