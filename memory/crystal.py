@@ -504,11 +504,17 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         io.wave.copy_(x)
         return replay(io).clone()
 
-    def step(x, backward: bool = False, *, area=None):
+    def step(x, backward: bool = False, *, area=None, blocked=None):
+        if area is None and blocked is None:
+            return cached(propagate, x, backward)
+        weights = h_val_t
+        if blocked is not None:
+            # В контрольной пробе размыкаем оба конца пути, сохраняя общую решётку.
+            weights = weights.masked_fill(blocked[:, None] | blocked[h_idx_t], 0)
         if area is not None:
             # A_ji = −A_ij. Сопряжённые фазы сохраняют эрмитовость и модуль рёбер.
-            return propagate(x, backward, h_val_t * (1 + 1j * area) * (1 + area.square()).rsqrt())
-        return cached(propagate, x, backward)
+            weights = weights * (1 + 1j * area) * (1 + area.square()).rsqrt()
+        return propagate(x, backward, weights)
 
     def order_response(wave, adjoint=False, *, rate=0.0):
         # В MP повторяются одиночный вход и полная пачка excite. Не кэшируем произвольные формы.

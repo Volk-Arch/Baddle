@@ -597,6 +597,18 @@ class Core:
                 self._rp_cache[k] = torch.exp(1j * TWO_PI * torch.rand(self.n, generator=gen, device=dev)).to(torch.complex64)
         return self._rp_cache[key_p], self._rp_cache[key_m]
 
+    def motor_read(self, channels, cue=None):
+        """Тяга MM от поля без пробы, подкрепления и записи следа действия."""
+        if self.MM is None:
+            return {str(ch): 0. for ch in channels}
+        y = self._bond_read(self.MM, self._cue(self.H if cue is None else cue))
+        scale = 2.5 / (self.n * max(1., float(y.norm()) * self.x_min))
+        pulls = {}
+        for channel in channels:
+            pos, neg = self._motor_port(str(channel))
+            pulls[str(channel)] = float(np.tanh(float(((pos - neg).conj() @ y).real) * scale))
+        return pulls
+
     def motor_step(self, channels: list[str], cue=None, reward: float = 0.0, explore: float = 0.25) -> dict[str, float]:
         """Один шаг замкнутой 10D моторной петли (`Сенсорная волна H(t) → Действие → Боль/Награда → Пластичность MM`):
           1. Если пришёл сигнал 3-факторного подкрепления `reward ∈ [-1, 1]` (успех > 0, боль/ошибка < 0),
@@ -628,25 +640,13 @@ class Core:
             return {str(ch): 0.0 for ch in channels}
         src_u = src * (float(np.sqrt(self.n)) / src_nrm)
 
-        # 3) Читаем моторную волну `y = MM(src_u)` одним проходом 10D кристалла
-        y = self._bond_read(self.MM, src_u) if self.MM is not None else torch.zeros(self.n, dtype=torch.complex64, device=dev)
-        y_nrm = float(torch.linalg.vector_norm(y))
-        scale = 1.0 / max(1.0, y_nrm / float(np.sqrt(self.n)))
-
-        # 4) Извлекаем тягу каждого произвольного канала + адаптивный лепет;
-        #    в след пригодности `_EM` кладём ПРОБНУЮ добавку (REINFORCE / Williams 1992 — градиент политики прямо на волне!)
-        pulls: dict[str, float] = {}
+        pulls = self.motor_read(channels, src_u)
         elig_wave = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         noise_sigma = float(explore) * self._motor_last_err
         for ch in channels:
             ch_s = str(ch)
             zp, zm = self._motor_port(ch_s)
-            if self.MM is not None:
-                sp = float(torch.real(zp.conj() @ y).item()) / float(self.n)
-                sm = float(torch.real(zm.conj() @ y).item()) / float(self.n)
-                base = float(np.tanh(2.5 * (sp - sm) * scale))
-            else:
-                base = 0.0
+            base = pulls[ch_s]
             trial = float(self._motor_rng.normal(0.0, noise_sigma)) if noise_sigma > 1e-6 else 0.0
             cmd = float(np.clip(base + trial, -1.0, 1.0))
             pulls[ch_s] = cmd

@@ -407,6 +407,34 @@ class StreamTests(TestCase):
         np.testing.assert_array_equal(roots[peaks], peaks)
         np.testing.assert_array_equal(regions(lat, near[perm], energy[perm]), roots)
 
+    def test_cut_is_reversible_and_does_not_change_shared_geometry(self):
+        torch, _ = torch_device()
+        bc = self.bc
+        lat = bc._lat
+        wave = bc._z(np.arange(lat.n))
+        active = lat.step(wave)
+        blocked = torch.zeros_like(wave.real, dtype=torch.bool)
+        blocked[bc.medium.sites[0]] = True
+        split = lat.step(wave, blocked=blocked)
+        self.assertGreater(float((active - split).norm()), 0)
+        torch.testing.assert_close(split[blocked], wave[blocked])
+        torch.testing.assert_close(lat.step(split, backward=True, blocked=blocked), wave)
+        torch.testing.assert_close(lat.step(wave), active)
+
+    def test_motor_read_observes_without_teaching_or_exploration(self):
+        bc = self.bc
+        channels = ["руль", "газ"]
+        bc.H.copy_(bc._z(np.arange(bc.n)))
+        bc.motor_step(channels)
+        bc.motor_step(channels, reward=1.)
+        predicted = bc.motor_read(channels)
+        self.assertTrue(any(predicted.values()))
+        self.assertIsNone(bc._EM)
+        self.assertEqual(predicted, bc.motor_step(channels, explore=0.))
+        before = bc._EM.clone()
+        bc.motor_read(channels, cue=bc.H.conj())
+        self.assertTrue(before.equal(bc._EM))
+
     def test_contact_readout_recovers_each_driven_view(self):
         bc = self.bc
         phases = np.random.default_rng(13).uniform(0, 2*np.pi, (8, bc.n))

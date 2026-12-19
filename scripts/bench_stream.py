@@ -138,7 +138,7 @@ def order_probe(lat, sites, seeds, *, pause=0, random_phase=False):
     return np.mean(scores, axis=0)
 
 
-def replay_pairs(lat, sites, x, pause=32):
+def replay_pairs(lat, sites, x, pause=32, *, repeats=1):
     """Одни входы, два сочетания. После сброса поля для чтения остаётся только геометрия."""
     from memory.crystal import Resonator
     torch, dev = torch_device()
@@ -163,11 +163,12 @@ def replay_pairs(lat, sites, x, pause=32):
     def live(eyes, ears):
         medium = Resonator(lat, sites)
         drive = torch.stack((view[eyes], sound[ears], body), dim=2)
-        for episode in drive:
-            for frame in episode:
-                medium.step(frame)
-            for _ in range(pause):
-                medium.step()
+        for _ in range(repeats):
+            for episode in drive:
+                for frame in episode:
+                    medium.step(frame)
+                for _ in range(pause):
+                    medium.step()
         return read(0, view, medium.area)
 
     audio = read(1, sound)
@@ -206,6 +207,59 @@ def regional_response(lat, sites, x, area=None, ticks=100):
         energy = energy + h.abs().square().sum(0)
     energy = energy / energy.sum(1, keepdim=True).clamp_min(1e-12)
     return energy.cpu().numpy()
+
+
+def path_outputs(folder, lat, sites, x, roots, early):
+    """Первые четыре эпизода выбирают участки. Остальные проверяют передачу при размыкании."""
+    from hearing.cortex import AuditoryCortex
+    from vision.imagery import VisualCortex
+    torch, dev = torch_device()
+    eye, ear, _ = torch.as_tensor(sites, device=dev)
+
+    def probe(blocked=None):
+        h = x.new_zeros(len(x), lat.n)
+        trace = []
+        for t in range(x.shape[1] + 100):
+            h = lat.step(h, blocked=blocked)
+            if t < x.shape[1]:
+                h[:, eye] = x[:, t, 0]
+            trace.append(h[:, ear])
+        return h, torch.stack(trace)
+
+    # Отдельные преобразователи калибруются на исходном H. Измеряем чувствительность,
+    # не распознавание. В ходе сравнений не обновляем MM и не посылаем команды в мир.
+    reference, whole = probe()
+    power = whole.abs().square().sum()
+    ear_out = AuditoryCortex(lat.n, k_bonds=lat.k)
+    image = VisualCortex(lat.n)
+    motor = BeliefCore(lat.n, k_bonds=lat.k)
+    channels = ["руль", "газ"]
+    for i, (h, (stem, name)) in enumerate(zip(reference, FILES[len(FILES)//2:], strict=True)):
+        sr, pcm = wavfile.read(folder / (stem + ".wav"))
+        pcm = pcm / 32768.
+        start = max(0, np.argmax(abs(pcm)) - sr//4)
+        ear_out.imprint(stem, h, wav=pcm[start:start+sr])
+        image.imprint(stem, h, cv2.imread(str(folder / name)), full_frame=True)
+        motor.motor_step(channels, cue=h)
+        motor.motor_step(channels, reward=1 if i % 2 else -1)
+
+    def outputs(fields):
+        return (np.stack([ear_out.decode_logspec(h) for h in fields]),
+                np.stack([image.imagine(h) for h in fields]).astype(float),
+                np.array([list(motor.motor_read(channels, cue=h).values()) for h in fields]))
+
+    base = outputs(reference)
+    for peak in (early[0]*early[1]).argsort()[:-3:-1]:
+        blocked = torch.as_tensor(roots == peak, device=dev)
+        fields, bypass = probe(blocked)
+        # Разность содержит все пути, хотя бы раз прошедшие через участок.
+        via = whole - bypass
+        cross = 2 * (via * bypass.conj()).real.sum()
+        diff = [np.linalg.norm(a-b) / max(np.linalg.norm(a), 1e-12)
+                for a, b in zip(base, outputs(fields))]
+        print(f"  cut {peak} ({int(blocked.sum())}) | bypass {float(bypass.abs().square().sum()/power):.1%} "
+              f"via {float(via.abs().square().sum()/power):.1%} cross {float(cross/power):+.1%} | "
+              f"change spectrum/image/motor {np.round(diff, 3)}", flush=True)
 
 
 def scan_atlas(folder, trials):
@@ -247,6 +301,8 @@ def scan_atlas(folder, trials):
                 return np.stack([np.bincount(roots[mask], row[mask], minlength=lat.n) for row in e])
 
             early, late = pool(a), pool(b)
+            if media and not spread and area is None:
+                path_outputs(folder, lat, sites, x[4:], roots, early)
             power = late.sum(0)
             share = late[early.argmax(0), np.arange(lat.n)].sum() / power.sum()
             peaks = np.unique(roots[mask])
