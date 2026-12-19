@@ -64,7 +64,7 @@ def _impressions(now, amplitudes):
 
 
 def recalled(substrate, episodes, *, selected=None) -> list[str]:
-    """Перевод уже проверенных эпизодов в речь с указанием источника."""
+    """Слова из MC, сопутствующие ощущения и ассоциации из MK."""
     bc, hc = substrate.belief_core, substrate.hippocampus
     now = bc.now()
     picked = recalled_keys(substrate, episodes) if selected is None else selected
@@ -78,16 +78,7 @@ def recalled(substrate, episodes, *, selected=None) -> list[str]:
         heard = any(k in sensed for k in members)
         if not text and not heard:
             continue
-        # Обстановка в MK относится к моменту восприятия слов. Событие в рассказе могло быть вымышленным.
-        voices = hc.voices(whole)
-        origins = []
-        if "user_message" in voices:
-            origins.append("мне это говорил собеседник")
-        if heard:
-            origins.append("я это слышал")
-        if "book" in voices or any(v.startswith(("etalon:", "self:")) for v in voices):
-            origins.append("я про это читал")
-        said = ", ".join(origins) or "вспомнилось"
+        said = "я это слышал" if heard else "вспомнилось"
         line = f"  • {said} — {text or 'звук без расшифровки'}"
         scene = _impressions(now, {k: a for k, a in sensed.items() if k not in members})
         if scene:
@@ -176,7 +167,7 @@ class LLMGateway:
             f"Ты {held['name']}. Ниже — всё, что у тебя сейчас есть. Всплывшее в памяти — это твоё знание, опирайся на него. "
             "Строка «о чём» — просто фоновые слова, из неё не отвечай и не зачитывай её. "
             "Тело, место и вещь под взглядом — про тебя сейчас. "
-            "Ответь коротко, живо, от первого лица (без служебных префиксов вроде «мне это говорил собеседник —»). "
+            "Ответь коротко, живо, от первого лица. Если источник слов неизвестен, не приписывай их никому. "
             "Если в «Всплыло в памяти» есть ответ на вопрос — обязательно ответь из него, не отказывайся. "
             "Только если вопрос о том, чего среди всплывшего совсем нет, ответь: об этом у меня ничего нет — и не придумывай."
         )

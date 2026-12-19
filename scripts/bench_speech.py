@@ -62,7 +62,7 @@ def run(index, text, limit):
         if a != b:
             print("mismatch", a, b)
     before = rt.substrate.hippocampus.to_dict(rt.substrate.belief_core)
-    assert len(before["voices"]) == len(rt.substrate.hippocampus)
+    assert len(before["episodes"]) == len(rt.substrate.hippocampus)
     with TemporaryDirectory() as tmp:
         bundle = Path(tmp) / "sample.baddle"
         field = rt.substrate.belief_core.MP.clone()
@@ -76,7 +76,7 @@ def run(index, text, limit):
         now = rt.substrate.belief_core.now()
         assert actual == [[now.label(k) for k in (now.members(key) or [key])] for key in keys]
         sleep = rt.sleep()
-        print("saved", len(before["voices"]), "replayed", sleep["speech_replayed"], flush=True)
+        print("saved", len(before["episodes"]), "replayed", sleep["speech_replayed"], flush=True)
         assert sleep["speech_replayed"] == len(before["pending"])
         failed = int(expected != actual)
         for q in (*CASES[index], *ALIEN, *EXTRA):

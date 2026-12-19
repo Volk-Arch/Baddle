@@ -1,6 +1,6 @@
 """Гиппокамп — индекс прожитого (Teyler & DiScenna 1986) и БЫСТРАЯ ПАМЯТЬ рядом с медленной корой (дополняющие системы —
 McClelland, McNaughton & O'Reilly 1995). Эпизод речи — целое среды. Звучание хранит MC, совместный отклик
-читает `speech.meaning.resonance`. Гиппокамп держит голоса источников и очередь ночного закрепления.
+читает `speech.meaning.resonance`. Гиппокамп хранит адреса целых и очередь ночного закрепления.
 Эпизод ВЕЩИ — неузнанный
 корой вид: днём он строения не рождает и падает из коры эпизодом (`BeliefCore.episodes`: волна ⊕ ход ракурса ⊕ клетка места; L12); КАЖДУЮ
 НОЧЬ гиппокамп проигрывает свои эпизоды коре (реплей — Wilson & McNaughton 1994) ПО МЕСТАМ — эпизоды одной клетки подряд,
@@ -20,24 +20,19 @@ KEEP_S = 8.0 ** (LADDER - 1) * TAU_PTP_S
 
 
 class Hippocampus:
-    """Голоса эпизодов одного дома и очередь ночного закрепления услышанных фраз."""
+    """Адреса речевых эпизодов и очередь ночного закрепления."""
 
     def __init__(self):
-        self._voices: dict = {}
+        self._episodes: dict[str, None] = {}
         self._pending: dict[str, None] = {}
 
-    def lay(self, whole: str, voice: str | None = None) -> str:
-        """Индекс эпизода существует и без имени голоса. Известные голоса накапливаются."""
-        k = str(whole)
-        sources = self._voices.setdefault(k, frozenset())
-        if voice is not None:
-            self._voices[k] = sources | {str(voice)}
-        self._pending[k] = None
-        return k
+    def lay(self, whole: str) -> str:
+        self._episodes[whole] = self._pending[whole] = None
+        return whole
 
     def sentences(self, bc):
-        """Живые эпизоды с их источниками в порядке встречи."""
-        return (k for k in self._voices if k in bc)
+        """Живые эпизоды в порядке первой встречи."""
+        return (k for k in self._episodes if k in bc)
 
     def replay_speech(self, bc, slept: float) -> int:
         """Однократно связать услышанные слова с целым перед переносом MA по лестнице."""
@@ -60,11 +55,6 @@ class Hippocampus:
         bc._mk_bg_cache = None
         self._pending.clear()
         return count
-
-    def voices(self, whole) -> frozenset:
-        """Голоса эпизода; не эпизод — пусто."""
-        k = str(whole)
-        return self._voices[k] if k in self._voices else frozenset()
 
     def replay(self, bc, slept: float) -> int:
         """НОЧЬ длиной `slept` с: эпизоды (`bc.episodes`) проигрываются коре по местам — эпизоды одной клетки подряд, клетки
@@ -98,23 +88,23 @@ class Hippocampus:
         return len(eps)
 
     def __contains__(self, whole) -> bool:
-        return str(whole) in self._voices
+        return whole in self._episodes
 
     def __len__(self) -> int:
-        return len(self._voices)
+        return len(self._episodes)
 
     def clear(self) -> None:
-        self._voices = {}
+        self._episodes.clear()
         self._pending.clear()
 
     def to_dict(self, alive) -> dict:
-        """Голоса эпизодов, чьи целые живы в среде `alive` (эпизоды вещей до ночи — в связке среды)."""
-        return {"voices": {k: sorted(v) for k, v in self._voices.items() if k in alive},
+        return {"episodes": list(self.sentences(alive)),
                 "pending": [k for k in self._pending if k in alive]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Hippocampus":
         inst = cls()
-        inst._voices = {str(k): frozenset(str(v) for v in vs) for k, vs in d["voices"].items()}
-        inst._pending = dict.fromkeys(d.get("pending", inst._voices))
+        # Из прежнего словаря голосов нужны только адреса.
+        inst._episodes = dict.fromkeys(d["episodes"] if "episodes" in d else d["voices"])
+        inst._pending = dict.fromkeys(d.get("pending", inst._episodes))
         return inst

@@ -37,7 +37,7 @@ class SpeechTests(TestCase):
         k = self.bc.wrap(1, stream=stream)
         self.bc.live_to(t + GRAIN_S)
         if stream == "book":
-            self.hc.lay(k, stream)
+            self.hc.lay(k)
         return k
 
     def test_scene_follows_external_overlap_not_movement_in_memory(self):
@@ -64,13 +64,36 @@ class SpeechTests(TestCase):
                 y = bc._bond_read(bc._MK_tot, bc._row_phase(bc._r(key)))
                 self.assertAlmostEqual(float((bc._z(view).conj() @ y).real / bc.n), expected, delta=.08)
                 line, = recalled(restored, [], selected=[key])
-                self.assertEqual(line.splitlines()[0], "  • я про это читал — город стоял на реке")
+                self.assertEqual(line.splitlines()[0], "  • вспомнилось — город стоял на реке")
                 self.assertEqual("Одновременно воспринималось" in line, expected > 0)
                 self.assertEqual("мысленно" in line, replay)
-                restored.hippocampus.lay(key, "user_message")
-                line, = recalled(restored, [], selected=[key])
-                self.assertIn("говорил собеседник", line)
-                self.assertIn("я про это читал", line)
+
+    def test_renaming_stream_does_not_change_memory(self):
+        from types import SimpleNamespace
+        from speech.conversation import _sentence_heard
+        phase = self.rng.uniform(0, 2*np.pi, self.bc.n)
+        for stream in ("book", "user_message", "self:3", "x"):
+            bc = BeliefCore(512, k_bonds=16)
+            state = Substrate(Hippocampus(), bc)
+            bc.input(WORD, phase, 0, GRAIN_S, label="река", stream=stream)
+            bc.live_to(GRAIN_S)
+            laid = {"episodes": []}
+            _sentence_heard(SimpleNamespace(substrate=state), stream, laid)
+            self.assertEqual(state.to_dict()["hippocampus"],
+                             {"episodes": laid["episodes"], "pending": laid["episodes"]})
+            self.assertEqual(recalled(state, [], selected=laid["episodes"]), ["  • вспомнилось — река"])
+
+    def test_legacy_voice_index_preserves_order_and_pending_only(self):
+        a, b = self.sentence("река"), self.sentence("берег")
+        data = self.state.to_dict()
+        data["hippocampus"] = {"voices": {a: ["user_message", "book"], b: ["radio"]}, "pending": [b]}
+        state = Substrate.from_dict(data)
+        self.assertEqual(state.to_dict()["hippocampus"], {"episodes": [a, b], "pending": [b]})
+        self.assertEqual(recalled(state, [], selected=[a]), ["  • вспомнилось — река"])
+        self.assertEqual(state.hippocampus.replay_speech(state.belief_core, 28800), 1)
+        self.assertEqual(state.to_dict()["hippocampus"]["pending"], [])
+        state.hippocampus.clear()
+        self.assertEqual(recalled(state, [], selected=[a]), [])
 
     def test_provenance_separates_observation_from_association_without_sources(self):
         bc = BeliefCore(2048, k_bonds=32)
@@ -93,7 +116,7 @@ class SpeechTests(TestCase):
         restored = Substrate.from_dict(Substrate(hc, bc).to_dict())
         bc = restored.belief_core
         bc.wake_at(0, slept=28800)
-        self.assertFalse(bc._labels or restored.hippocampus.voices(key))
+        self.assertFalse(bc._labels)
         seen, inner = bc.now().provenance(key)
         self.assertEqual(set(seen), {"вещь:1", "тело:толчок"})
         self.assertIn("вещь:0", inner)
@@ -197,12 +220,12 @@ class SpeechTests(TestCase):
         self.bc.wake_at(0)
         self.bc._sweep()
         self.assertEqual(len(self.hc), 2)
-        self.assertEqual(len(self.hc.to_dict(self.bc)["voices"]), 2)
+        self.assertEqual(len(self.hc.to_dict(self.bc)["episodes"]), 2)
         saved = self.state.to_dict()
         restored = Substrate.from_dict(saved)
         now = restored.belief_core.now()
         self.assertEqual([now.label(w) for w in now.members(k)], words)
-        self.assertEqual(restored.hippocampus.voices(k), {"book"})
+        self.assertIn(k, restored.hippocampus)
         self.assertEqual(restored.hippocampus.replay_speech(restored.belief_core, 0), 0)
         before = restored.belief_core.MA[0].clone()
         self.assertEqual(restored.hippocampus.replay_speech(restored.belief_core, 28800), 2)
@@ -227,7 +250,7 @@ class SpeechTests(TestCase):
         self.assertEqual(len(restored.hippocampus), 40)
         now = restored.belief_core.now()
         for i, k in enumerate(facts):
-            self.assertEqual(restored.hippocampus.voices(k), {"book"})
+            self.assertIn(k, restored.hippocampus)
             self.assertEqual([now.label(w) for w in now.members(k)], ["метка", f"номер{i}"])
 
     def test_same_question_is_not_its_own_source(self):
@@ -291,7 +314,7 @@ class SpeechTests(TestCase):
     def test_cancel_same_phase_under_another_key(self):
         fact = self.sentence("у причала синяя лодка")
         question = self.sentence("какого цвета лодка", "user_message")
-        self.hc.lay(question, "user_message")
+        self.hc.lay(question)
         self.assertEqual(recalled_keys(self.state, [question]), [fact])
         from house.device import torch_device
         torch, dev = torch_device()
@@ -303,7 +326,7 @@ class SpeechTests(TestCase):
     def test_alien(self):
         self.sentence("в небе звезда")
         alien = self.sentence("как приготовить борщ из свёклы", "user_message")
-        self.hc.lay(alien, "user_message")
+        self.hc.lay(alien)
         self.assertEqual(recalled(self.state, [alien]), [])
         self.assertEqual(recalled_keys(self.state, []), [])
 
