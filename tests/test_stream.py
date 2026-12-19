@@ -407,6 +407,42 @@ class StreamTests(TestCase):
         np.testing.assert_array_equal(roots[peaks], peaks)
         np.testing.assert_array_equal(regions(lat, near[perm], energy[perm]), roots)
 
+    def test_interference_records_only_relative_phase_on_existing_edges(self):
+        from scripts.bench_stream import phase_record
+        torch, dev = torch_device()
+        lat = self.bc._lat
+        j = int(lat.neighbors[0, 0])
+        sites = torch.as_tensor([[0], [j]], device=dev)
+        frame = self.bc.H.new_tensor([[1], [1j]])
+        flux = phase_record(lat, sites, [frame], .98)
+        self.assertAlmostEqual(float(flux[0, 0]), -1.)
+        self.assertEqual(int(flux.count_nonzero()), 2)
+        self.assertFalse(flux[lat.weights == 0].any())
+        torch.testing.assert_close(phase_record(lat, sites, [frame.conj()], .98), -flux)
+        a = phase_record(lat, sites, [frame, None, frame.conj()], .98)
+        b = phase_record(lat, sites, [2j*frame, None, 2j*frame.conj()], .98)
+        torch.testing.assert_close(a, b)
+        self.assertLessEqual(float(a.abs().max()), 1.000001)
+
+    def test_contact_echo_matches_forward_interference_including_pause(self):
+        from scripts.bench_stream import phase_record, phase_echo
+        torch, dev = torch_device()
+        lat, sites = self.bc._lat, self.bc.medium.sites
+        phases = np.random.default_rng(321).uniform(0, 2*np.pi, (3, 5, *sites.shape))
+        x, y, frames = torch.exp(1j*torch.as_tensor(phases, device=dev)).to(self.bc.H.dtype)
+        J = phase_record(lat, sites, frames, .98)
+        # Независимая проверка F†. В прямом ходе сравниваем волны внутри кристалла.
+        a, b = self.bc.H.clone(), self.bc.H.clone()
+        overlap = 0
+        for t in range(len(x) + 7):
+            a, b = .98*lat.step(a), .98*lat.step(b)
+            if t < len(x):
+                a[sites], b[sites] = x[t], y[t]
+            overlap = overlap + (b.conj() * (1j * J * a[lat.neighbors]).sum(1)).sum()
+        echo = phase_echo(lat, sites, J, x, 7, .98)
+        torch.testing.assert_close((y.conj()*echo).sum(), overlap, atol=1e-4, rtol=1e-5)
+        self.assertFalse(phase_echo(lat, sites, J*0, x, 7, .98).any())
+
     def test_cut_is_reversible_and_does_not_change_shared_geometry(self):
         torch, _ = torch_device()
         bc = self.bc

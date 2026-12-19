@@ -64,6 +64,18 @@ def port_echo(lat, field, ports, ticks):
     return torch.stack(samples, dim=-1)
 
 
+def sound_frames(bc, path):
+    """Одинаковое окно уха для знакомых и новых записей."""
+    sr, pcm = wavfile.read(path)
+    x = pcm.astype(float) / 32768.
+    width = round(sr * GRAIN_S)
+    start = np.clip(np.argmax(abs(x)) - 6*width, 0, len(x) - 16*width)
+    prev = 0
+    for z, level in SoundStream(bc, sr).feed(x[start:start+16*width]):
+        yield z, level, (z - prev).sgn() * level
+        prev = z * np.exp(-GRAIN_S / TAU_S)
+
+
 def contact_signals(bc, folder, listeners=()):
     """Одна фиксация, 480 мс звука и поворот с изменением боковой и продольной нагрузки."""
     from body.vestibular import Vestibular
@@ -80,14 +92,8 @@ def contact_signals(bc, folder, listeners=()):
         live = listeners if i < len(FILES)//2 else ()
         for core in live:
             core.input(THING, view.angle().cpu().numpy(), core.lived_to, core.lived_to + 16*GRAIN_S)
-        sr, pcm = wavfile.read(folder / (stem + ".wav"))
-        x = pcm.astype(float) / 32768.
-        width = round(sr * GRAIN_S)
-        start = np.clip(np.argmax(abs(x)) - 6*width, 0, len(x) - 16*width)
-        prev, frames = 0, []
-        for t, (z, level) in enumerate(SoundStream(bc, sr).feed(x[start:start+16*width])):
-            sound = (z - prev).sgn() * level
-            prev = z * np.exp(-GRAIN_S / TAU_S)
+        frames = []
+        for t, (z, level, sound) in enumerate(sound_frames(bc, folder / (stem + ".wav"))):
             angle = 2*np.pi*(i/len(FILES) + t/32)
             loads, _ = body.moment(dict(gravity=9.81, g_lat=4*np.cos(angle), g_lon=4*np.sin(angle)))
             for core in live:
@@ -176,6 +182,97 @@ def replay_pairs(lat, sites, x, pause=32, *, repeats=1):
     delta = ((live(same, same) - live(same, swap)) - (live(swap, same) - live(swap, swap))) / 2
     match = (delta * (audio - audio[swap]).conj()).real.sum(1)
     return float(delta.norm()/len(x)**.5), int((match > 0).sum())
+
+
+def phase_record(lat, sites, frames, keep):
+    """Непрерывная запись по суммарному полю. None отпускает контакты на один такт."""
+    h = None
+    j = lat.neighbors
+    for frame in frames:
+        if h is None:
+            if frame is None:
+                continue
+            h = frame.new_zeros((*frame.shape[:-2], lat.n))
+            energy = h.real.new_zeros(h.shape)
+            flux = h.real.new_zeros((*h.shape, j.shape[1]))
+        h = keep * lat.step(h)
+        if frame is not None:
+            h[..., sites] = frame
+        energy.add_(h.abs().square())
+        flux.add_((h[..., :, None] * h[..., j].conj()).imag)
+    if h is None:
+        return lat.weights.new_zeros(j.shape)
+    amplitude = energy.sqrt()
+    scale = amplitude[..., :, None] * amplitude[..., j]
+    return flux.masked_fill(lat.weights == 0, 0) / scale.masked_fill(scale == 0, 1)
+
+
+def phase_echo(lat, sites, current, probe, pause, keep):
+    """F† iJ F. Только проба и след. Возвращаем волну на всех контактах во времени."""
+    torch, _ = torch_device()
+    length = probe.shape[-3]
+    h = probe.new_zeros((*probe.shape[:-3], lat.n))
+    path = []
+    for t in range(length + pause):
+        h = keep * lat.step(h)
+        if t < length:
+            h[..., sites] = probe[..., t, :, :]
+        path.append(h)
+    # Сопряжённый ход. Заданный вход перекрывал прежнюю волну в точках подачи.
+    g = 0
+    result = []
+    for t in reversed(range(len(path))):
+        g = g + 1j * (path[t][..., lat.neighbors] * current).sum(-1)
+        if t < length:
+            result.append(g[..., sites])
+            g[..., sites] = 0
+        if t:
+            g = keep * lat.step(g, backward=True)
+    return torch.stack(result[::-1], dim=-3)
+
+
+def echo_check(lat, sites, x, pause=32, seed=314, novel=None):
+    """Каждое фото встречается с каждым звуком ровно в одной из независимых историй."""
+    torch, dev = torch_device()
+    n = len(x)
+    keep = np.exp(-GRAIN_S / TAU_S)
+    rng = np.random.default_rng(seed)
+    perm = torch.as_tensor(rng.permutation(n), device=dev)
+    idx = torch.arange(n, device=dev)
+    pairs = perm[(idx[:, None] + idx) % n]
+    view, sound, body = x.unbind(2)
+
+    def frames():
+        for i in rng.permutation(n):
+            audio = sound[pairs[:, i]]
+            yield from torch.stack((view[i].expand_as(audio), audio, body[i].expand_as(audio)), 2).unbind(1)
+            for _ in range(pause):
+                yield None
+
+    current = phase_record(lat, sites, frames(), keep)
+    for src, dst, expected in [(0, 1, pairs), (1, 0, pairs.argsort(1))]:
+        probe = torch.zeros_like(x)
+        probe[:, :, src] = x[:, :, src]
+        echo = phase_echo(lat, sites, current[:, None], probe, pause, keep)
+        # Кандидаты доступны только измерителю. Ничья не считается успехом.
+        reply = echo[:, :, :, dst].flatten(2)
+        scores = (reply @ x[:, :, dst].flatten(1).conj().T).real
+        target = scores.gather(2, expected[..., None]).squeeze(-1)
+        best_other = scores.scatter(2, expected[..., None], -torch.inf).amax(2)
+        print(f"  echo {src}→{dst} ω={lat.omega:.2f} pause {pause} | strict top 1 {int((target > best_other).sum())}/{n*n} "
+              f"| mean cosine {float((target / reply.norm(dim=-1).clamp_min(1e-12)).mean()):.3f}", flush=True)
+    if novel is not None:
+        # Ответ сопоставляется с классом того звука, который звучал с выбранным видом.
+        probe = x.new_zeros((len(novel), *x.shape[1:]))
+        probe[:, :, 1] = novel
+        echo = phase_echo(lat, sites, current[:, None], probe, pause, keep)
+        scores = (echo[:, :, :, 0].flatten(2) @ view.flatten(1).conj().T).real
+        labels = torch.as_tensor([int(stem.endswith("-5")) for stem, _ in FILES], device=dev)
+        expected = torch.as_tensor([int(stem.endswith("-5")) for stem in CHECK], device=dev)
+        chosen = pairs.gather(1, scores.argmax(2))
+        direct = (novel.flatten(1) @ sound.flatten(1).conj().T).real.argmax(1)
+        print(f"  unseen audio → image class {int((labels[chosen] == expected).sum())}/{chosen.numel()} "
+              f"| nearest audio {int((labels[direct] == expected).sum())}/{len(novel)}", flush=True)
 
 
 def regions(lat, sites, energy):
@@ -314,6 +411,20 @@ def scan_atlas(folder, trials):
                       f"{np.round(late[:, peak]/power[peak], 3)}")
         rms, hits = replay_pairs(lat, sites, x)
         print(f"joint effect {rms:.3g} | audio preference {hits}/{len(x)}", flush=True)
+        if not spread:
+            # Среднеквадратичная начальная скорость импульса за зерно равна единице.
+            rate = float(lat.local_rate().square().mean().sqrt())
+            fast = lattice(lat.n, lat.k, omega=lat.omega / (GRAIN_S * rate), order=24)
+            novel = None
+            paths = [folder / (stem + ".wav") for stem in CHECK]
+            if media and all(path.is_file() for path in paths):
+                torch, _ = torch_device()
+                sounds = [torch.stack([v for _, _, v in sound_frames(core, path)]) for path in paths]
+                novel = medium.project(torch.stack(sounds))
+                novel = novel / novel.norm(dim=(1, 2), keepdim=True).clamp_min(1e-12)
+            echo_check(fast, medium.sites, x, novel=novel)
+            echo_check(fast, medium.sites, x, pause=0)
+            echo_check(lat, medium.sites, x)
 
 
 def regional_transfer(folder, n=16384, k=96, seed=47):
