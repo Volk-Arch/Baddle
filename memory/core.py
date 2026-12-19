@@ -1517,13 +1517,29 @@ class Core:
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
         held = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
-        waves = self._incident + [(z, 1.0) for z in held.values()]
+        sound = [(z, a) for z, a, _ in self._incident]
+        waves = sound + [(z, 1.0) for z in held.values()]
         # Совпали два независимых входа. Удерживаем их носители, пока связь созревает.
         sensory = {r for r, _, _, z, dream, _ in on if z is not None and not dream and r in held}
         if sensory and (self._incident or len(sensory) > 1):
             self.tag[list(sensory)] = 0.0
         external = bool(waves)
-        waves.extend((self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0)
+        felt = [(self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0]
+        waves.extend(felt)
+        # Фраза впитывает только одновременные входы мира. Внутреннее H и следы в них не входят.
+        streams = {s for _, _, s in self._incident if s is not None}
+        streams.update(s for r, _, _, z, dream, s in on
+                       if not dream and z is not None and self._key_at[r].startswith(_AREAS[WORD]))
+        if streams:
+            views = [(z, 1.) for r, z in held.items() if self._key_at[r].startswith(_AREAS[PLACE])
+                     or (r in sensory and self._key_at[r].startswith(_AREAS[THING]))]
+            inputs = sound + views + felt
+            scene = grains * sum(a*z for z, a in inputs) if inputs else None
+            for stream in streams:
+                span, wave = self._scene.get(stream, (0, None))
+                if scene is not None:
+                    wave = scene if wave is None else wave + scene
+                self._scene[stream] = span + grains, wave
         if not waves:
             return
         total = sum(a * z for z, a in waves)
@@ -1536,7 +1552,7 @@ class Core:
             incoming = sum(predictions[:len(self._incident)])
             self._pending = incoming if self._pending is None else self._pending + incoming
             drive = 0
-            for (z, a), y in zip(self._incident, prior):
+            for (z, a), y in zip(sound, prior):
                 q = z + y / (1 + y.norm() * self.x_min)
                 q = q / (q.norm() * self.x_min).clamp_min(1e-12)
                 overlap = (q.conj() @ self.H).real / self.n
@@ -1659,58 +1675,6 @@ class Core:
                 self._age(AGE_GRAINS * GRAIN_S)
             self._flow()
         return out
-
-    def tag_context(self, key: str, source: str) -> None:
-        """Эмерджентный провенанс в 10D кристалле `MK`: связывает эпизод `key` с волной источника (`источник:собеседник` /
-        `источник:текст`) и с тем, что тело/глаз реально переживали в тот же миг (`вещь:`, `место:`, `тело:`).
-        При припоминании `read_context(key)` читает отклик самого кристалла без таблицы флагов!"""
-        if key not in self:
-            return
-        torch, dev = torch_device()
-        r = self._r(key)
-        rp = self._row_phase(r)
-        src_key = "источник:собеседник" if source == "user_message" else "источник:текст"
-        if src_key not in self:
-            gen = torch.Generator(device=dev).manual_seed(self._seed * 911 + sum(ord(c) for c in src_key) * 131)
-            ph = (TWO_PI * torch.rand(self.n, generator=gen, device=dev)).cpu().numpy()
-            r_s = self._alloc(src_key, ph)
-            self.tag[r_s] = 0.0
-        r_s = self._r(src_key)
-        self._bond_write(self.MK[0], rp, self.Z[r_s])
-        self._bond_write(self._MK_tot, rp, self.Z[r_s])
-        # Если в этот миг активны глаз (вещь) или место — эпизод сам впитывает живой пережитой отпечаток!
-        # (Сердце `тело:сердце` бьётся всегда — оно не отличает книгу от живого события; отличают вещи и места.)
-        m = self._m
-        sensory = (self.live[:m] & ((self.area[:m] == THING) | (self.area[:m] == PLACE))
-                   & ((self.x[:m] > 0.0) | (self.trace[:m] > 0.0))).nonzero().flatten()
-        if sensory.numel() > 0:
-            w_sen = self.Z[sensory].mean(dim=0)
-            w_sen = w_sen * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(w_sen).clamp_min(1e-12))
-            self._bond_write(self.MK[0], rp, w_sen)
-            self._bond_write(self._MK_tot, rp, w_sen)
-        self._mk_active = True
-
-    def read_context(self, key: str) -> str:
-        """Эмерджентное чтение происхождения эпизода `key` прямо из 10D кристалла `MK` (собеседник / текст / пережито)."""
-        if key not in self or not self._mk_active:
-            return "text"
-        torch, _dev = torch_device()
-        y = self._bond_read(self._MK_tot, self._row_phase(self._r(key)))
-        sc_u = float((self.Z[self._r("источник:собеседник")].conj() @ y).real / self.n) if "источник:собеседник" in self else 0.0
-        sc_t = float((self.Z[self._r("источник:текст")].conj() @ y).real / self.n) if "источник:текст" in self else 0.0
-        # Проверяем, есть ли живой сенсорный отпечаток тела/вещей/мест в отклике кристалла,
-        # нормируя порог по шумовому фону `‖y‖` (при 100+ записях в MK шум растёт как `‖y‖/(n·√2)`)!
-        m = self._m
-        y_n = float(torch.linalg.vector_norm(y))
-        g_ctx = max(3.5, float(np.sqrt(2.0 * np.log(max(4.0, float(m))))))
-        noise_bar = 1.45 * g_ctx * y_n / (self.n * float(np.sqrt(2.0)))
-        sen = (self.live[:m] & ((self.area[:m] == THING) | (self.area[:m] == PLACE))).nonzero().flatten()
-        sc_live = float(((self.Z[sen].conj() @ y).real / self.n).max()) if sen.numel() > 0 else 0.0
-        if sc_live > max(0.35, noise_bar) and sc_live > max(sc_u, sc_t) * 0.85:
-            return "lived"
-        if sc_u > sc_t + max(0.10, 0.5 * noise_bar):
-            return "user"
-        return "text"
 
     def _surprise(self, r: int) -> float:
         k = self._key_at[r]

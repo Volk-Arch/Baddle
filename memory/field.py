@@ -47,6 +47,7 @@ class BeliefCore(Core):
         self.link: dict[str, tuple] = {}
         self._members: dict[int, dict[int, float]] = {}
         self._echoes = {}
+        self._scene = {}
         self._views = {}
         self._spectral: dict[int, int] = {}
         self._changed: set[int] = set()
@@ -142,10 +143,10 @@ class BeliefCore(Core):
         self._sound(k, wave, t0, t1, replay, stream, area == WORD and onset)
         return k
 
-    def incident(self, wave, strength: float) -> None:
+    def incident(self, wave, strength: float, stream=None) -> None:
         """Свободный вход на следующее зерно. Собственная сборка на каждый кадр не нужна."""
         if strength > 0:
-            self._incident.append((wave.sgn(), strength))
+            self._incident.append((wave.sgn(), strength, stream))
 
     def feel(self, key: str, wave, t0: float, t1: float, a: float) -> None:
         r = self._r(key) if key in self else self._alloc(str(key), wave)
@@ -168,6 +169,7 @@ class BeliefCore(Core):
         self._forecast = self._pending = self._absorbed = None
         self._incident.clear()
         self._echoes.clear()
+        self._scene.clear()
         self.H.zero_()
         self.H_play.zero_()
         self.H_goal.zero_()

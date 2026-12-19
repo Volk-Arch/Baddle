@@ -497,7 +497,7 @@ class Runtime(PersistenceMixin):
                 self.cortex.imprint(key, phase, wav=wav)
 
             for i, (wave, strength) in enumerate(grains):
-                self.at((k + i) * GRAIN_S, lambda z=wave, a=strength: bc.incident(z, a))
+                self.at((k + i) * GRAIN_S, lambda z=wave, a=strength: bc.incident(z, a, stream=source))
             for i, wave, wav in marks:
                 if not grains and end <= self._clock:
                     store(wave, wav)

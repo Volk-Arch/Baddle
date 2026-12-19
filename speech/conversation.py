@@ -130,7 +130,6 @@ def _sentence_heard(rt: "Runtime", source: str, laid: dict) -> None:
     bc, hc = rt.substrate.belief_core, rt.substrate.hippocampus
     whole = bc.wrap(1, stream=source)
     if whole is not None:
-        bc.tag_context(whole, source)
         laid["episodes"].append(hc.lay(whole, source))
 
 

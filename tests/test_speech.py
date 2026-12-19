@@ -40,6 +40,50 @@ class SpeechTests(TestCase):
             self.hc.lay(k, stream)
         return k
 
+    def test_scene_follows_external_overlap_not_movement_in_memory(self):
+        from types import SimpleNamespace
+        from speech.conversation import _sentence_heard
+        view = self.rng.uniform(0, 2*np.pi, self.bc.n)
+        for start, end, replay, expected in [(0, 4, False, 0.), (4, 8, True, 0.),
+                                             (4, 6, False, .5), (6, 8, False, .5), (4, 8, False, 1.)]:
+            with self.subTest(start=start, end=end, replay=replay):
+                bc = BeliefCore(512, k_bonds=16)
+                state = Substrate(Hippocampus(), bc)
+                bc.input(THING, view, start*GRAIN_S, end*GRAIN_S, key="вещь:дом", replay=replay)
+                bc.live_to(4*GRAIN_S)
+                for k, name in enumerate("город стоял на реке".split(), 4):
+                    phase = self.rng.uniform(0, 2*np.pi, bc.n)
+                    bc.input(WORD, phase, k*GRAIN_S, (k+1)*GRAIN_S, label=name, stream="book")
+                bc.live_to(8*GRAIN_S)
+                laid = {"episodes": []}
+                _sentence_heard(SimpleNamespace(substrate=state), "book", laid)
+                self.assertFalse(bc._scene)
+                restored = Substrate.from_dict(state.to_dict())
+                bc = restored.belief_core
+                key, = laid["episodes"]
+                y = bc._bond_read(bc._MK_tot, bc._row_phase(bc._r(key)))
+                self.assertAlmostEqual(float((bc._z(view).conj() @ y).real / bc.n), expected, delta=.08)
+                self.assertEqual(recalled(restored, [], selected=[key]), ["  • я про это читал — город стоял на реке"])
+                restored.hippocampus.lay(key, "user_message")
+                line, = recalled(restored, [], selected=[key])
+                self.assertIn("говорил собеседник", line)
+                self.assertIn("я про это читал", line)
+
+    def test_stream_scene_includes_sound_and_body_before_word_closure(self):
+        from memory import echo
+        bc = self.bc
+        body, sound = self.rng.uniform(0, 2*np.pi, (2, bc.n))
+        bc.feel("тело:толчок", body, 0, GRAIN_S, 1 + .5*np.sqrt(bc.n))
+        bc.incident(bc._z(sound), .75, stream="radio")
+        bc.live_to(GRAIN_S)
+        row = bc._coherent(WORD, sound, 0)
+        echo.onset(bc, "radio", bc._r(row), start=0)
+        key = bc.wrap(1, stream="radio")
+        y = bc._bond_read(bc._MK_tot, bc._row_phase(bc._r(key)))
+        from house.device import torch_device
+        torch, _ = torch_device()
+        torch.testing.assert_close(y, .75*bc._z(sound) + .5*bc._z(body))
+
     def test_boundaries_repeats_and_restart(self):
         self.sentence("слово предназначения")
         words = [f"слово{i}" for i in range(28)] + ["геральт", "узнал", "геральта", "геральт"]

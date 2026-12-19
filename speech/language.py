@@ -56,15 +56,16 @@ def recalled(substrate, episodes, *, selected=None) -> list[str]:
         text = " ".join(w for k in now.members(whole) for w in [now.voice(k)] if w)
         if not text:
             continue
-        # Эмерджентный провенанс прямо из 10D кристалла `MK` (живое переживание vs собеседник vs прочитанный текст),
-        # с фолбэком на индекс гиппокампа для старых эпизодов, записанных до tag_context
-        origin = bc.read_context(whole)
-        if origin == "lived":
-            said = "я сам это видел и переживал"
-        elif origin == "user" or "user_message" in hc.voices(whole):
-            said = "мне это говорил собеседник"
-        else:
-            said = "я про это читал, но сам не переживал"
+        # Обстановка в MK относится к моменту восприятия слов. Событие в рассказе могло быть вымышленным.
+        voices = hc.voices(whole)
+        origins = []
+        if "user_message" in voices:
+            origins.append("мне это говорил собеседник")
+        if voices & {"radio", "microphone"}:
+            origins.append("я это слышал")
+        if "book" in voices or any(v.startswith(("etalon:", "self:")) for v in voices):
+            origins.append("я про это читал")
+        said = ", ".join(origins) or "вспомнилось"
         lines.append(f"  • {said} — {text}")
     return lines
 

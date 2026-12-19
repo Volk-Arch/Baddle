@@ -27,6 +27,7 @@ def onset(bc, stream, row, floor=1, start=None):
 
 def close(bc, stream, floor):
     from memory.core import CHUNK, GRAIN_S
+    span, signal = bc._scene.pop(stream, (0, None)) if floor == 1 else (0, None)
     pending = bc._echoes.pop((stream, floor), None)
     if pending is None:
         return None
@@ -35,6 +36,10 @@ def close(bc, stream, floor):
     phase = np.angle(field.cpu().numpy())
     key = bc._coherent(CHUNK, phase, floor)
     row = bc._r(key)
+    if signal is not None:
+        bc._bond_write_both(bc.MK[0], bc._MK_tot, bc._row_phase(row), signal / span)
+        bc._mk_active = True
+        bc._mk_bg_cache = None
     if row not in bc._spectral:
         bc._bond_write(bc.MC, bc._row_phase(row), field)
         if floor == 1:
