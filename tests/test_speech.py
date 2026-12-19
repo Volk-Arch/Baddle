@@ -165,6 +165,19 @@ class SpeechTests(TestCase):
         self.assertEqual(set(outer), {"вещь:вид"})
         self.assertEqual(set(inner), {"вещь:мысль"})
 
+    def test_two_observations_do_not_create_a_third_from_their_echoes(self):
+        bc = BeliefCore(2048, k_bonds=32)
+        for key in ("chunk:0", "вещь:A", "вещь:B", "вещь:смесь", "вещь:похожая"):
+            bc._alloc(key, self.rng.uniform(0, 2*np.pi, bc.n))
+        bc.Z[3, ::3] = bc.Z[1, ::3]
+        bc.Z[3, 1::3] = bc.Z[2, 1::3]
+        bc.Z[4, :1900] = bc.Z[1, :1900]
+        bc._bond_write(bc._MK_tot, bc._row_phase(0), bc.Z[1] + bc.Z[2])
+        bc._mk_active = True
+        outer, inner = bc.now().provenance("chunk:0", [])
+        self.assertEqual(set(outer), {"вещь:A", "вещь:B"})
+        self.assertFalse(inner)
+
     def test_same_words_recover_the_scene_matching_the_current_view(self):
         bc = BeliefCore(2048, k_bonds=32)
         hc = Hippocampus()

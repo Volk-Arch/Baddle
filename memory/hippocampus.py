@@ -12,7 +12,7 @@ McClelland, McNaughton & O'Reilly 1995). Эпизод речи — целое с
 from __future__ import annotations
 
 from house.laws import MOMENT_S
-from memory.core import LADDER, TAU_PTP_S
+from memory.core import LADDER, TAU_PTP_S, TAU_S
 from memory.field import PLACE, THING
 
 #: сколько эпизод ждёт повтора, с сна — время последней ступени лестницы синапса (ступень ×8 медленнее; `memory.core`)
@@ -55,34 +55,31 @@ class Hippocampus:
         return count
 
     def replay(self, bc, slept: float) -> int:
-        """НОЧЬ длиной `slept` с: эпизоды (`bc.episodes`) проигрываются коре по местам — эпизоды одной клетки подряд, клетки
-        в порядке первой встречи, — эпизод за миг: вид входом вещи, клетка места, где тело его держало, рядом (её нет — один
-        вид); кора живёт их своим законом (`BeliefCore.live_to`; L12: эпизод, не узнанный строением коры, захватывает
-        лабильный след, что его впитал). Остаётся эпизод, что корой не стал (его не припомнили, его след не захвачен) и ещё
-        ждёт повтора (`KEEP_S`). Под замком ядра. → эпизодов проиграно."""
+        """Проиграть виды по местам и вернуть выдержку узнанному следу.
+        В очереди остаются ещё не усвоенные эпизоды до возраста KEEP_S."""
         eps, bc.episodes = bc.episodes, []
         first = {}
         for i, ep in enumerate(eps):
             first.setdefault(ep.place, i)
         eps.sort(key=lambda ep: first[ep.place])
-        t, kids, known = bc.lived_to, [], []
+        t = bc.lived_to
         for ep in eps:
             kid = bc.input(THING, ep.phases, t, t + MOMENT_S, replay=True)
-            kids.append(kid)
+            r = bc._r(kid)
+            familiar = bc.familiarity(bc.Z[r])["deja_vu"]
             if ep.place is not None and ep.place in bc:
                 bc.input(PLACE, None, t, t + MOMENT_S, key=ep.place, replay=True)
             t += MOMENT_S
             bc.live_to(t)
-            known.append(bc.now().explained(kid)[1] >= 1.0)
-        now = bc.now()
-        for ep, kid, k in zip(eps, kids, known):
-            taken = now.key(kid) is not None and not now.labile(kid)
-            # Пока след не закреплён, выдержка принадлежит только эпизоду.
-            # Иначе вымывание после сна снова запишет тот же вид как новый.
-            if taken and ep.trace is not None:
-                duration, modes = ep.trace
-                bc._views.setdefault(bc._r(kid), (duration, modes.to(bc.Z.device)))
-            if not (k or taken) and ep.age + slept < KEEP_S:
+            if familiar or not bc._labile(r):
+                if ep.trace is not None and r not in bc._views:
+                    # Возвращаем и ход ракурса, и интеграл прежней экспозиции.
+                    duration, modes = ep.trace
+                    modes = modes.to(bc.Z.device)
+                    bc._views[r] = duration, modes
+                    bc.lex[r] += modes[0] / TAU_S
+                    bc.wt[r] += duration / TAU_S
+            elif bc.now().explained(kid)[1] < 1. and ep.age + slept < KEEP_S:
                 bc.episodes.append(ep._replace(age=ep.age + slept))
         return len(eps)
 

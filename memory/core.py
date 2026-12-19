@@ -792,14 +792,17 @@ class Core:
         rows, Zc, b = rows[on], Zc[on], b[on]
         if rows.numel() == 0:
             return rows, b, b, b
-        ka_base = 0.
+        ka_base = torch.zeros_like(b)
         if self._mk_active:
             y_k = self._bond_read(self._MK_tot, c)
             raw_k = ((self.Z[rows].conj() @ y_k).real / self.n).clamp(min=0.0)
             ka_base = (self._context(rows) * raw_k / (1.0 + raw_k)).clamp(max=0.28)
         steps = int(round(TAU_S / GRAIN_S)) * _M_STEPS
-        u, a = self._compete(Zc, b, lam, steps, feedback=ka_base, tol=self.x_min * GRAIN_S * .25)
-        return rows, b, u, a
+        # Запрос из покоя требует проверки сходимости. Передаём только прошедшие
+        # порог фазы один раз, не синхронизируем устройство на каждой итерации.
+        u, a = self._compete(Zc.cpu(), b.cpu(), lam, steps, feedback=ka_base.cpu(),
+                             tol=self.x_min * GRAIN_S * .25)
+        return rows, b, u.to(b.device), a.to(b.device)
 
     def _presence(self, H):
         """ПРИСУТСТВИЕ (L2) — разреженное объяснение волны поля `H` сборками (быстрый LCA, 0 синаптических матриц M×M!)."""
@@ -997,6 +1000,11 @@ class Core:
         """Компонента волны вне собственной проекции единичного входа."""
         return wave - z * ((z.conj() @ wave).real / self.n)
 
+    @property
+    def _grain_noise(self):
+        """Шум одной записи длительностью в зерно, в единицах амплитуды."""
+        return TWO_SIGMA * (GRAIN_S / TAU_S) / float(np.sqrt(2 * self.n))
+
     def _response(self, wave, rows):
         return self._projection(wave, self.Z[rows])
 
@@ -1046,7 +1054,7 @@ class Core:
             wave = wave + self._gain(error, response) * front
         return wave
 
-    def _step_grain(self, k: int, ci, Zs, free, aff, new_alpha, expl, pressure: float):
+    def _step_grain(self, k: int, ci, Zs, free, aff, new_alpha, pressure: float):
         """Один шаг зерна Δ = 30 мс на чистой 10D кристаллической волне (L4–L10, 0 матриц M×M!)."""
         torch, dev = torch_device()
         m = self._m
@@ -1092,10 +1100,10 @@ class Core:
         if ci.numel() > 0:
             H_new = self._clamp_wave(H_new, Zs, 1.0)
         self.H.copy_(H_new)
-        return self._after_grain(k, m, x0, ci, free, new_alpha, expl, moments, rec, route)
+        return self._after_grain(k, m, x0, ci, free, new_alpha, moments, rec, route)
 
 
-    def _after_grain(self, k: int, m: int, x0, ci, free, new_alpha, expl, moments: float, rec: float, route):
+    def _after_grain(self, k: int, m: int, x0, ci, free, new_alpha, moments: float, rec: float, route):
         """L2 присутствие, L6 ресурс, L7 следы, L8 запись в кристалл ME/MA/MK, L10 зажигание."""
         torch, dev = torch_device()
         geo = self._geo
@@ -1105,7 +1113,8 @@ class Core:
 
         # Запись со-присутствия в MK[0]/_MK_tot: достаточно обновлять на каждом 3-м зерне (90 мс) —
         # физически тождественно (масштабируем на 3·moments), но в 3× меньше тяжёлых записей в (32768, 96) при речи!
-        held = x * expl[:m]
+        # Внешний ток уже выделен при подаче. Внутренним сборкам не приписываем вход.
+        held = x * (1 - free[:m]) * (self.area[:m] != WORD)
         around = self.trace[:m] * geo.place
         if (k % 3 == 0) and bool((held > 0.0).any()):
             h_idx = (held > 0.0).nonzero().flatten()
@@ -1179,24 +1188,7 @@ class Core:
         return lit.to(torch.int8) * (1 + route)
 
     # ── L9 сумма ──
-    def _explained(self, on) -> dict:
-        torch, _dev = torch_device()
-        m = self._m
-        out = {}
-        for r, _k0, _k1, zin, _dream, _stream in on:
-            if zin is None or int(self.area[r]) == WORD:
-                continue
-            pop = self.live[:m] & (self.area[:m] == self.area[r])
-            pop[r] = False
-            cue = self.lex[r] if bool((self.lex[r].abs() > 0).any()) else zin
-            rows, lead, e, familiar = self._identify(pop.nonzero().flatten(), self._cue(cue))
-            mask = torch.zeros(m, dtype=torch.bool, device=self.live.device)
-            mask[rows] = True
-            mask[r] = True
-            out[r] = (mask, lead, e, familiar)
-        return out
-
-    def _instar(self, on, seen: dict) -> None:
+    def _instar(self, on) -> None:
         torch, _dev = torch_device()
         ended = False
         for r, k0, k1, zin, dream, _stream in on:
@@ -1207,20 +1199,10 @@ class Core:
             if area == THING and not dream:
                 trace = None if self._k == k0 + 1 else self._views.get(r)
                 self._views[r] = timewaves.observe(trace, zin, self._lat.omega, GRAIN_S)
-            rows = [r]
-            if area != WORD:
-                _, lead, e, familiar = seen[r]
-                if lead is not None:
-                    self.link[self._key_at[r]] = (self._key_at[lead], e)
-                    # Адрес MC не поворачиваем вслед за соседним образом.
-                    if lead not in self._spectral:
-                        rows.append(lead)
-                        if dream or (area != THING and not familiar):
-                            self.tag[lead].mul_(self.x[lead] <= 0)
-            self._changed.update(rows)
-            w = self.x[rows] * (GRAIN_S / TAU_S)
-            self.lex[rows] += w[:, None] * zin
-            self.wt[rows] += w
+            self._changed.add(r)
+            w = self.x[r] * (GRAIN_S / TAU_S)
+            self.lex[r] += w * zin
+            self.wt[r] += w
         # Только затронутые входами строки. Интервалы разных органов могут пересекаться.
         if ended and self._changed:
             touched = torch.as_tensor(sorted(self._changed), device=self.Z.device)
@@ -1300,14 +1282,6 @@ class Core:
             delta = current if delta is None else delta + current
         if delta is not None:
             self._deposit(self.MA[0], self._MA_tot, delta)
-            # Восстанавливает ли остальной вход эту сборку сверх собственного эха и фона?
-            for row, z in held.items():
-                if not self.tag[row]:
-                    continue
-                rest = self._cue(total - z)
-                reply = self._bond_read(self._MA_tot, rest)
-                support = (z.conj() @ self._residual(rest, reply)).real / self.n
-                self.tag[row] = support <= self._floor(reply)
         return forecast
 
     # ── жизнь зёрнами ──
@@ -1340,11 +1314,8 @@ class Core:
                         echo.start(self, r)
                     continue
                 inputs.add(r)
-                if start == self._k:
-                    # Два входа в одном зерне видят один и тот же прожитый вес.
-                    self.tag[r].mul_(self.wt[r] <= 0)
-                    if self._key_at[r].startswith(_AREAS[WORD]):
-                        echo.onset(self, stream, r)
+                if start == self._k and self._key_at[r].startswith(_AREAS[WORD]):
+                    echo.onset(self, stream, r)
             ci = torch.as_tensor(sorted(inputs), dtype=torch.int64, device=dev)
             if ci.numel():
                 free[ci] = 0
@@ -1362,10 +1333,6 @@ class Core:
                     body[r] = min(float(np.sqrt(self.n)), body.get(r, 0.0) + s_val)
             for r, strength in body.items():
                 aff[r] = strength
-            seen = self._explained(on)
-            expl = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
-            for mask_r, _lead, _e, _familiar in seen.values():
-                expl[:m] = torch.maximum(expl[:m], mask_r.to(expl.dtype))
             k_seg, lit = self._k, []
             for s_ev in self._src:
                 if s_ev[2] == k_seg:
@@ -1381,7 +1348,7 @@ class Core:
                 if k == k_seg:
                     self._forecast = self._together(on, body)
                 if m > 0:
-                    code = self._step_grain(k, ci, Zs, free, aff, new, expl, pressure)
+                    code = self._step_grain(k, ci, Zs, free, aff, new, pressure)
                     lit.append(code)
                     holds[:m] &= self.x[:m] > 0.0
                 else:
@@ -1404,7 +1371,7 @@ class Core:
                         reply = V.T @ overlap.to(V.dtype)
                         cancelled = self._gain(rest, reply) * reply
                         self._absorbed = cancelled if self._absorbed is None else self._absorbed + cancelled
-                self._instar(on, seen)
+                self._instar(on)
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
                         for i, row in enumerate(codes)]

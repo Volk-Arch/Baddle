@@ -132,7 +132,7 @@ def main() -> int:
     assert after2 and any(w in ("пролив", "маяк", "тупик") for w, _ in after2), f"2-hop after() не сработал: {after2}"
 
     # Проверка дежавю: пишем сборку в MK[0], спим 8ч (переток в глубокие MK[1..4]), освобождаем из живого списка
-    # и снова рекрутируем ту же волну — _recruit должен сразу поймать дежавю (tag = 0.0)!
+    # и вновь выделяем адреса. Знакомость зависит только от оставшихся связей.
     bc_dv = BeliefCore(seed=77)
     ph_old = rng.uniform(0.0, 2.0 * np.pi, bc_dv.n)
     ph_new = rng.uniform(0.0, 2.0 * np.pi, bc_dv.n)
@@ -147,8 +147,11 @@ def main() -> int:
     assert not fam_new["deja_vu"], f"Ложное дежавю на новой волне: {fam_new}"
     k_re = bc_dv._recruit("слово:", ph_old)
     k_fr = bc_dv._recruit("слово:", ph_new)
-    assert float(bc_dv.tag[bc_dv._r(k_re)]) == 0.0, "Забытая волна с дежавю должна сразу захватываться (tag=0)"
-    assert float(bc_dv.tag[bc_dv._r(k_fr)]) == 1.0, "Новая волна должна оставаться лабильной (tag=1)"
+    old, fresh = (bc_dv.Z[bc_dv._r(k)] for k in (k_re, k_fr))
+    assert bc_dv.familiarity(old)["deja_vu"] and not bc_dv.familiarity(fresh)["deja_vu"]
+    bc_dv.MK.zero_()
+    bc_dv._refresh()
+    assert not bc_dv.familiarity(old)["deja_vu"], "Один адрес без следа в связях не должен давать дежавю"
     print(f"5) 2-hop after() + Дежавю MK[1..4] PASS: after2={after2[:3]} | deja_vu z={fam_old['z_score']:.1f} vs new z={fam_new['z_score']:.2f}")
 
     # 6) Copy-задача (read_position) + Wave-LCA Attention без softmax (attend: взвешенное смешивание + направленность + отказ)

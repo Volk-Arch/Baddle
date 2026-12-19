@@ -82,6 +82,52 @@ class PresenceTests(TestCase):
             bc.live_to(GRAIN_S)
             self.assertEqual(bc.now().labile(key), i == 0)
 
+    def test_retention_is_read_from_the_current_bonds(self):
+        bc = self.bc
+        key = bc.input(THING, self.phases[0], 0., .30)
+        bc.live_to(.30)
+        self.assertTrue(bc.now().labile(key))
+        z, y = map(bc._z, self.phases[:2])
+        bc._bond_write_both(bc.MA[0], bc._MA_tot, z, z)
+        self.assertTrue(bc.now().labile(key))
+        bc.MA.zero_()
+        bc._MA_tot.zero_()
+        bc._bond_write_both(bc.MA[0], bc._MA_tot, z, y)
+        self.assertTrue(bc.now().labile(key))
+        bc._bond_write_both(bc.MA[0], bc._MA_tot, y, z)
+        self.assertFalse(bc.now().labile(key))
+        saved = bc.to_dict()
+        self.assertNotIn("tagged", saved)
+        bc = BeliefCore.from_dict(saved)
+        self.assertFalse(bc.now().labile(key))
+        bc.MA.zero_()
+        bc._MA_tot.zero_()
+        self.assertTrue(bc.now().labile(key))
+        bc.wake_at(0)
+        bc._sweep()
+        self.assertNotIn(key, bc)
+        self.assertEqual(len(bc.episodes), 1)
+
+    def test_fading_both_directions_does_not_preserve_a_name_by_ratio(self):
+        bc = self.bc
+        key = bc.input(THING, self.phases[0], 0., .24)
+        word = bc.input(WORD, self.phases[2], 0., .24)
+        bc.live_to(.24)
+        bc.wake_at(0, slept=28800)
+        self.assertFalse(bc.now().labile(key))
+        self.assertEqual(bc.now().name_of(key)[0], word)
+        bc.wake_at(0, slept=30 * 86400)
+        self.assertTrue(bc.now().labile(key))
+        self.assertIsNone(bc.now().name_of(key)[0])
+
+    def test_stream_names_cannot_multiply_one_visual_exposure(self):
+        bc = self.bc
+        for stream in ("a", "b", "c"):
+            key = bc.input(THING, self.phases[0], 0., .30, stream=stream)
+        bc.live_to(.30)
+        self.assertAlmostEqual(bc._views[bc._r(key)][0], .30)
+        self.assertTrue(bc.now().labile(key))
+
     def test_two_copies_in_one_grain_are_not_a_repeat(self):
         for batched in (True, False):
             bc = BeliefCore(512, k_bonds=16)

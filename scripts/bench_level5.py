@@ -32,9 +32,7 @@ def _make_world(seed: int = 11, domain_context: bool = False):
         v = _rnd_vec()
         if proto is not None and proto_w > 0.0:
             v = (1.0 - proto_w) * v + proto_w * proto
-        k = bc.input(WORD, bc.project(v), t, t + 0.25, label=name)
-        bc.tag[bc._r(k)] = 0.0  # закрепляем в коре, чтобы _release не вычистил лабильные узлы
-        return k
+        return bc.input(WORD, bc.project(v), t, t + 0.25, label=name)
 
     t = 0.0
     ctx_alive = [_add_word(f"лес_{i}", t + i * 0.4) for i in range(3)]

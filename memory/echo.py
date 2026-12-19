@@ -31,7 +31,6 @@ def onset(bc, stream, row, floor=1, start=None):
     start, height, wave, cue = bc._echoes.get(key, (bc._k if start is None else start, 0, 0, 0))
     cue = cue + bc.Z[row] * bc._row_phase(row)
     bc._echoes[key] = start, height + 1, bc._advance * wave + bc.Z[row], cue
-    bc.tag[row] = 0
 
 
 def observe(bc, on, body, free):
@@ -106,7 +105,6 @@ def close(bc, stream, floor):
         bc.span[row] = max(1, bc._k - start) * GRAIN_S
         bc.lvl[row] = float(floor)
         bc._restructure()
-    bc.tag[row] = 0
     bc._input(row, phase, bc._k, bc._k + 1, False)
     if floor < 3:
         onset(bc, stream, row, floor + 1, start)

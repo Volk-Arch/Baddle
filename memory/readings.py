@@ -48,9 +48,12 @@ class Now:
         return bool(self.bc._inside(area).any())
 
     def labile(self, key) -> bool:
-        """Сборка ещё лабильна — помечена и не захвачена (метка — Frey & Morris 1997); её нет — нет."""
+        """Текущий отклик вида при очистке. Остальные адреса в очередь видов не переходят."""
         k = self.key(key)
-        return k is not None and float(self.bc.tag[self.bc._row[k]]) > 0.0
+        if k is None:
+            return False
+        r = self.bc._row[k]
+        return int(self.bc.area[r]) == THING and self.bc._labile(r)
 
     def mass(self) -> float:
         """Волновая масса прожитого на лестнице кристалла (давление сна)."""
@@ -167,13 +170,13 @@ class Now:
             return bc._response(bc._residual(z, y), rows)
 
         peak, j = response(r, words).max(0)
-        if peak > 0:
+        if peak > bc._grain_noise:
             word = int(words[j])
             back = response(word, peers)
             peak, j = back.max(0)
             here = back[peers == r].sum()
             exemplar = int(peers[j])
-            if here > 0 and bc._passage(bc.Z[exemplar], bc.Z[r]) > 0:
+            if here > bc._grain_noise and bc._passage(bc.Z[exemplar], bc.Z[r]) > 0:
                 return bc._key_at[word], float((here / peak).square()), bc._same_view(exemplar, bc.Z[r])
         return None, 0.0, False
 
@@ -204,14 +207,19 @@ class Now:
         phrase[[bc._r(w) for w in members if w in bc]] = True
 
         def separate(scores, mask, noise):
-            # Второй образ должен звучать и после вычитания более сильного соседа.
+            # Уже восстановленная часть сцены гасит своё эхо в следующих откликах.
             rows = (mask & (scores > noise)).nonzero().flatten()
             if rows.numel() > 1:
-                level = scores[rows]
-                z = bc.Z[rows]
-                overlap = (z @ z.mH).real / bc.n
-                echo = (overlap * level).masked_fill(level <= level[:, None], 0).amax(1)
-                rows = rows[phrase[rows] | (level - echo > noise.expand_as(scores)[rows])]
+                rows = rows[scores[rows].argsort(descending=True, stable=True)]
+                front = torch.zeros_like(q)
+                keep = phrase[rows]
+                floor = noise.expand_as(scores)
+                for i, r in enumerate(rows.tolist()):
+                    z = bc.Z[r]
+                    left = scores[r] - ((z.conj() @ front).real / bc.n).clamp_min(0.)
+                    keep[i] |= left > floor[r]
+                    front += z * (left.clamp_min(0.) * keep[i])
+                rows = rows[keep]
             return rows
 
         noise = seen.norm().clamp_min(bc.n**.5) * scale

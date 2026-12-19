@@ -18,7 +18,7 @@ from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, K_BONDS, LADDER, N_UNITS,
 from memory.crystal import clock, lattice as _crystal_lattice
 
 #: состояние строки — вещественные · комплексные волны (n)
-_ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "tag", "last", "wt", "place_wt")
+_ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "last", "wt", "place_wt")
 _WAVES = ("Z", "lex")
 #: активность — гаснет при пробуждении; прочее — память
 _ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
@@ -120,11 +120,11 @@ class BeliefCore(Core):
                 else:
                     k = key
                     self._alloc(k, wave)
-                self.tag[self._row[k]] = 0.0
             if label and self._use_labels:
                 self._labels.setdefault(k, str(label))
             self._last[area] = k
-        self._sound(k, wave, t0, t1, replay, stream, onset)
+        # Поток разделяет последовательности слов. Одинаковый вид имеет одну экспозицию.
+        self._sound(k, wave, t0, t1, replay, stream if area == WORD else None, onset)
         return k
 
     def incident(self, wave, strength: float, stream=None) -> None:
@@ -304,9 +304,26 @@ class BeliefCore(Core):
     def _recruit(self, kind: str, phases) -> str:
         key = f"{kind}#{self._born}"
         self._born += 1
-        r = self._alloc(key, phases)
-        self.tag[r] = float(not self.familiarity(self.Z[r])["deja_vu"])
+        self._alloc(key, phases)
         return key
+
+    def _labile(self, r):
+        """Остаётся ли опора вне последнего взгляда и собственного эха?"""
+        z = self.Z[r]
+        if r in self._views:
+            exposure = self._views[r][1][0]
+            prior = TAU_S * self.lex[r] - exposure
+            if (z.conj() @ prior).real / self.n > self._floor(exposure):
+                return False
+        # Оба хода прямые. Односторонняя запись не может подтвердить себя сопряжением.
+        reply = self._bond_read(self._MA_tot, z)
+        direct = (z.conj() @ reply).real / self.n
+        other = reply - direct * z
+        # hop переносит фазу. Возвращаем амплитуду первого плеча перед сравнением мощностей.
+        back = self._bond_read(self._MA_tot, other) * (other.norm() * self.x_min)
+        support = (z.conj() @ back).real / self.n
+        noise = (back.norm() + reply.norm().square() * self.x_min) * (float(np.sqrt(np.log(self.n))) / self.n)
+        return bool(support <= direct.square() + noise + self._grain_noise**2)
 
     def _sweep(self) -> None:
         torch, dev = torch_device()
@@ -316,7 +333,8 @@ class BeliefCore(Core):
         busy = (self.x[:m] > 0) | (self.trace[:m] > 0)
         if self._src:
             busy[torch.as_tensor([s[0] for s in self._src if s[0] < m], device=dev, dtype=torch.long)] = True
-        self._release((self.live[:m] & (self.tag[:m] > 0) & ~busy).nonzero().flatten().tolist())
+        idle = self.live[:m] & (self.area[:m] == THING) & ~busy
+        self._release([r for r in idle.nonzero().flatten().tolist() if self._labile(r)])
 
     def _flow(self) -> None:
         """Окна времени и прямой вход в поле. Фразы звучат через MC."""
@@ -404,12 +422,10 @@ class BeliefCore(Core):
         key = self._key_at
         ph = np.angle(self.Z[: self._m].cpu().numpy())
         lex = self.lex[: self._m].cpu().numpy()
-        tag = self.tag[: self._m].cpu().numpy()
         out = {
             "n_units": self.n, "seed": self._seed, "k_bonds": self._lat.k,
             "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
             "sums": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if np.any(lex[r])},
-            "tagged": [key[r] for r in rows if tag[r] > 0],
             "labels": {k: v for k, v in self._labels.items() if k in self._row},
             "links": [[k, v[0], float(v[1])] for k, v in self.link.items()],
             "spectral": {key[r]: height for r, height in self._spectral.items()},
@@ -454,8 +470,6 @@ class BeliefCore(Core):
         for k, (re, im) in d["sums"].items():
             inst.lex[row[str(k)]] = torch.as_tensor(np.asarray(re) + 1j * np.asarray(im), dtype=torch.complex64, device=dev)
             inst._changed.add(row[str(k)])
-        for k in d["tagged"]:
-            inst.tag[row[str(k)]] = 1.0
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
         inst.link = {str(k): (str(lead), float(e)) for k, lead, e in d["links"]}
         inst._born = int(d["born"])

@@ -35,9 +35,9 @@ NEAR_M = 3.0                         # клетка улицы своя — ро
 
 def _built(rt) -> dict:
     """Строение по связке: сборок вещей и мест, лабильные — вне."""
-    bc = rt.substrate.belief_core.to_dict()
-    tagged = set(bc["tagged"])
-    keys = [k for k in bc["nodes"] if k not in tagged]
+    bc = rt.substrate.belief_core
+    now = bc.now()
+    keys = [k for k in bc._row if not now.labile(k)]
     return {"вещь": sum(1 for k in keys if k.startswith("вещь:")), "место": sum(1 for k in keys if k.startswith("место:"))}
 
 
