@@ -8,9 +8,74 @@ from house.device import torch_device
 from memory.field import BeliefCore, GRAIN_S, THING
 
 
+class OrderTests(TestCase):
+    def test_coordinates_and_galois_shadow(self):
+        from memory.crystal import TAU, crystal
+        shift = np.array([.25, -.5])
+        box = [(-4., 4.), (-3., 3.)]
+        p, s = crystal(box, 1.4, shift, shadow=True)
+        np.testing.assert_array_equal(p, crystal(box, 1.4, shift))
+        self.assertTrue((np.linalg.norm(s - shift, axis=1) <= 1.4).all())
+        # Обе проекции восстанавливают одну целочисленную пару (a,b).
+        b = (p / [TAU**.5, 1] - s * [TAU**.5, 1]) / np.sqrt(5)
+        a = p / [TAU**.5, 1] - TAU * b
+        np.testing.assert_allclose([a, b], np.rint([a, b]), atol=1e-12)
+
+    def test_reciprocity_requires_two_independent_probes(self):
+        from memory.crystal import encounters
+        # Общая волна в обоих потоках сохраняется даже при разрыве обеих связей.
+        u, v, other, common = np.random.default_rng(817).choice([-1., 1.], (4, 4096, 1))
+        a, b = common + u, common + v
+        a[2:] += v[:-2]
+        b[2:] += u[:-2]
+
+        def response(probe, received):
+            return encounters(probe, received, [0], [0], [2])[0] / (len(probe) - 2)
+
+        self.assertAlmostEqual(response(u, b), 1, delta=.08)
+        self.assertAlmostEqual(response(v, a), 1, delta=.08)
+        self.assertAlmostEqual(response(v, common + u), 0, delta=.08)
+        self.assertAlmostEqual(response(other, b), 0, delta=.08)  # старая запись, новая проба
+        self.assertEqual(response(u, b) + response(u, -b), 0)
+
+    def test_direction_in_a_single_real_channel(self):
+        from memory.crystal import encounters
+
+        def read(signal):
+            a = np.sign(np.diff(np.abs(signal)))[:, None]
+            k = np.arange(1, 6)
+            i = np.zeros_like(k)
+            pair = encounters(a, a, i, i, k)
+            chain = encounters(a[:-1], a[:-1]*a[1:], i, i, k)
+            return pair, chain
+
+        signal = np.array([0., 3., 2., -1., 6., 7., 8., 9., 4., 2.])
+        pair, chain = read(signal)
+        back, reverse = read(signal[::-1])
+        np.testing.assert_array_equal(pair, back)
+        self.assertFalse(np.array_equal(chain, reverse))
+        np.testing.assert_array_equal(chain, read(-signal)[1])
+
+
 class StreamTests(TestCase):
     def setUp(self):
         self.bc = BeliefCore(n_units=512, k_bonds=16)
+
+    def test_pair_counts_agree_with_the_live_delayed_front(self):
+        from memory.crystal import encounters
+        torch, _ = torch_device()
+        lat = self.bc._lat
+        rng = np.random.default_rng(310)
+        x, y = (rng.normal(size=(2, 12, lat.n)) + 1j*rng.normal(size=(2, 12, lat.n))).astype('complex64')
+        src, dst = lat.past.cpu().numpy(), lat.future.cpu().numpy()
+        edges = encounters(x, y, src, dst, lat.ticks)
+        weight = 1 / np.sqrt(np.bincount(src)[src] * np.bincount(dst)[dst])
+        history = [torch.zeros_like(self.bc.H)] * lat.delays[-1]
+        total = 0
+        for a, b in zip(x, y):
+            total += np.vdot(lat.arrive(history).cpu().numpy(), b)
+            history = [torch.as_tensor(a, device=self.bc.H.device)] + history[:-1]
+        np.testing.assert_allclose(edges @ weight, total, rtol=1e-5, atol=1e-5)
 
     def test_diamond_clock_and_delayed_front(self):
         from memory.crystal import proper_ticks

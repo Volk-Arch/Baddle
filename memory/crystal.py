@@ -3,7 +3,7 @@
 Формула мира (cut-and-project над полем Q(τ), τ = (1 + √5)/2, τ′ = −1/τ):
     координаты события — числа a + bτ; тень — a + bτ′; событие есть ⟺ |тень| ≤ r.
 
-Единый кристалл без развилок (`N_UNITS = 16 384`, `K_BONDS = 64` → 1 048 576 кристаллических связей на 10D решётке):
+Единый кристалл без развилок (`N_UNITS = 16 384`, `K_BONDS = 96` → 1 572 864 кристаллических связей на 10D решётке):
   - `lattice(n)` → кэшированная геометрия 10D кристалла `(nbr, w_hop, step, hop)` на устройстве среды;
   - память «раньше» (`ME`), со-удержания (`MA`) и со-возбуждения (`MK`) живёт в локальных комплексных связях
     кристалла `(LADDER, n, k)`, без единой `M × M` синаптической матрицы!
@@ -61,24 +61,39 @@ def numbers(lo: float, hi: float, rlo: float, rhi: float) -> tuple[np.ndarray, n
     return np.concatenate(C), np.concatenate(Cp)
 
 
-def crystal(box, r: float, shift=None) -> np.ndarray:
-    """Точки золотого квазикристалла в `box` = [(lo, hi), …] с тенью в шаре радиуса `r`."""
+def crystal(box, r: float, shift=None, shadow=False):
+    """Точки золотого квазикристалла в `box` = [(lo, hi), …] с тенью в шаре радиуса `r`. С `shadow=True` возвращает и тень."""
     (tl, th), *space = box
     s = [0.0] * len(box) if shift is None else list(shift)
     c, cp = numbers(tl / _ST, th / _ST, (s[0] - r) / _SI, (s[0] + r) / _SI)
-    axes = [(c * _ST, (cp * _SI - s[0]) ** 2)]
+    axes = [(c * _ST, cp * _SI)]
     for k, (lo, hi) in enumerate(space, 1):
-        c, cp = numbers(lo, hi, s[k] - r, s[k] + r)
-        axes.append((c, (cp - s[k]) ** 2))
-    P, W = np.zeros((1, len(box))), np.zeros(1)
-    for k, (c, w2) in enumerate(axes):
-        P = np.repeat(P, len(c), 0)
+        axes.append(numbers(lo, hi, s[k] - r, s[k] + r))
+    P = np.zeros((1, len(box)))
+    S, W = np.zeros_like(P), np.zeros(1)
+    for k, (c, star) in enumerate(axes):
+        P, S = (np.repeat(a, len(c), 0) for a in (P, S))
         W = np.repeat(W, len(c))
         P[:, k] = np.tile(c, len(P) // len(c))
-        W += np.tile(w2, len(W) // len(c))
+        S[:, k] = np.tile(star, len(S) // len(c))
+        W += (S[:, k] - s[k]) ** 2
         keep = W <= r * r
-        P, W = P[keep], W[keep]
-    return P[np.argsort(P[:, 0], kind="stable")]
+        P, S, W = P[keep], S[keep], W[keep]
+    order = P[:, 0].argsort(kind="stable")
+    return (P[order], S[order]) if shadow else P[order]
+
+
+def cut(n: int):
+    """Те же узлы, что в среде, и их сопряжённые координаты до центрирования."""
+    r, L = (1.62, 1.7) if n <= 2000 else ((1.82, 2.4) if n <= 8000 else ((1.98, 3.2) if n <= 18000 else (2.06, 3.5)))
+    while True:
+        pts, stars = crystal([(-L, L)] * 4 + [(-1.0, 1.0)] * 6, r, shadow=True)
+        if len(pts) >= n:
+            break
+        r += 0.12
+        L += 0.35
+    ix = np.argsort(np.linalg.norm(pts, axis=1))[:n]
+    return pts[ix], stars[ix]
 
 
 def causal_layers(points, neighbors):
@@ -106,6 +121,32 @@ def proper_ticks(points, src, dst):
         before = b[:, :1] - p[:, 0] > distance.cdist(b[:, 1:], p[:, 1:])
         volume[i:i+128] = (after & before) @ count
     return (1 + 2 * volume[back]) ** 0.25
+
+
+def encounters(before, after, src, dst, ticks):
+    """Встречи на сравнимых парах за время двух потоков (такт × канал).
+
+    На каждом ребре суммируется настоящий вход × сопряжённый запоздалый.
+    Для чистого порядка на входе достаточно знаков изменения показаний.
+    При перестановке потоков измеряется другое направление связи.
+    """
+    x, y = np.asarray(before), np.asarray(after)
+    if x.ndim != 2 or y.ndim != 2 or len(x) != len(y):
+        raise ValueError("Нужны два потока на общей оси времени")
+    src, dst, ticks = np.asarray(src), np.asarray(dst), np.asarray(ticks, dtype=float)
+    if (ticks.ndim != 1 or src.shape != ticks.shape or dst.shape != ticks.shape
+            or not np.all(np.isfinite(ticks) & (ticks >= 1))):
+        raise ValueError("Для каждой пары требуется задержка хотя бы в один такт")
+    dtype = np.result_type(x, y, float)
+    result = np.zeros(len(ticks), dtype=dtype)
+    # Та же линейная интерполяция, что в arrive. Считаем по рёбрам, без матрицы узел × узел.
+    for lag in range(1, min(len(x), 1 + int(np.ceil(ticks.max(initial=0))))):
+        share = 1 - np.abs(ticks - lag)
+        edges = np.flatnonzero(share > 0)
+        for start in range(0, len(edges), 128):
+            e = edges[start:start+128]
+            result[e] += share[e] * np.einsum("ti,ti->i", x[:-lag, src[e]].conj(), y[lag:, dst[e]], dtype=dtype)
+    return result
 
 
 def delayed_edges(n, past, future, weight, ticks):
@@ -162,14 +203,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
                 swallowed()
                 loaded = False
         if not loaded:
-            r, L = (1.62, 1.7) if n <= 2000 else ((1.82, 2.4) if n <= 8000 else ((1.98, 3.2) if n <= 18000 else (2.06, 3.5)))
-            while True:
-                pts = crystal([(-L, L)] * 4 + [(-1.0, 1.0)] * 6, r)
-                if len(pts) >= n:
-                    break
-                r += 0.12
-                L += 0.35
-            pts = pts[np.argsort(np.linalg.norm(pts, axis=1))[:n]].astype(np.float64)
+            pts, _ = cut(n)
             pts -= pts.mean(axis=0, keepdims=True)
 
             events = pts[:, :4]

@@ -137,17 +137,9 @@ class CrystalProjector:
     """Проецирует реальную комплексную волну H(t) ∈ ℂ^N на 2D сечение 10D золотого квазикристалла Z[τ]¹⁰."""
 
     def __init__(self, n_units: int, size: int = 340):
-        from memory.crystal import crystal
+        from memory.crystal import cut
         self.size = size
-        n = int(n_units)
-        r, L = (1.98, 3.2) if n <= 18000 else (2.06, 3.5)
-        while True:
-            pts = crystal([(-L, L)] * 4 + [(-1.0, 1.0)] * 6, r)
-            if len(pts) >= n:
-                break
-            r += 0.12
-            L += 0.35
-        pts = pts[np.argsort(np.linalg.norm(pts, axis=1))[:n]].astype(np.float64)
+        pts, _ = cut(int(n_units))
         pts -= pts.mean(axis=0, keepdims=True)
         ang = np.arange(10) * (2.0 * np.pi / 10.0) + 0.18
         px = pts @ np.cos(ang)

@@ -125,6 +125,66 @@ def trial(photos, sounds, names, pair, swap=False, holdout=False):
     return scores
 
 
+def intervention(folder, sounds=None, delays=(3, 5, 9)):
+    """Как меняется отклик при смене команды взгляда или громкости?"""
+    from scipy.sparse import csr_matrix
+    from scipy.spatial import cKDTree
+    from memory.crystal import cut, causal_layers, proper_ticks, encounters
+
+    p, s = cut(2048)
+    p -= p.mean(axis=0)
+    s -= s.mean(axis=0)
+
+    def pairs(space):
+        neighbors = cKDTree(space).query(space, k=33)[1][:, 1:]
+        return causal_layers(p, neighbors)[:2]
+
+    # Замыкание только для малого стенда. Считаем каждую достижимую пару один раз.
+    i, j = pairs(p)
+    step = csr_matrix((np.ones(len(i), bool), (i, j)), shape=(len(p), len(p)))
+    paths = front = step
+    while front.nnz:
+        front = front @ step
+        paths = paths + front
+    cones = {"direct": (j, proper_ticks(p, i, j))}
+    for name, (a, b) in (("shadow", pairs(s)), ("paths", paths.nonzero())):
+        ix = np.random.default_rng(77).choice(len(a), len(i), replace=False)
+        cones[name] = b[ix], proper_ticks(p, a[ix], b[ix])
+    # Контроль без геометрии. Все каналы на всех целых задержках до самой длинной пробы.
+    cones["flat"] = np.tile(np.arange(64), max(delays)), np.repeat(np.arange(1, max(delays)+1), 64)
+
+    def compare(command, response, lag, channels, ticks):
+        # Две независимые команды. Для контроля переигрываем первый ответ при второй команде.
+        u, v = np.sign(np.diff(command[:, lag:, None], axis=1))
+        a, b = np.sign(np.diff(response[:, lag:], axis=1))
+
+        def read(x, y):
+            z = encounters(x, y, np.zeros_like(channels), channels % y.shape[1], ticks)
+            return z / max(np.linalg.norm(z), 1e-15)
+        return read(u, a) @ (read(v, b) - read(v, a))
+
+    photos = sorted(folder / photo for _, photo in FILES)
+    sounds = sorted(sounds) if sounds is not None else sorted(folder / (stem + ".wav") for stem, _ in FILES)
+    scores = {}
+    for sensor, files in (("view", photos), ("audio", sounds)):
+        for seed, file in enumerate(files, 376):
+            cmd = np.random.default_rng(seed).uniform(-1, 1, (2, 240))
+            if sensor == "view":
+                pic = cv2.resize(cv2.imread(str(file), 0), (80, 80))
+                crops = [cv2.resize(pic[8:72, x:x+64], (8, 8), interpolation=cv2.INTER_AREA)
+                         for x in np.rint(8 + 6*cmd.ravel()).astype(int)]
+                views = np.array(crops, float).reshape(2, 240, 64)
+            else:
+                samples = wavfile.read(file)[1].astype(float)
+                rms = np.array([np.sqrt(np.mean(w*w)) for w in np.array_split(samples, 240)])
+            for lag in delays:
+                y = (np.roll(views, lag, axis=1) if sensor == "view" else
+                     ((1 + .5*np.roll(cmd, lag, axis=1)) * rms)[:, :, None])
+                for name, cone in cones.items():
+                    scores.setdefault(f"{sensor}_{name}_{lag}", []).append(compare(cmd, y, lag, *cone))
+    return scores
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folder", type=Path, default=ROOT / "scratchpad")
@@ -132,7 +192,7 @@ def main():
     args = parser.parse_args()
     host_threads()
     data = stimuli(args.folder, args.download)
-    results = {}
+    results = intervention(args.folder)
     for pair in range(len(FILES)//2):
         scores = trial(*data, pair) | trial(*data, pair, swap=True) | trial(*data, pair, holdout=True)
         print(pair + 1, {k: np.round(v, 5).tolist() for k, v in scores.items()}, flush=True)
