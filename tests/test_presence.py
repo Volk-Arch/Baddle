@@ -35,6 +35,20 @@ class PresenceTests(TestCase):
             self.scene(0, 2, 3, 6)
             self.scene(1, 4, 5, 7)
 
+    def test_simultaneous_views_compete_without_a_fixed_number_of_slots(self):
+        from memory.field import OTHER
+        bc = BeliefCore(4096, k_bonds=32)
+        rng = np.random.default_rng(309)
+        for i in range(160):
+            bc._alloc(str(i), rng.uniform(0, 2*np.pi, bc.n))
+        for i in range(80):
+            bc.input(OTHER, bc.now().phases(str(i)), 0, GRAIN_S, key=str(i))
+        bc.live_to(2 * GRAIN_S)
+        self.assertEqual({k for k, _ in bc.now().held()}, {str(i) for i in range(80)})
+        rows = bc.live.nonzero().flatten()
+        chosen, *_ = bc._settle(rows, bc._cue(bc.Z[:80].sum(0)))
+        self.assertGreater(int((chosen < 80).sum()), 64)
+
     def test_self_echo_cannot_secure_a_new_view(self):
         for i in (0, 1):
             bc = BeliefCore(512, k_bonds=16)

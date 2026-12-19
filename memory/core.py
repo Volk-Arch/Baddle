@@ -765,6 +765,11 @@ class Core:
             out[need] = c
         return out
 
+    def _overlap(self, z):
+        """Взаимное торможение прошедших шумовой порог сборок."""
+        g = ((z.conj() @ z.T).real / self.n).clamp_min(0)
+        return g.fill_diagonal_(0)
+
     def _settle(self, rows, c, floor_bar: float = 0.0):
         """Подсказка `c` звучит популяции `rows` из покоя до неподвижной точки аттрактора (L3 / surfaced)."""
         torch, _dev = torch_device()
@@ -778,13 +783,7 @@ class Core:
         rows, Zc, b = rows[on], Zc[on], b[on]
         if rows.numel() == 0:
             return rows, b, b, b
-        # Ограничиваем LCA-подмножество топ-64 сильнейшими кандидатами (при большом словаре 500–2000 слов
-        # у 2σ отсечки выживают максимум ~10–30; cap=64 гарантирует O(1) скорость и память даже при шумной подсказке!)
-        if rows.numel() > 64:
-            top = b.topk(64).indices
-            rows, Zc, b = rows[top], Zc[top], b[top]
-        G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0)
-        G.fill_diagonal_(0.0)
+        G = self._overlap(Zc)
         ctx_g = self._context(rows)
         u = torch.zeros_like(b)
         a = torch.zeros_like(b)
@@ -823,14 +822,9 @@ class Core:
         if cand.numel() == 0:
             self.u[:m].mul_(0.75 ** _M_STEPS)
             return torch.zeros_like(self.x)
-        if cand.numel() > 32:
-            score = torch.maximum(b[cand], u[cand])
-            cand = cand[score.topk(32).indices]
         bc, uc, Zsub = b[cand], u[cand], Zc[cand]
         fl = self.lvl[cand].round()
-        # Локальное перекрытие ≤32 активных кандидатов одним быстрым GEMM (в 15× быстрее цикла по n=16384!)
-        G = ((Zsub.conj() @ Zsub.T).real / self.n).clamp(min=0.0) * (fl[:, None] == fl[None, :]).to(bc.dtype)
-        G.fill_diagonal_(0.0)
+        G = self._overlap(Zsub) * (fl[:, None] == fl[None, :])
         ac = torch.where(uc > lam, uc.clamp(max=1.0), torch.zeros_like(uc))
         if self._mk_active and bool((ac > 0.0).any()):
             ctx_g = self._context(cand)
