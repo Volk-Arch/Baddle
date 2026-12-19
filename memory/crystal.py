@@ -465,6 +465,14 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     def _spmv(x):
         return (x[..., h_idx_t] * h_val_t).sum(dim=-1)
 
+    def velocity(x):
+        """Касательная к свободной волне в текущем поле, без шага во времени."""
+        return (-1j * omega) * _spmv(x)
+
+    def local_rate():
+        """Норма начальной скорости единичного импульса в каждом узле."""
+        return abs(omega) * torch.linalg.vector_norm(h_val_t, dim=-1)
+
     def propagate(x, backward: bool):
         cs = cb if backward else cf
         t0 = x
@@ -514,5 +522,5 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
         n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, reverse=reverse, step=step, gather=gather, hop=hop, past=past, future=future, front=front, order=order_response,
-        delays=delays, arrive=arrive, ticks=ticks, layers=cone)
+        velocity=velocity, local_rate=local_rate, delays=delays, arrive=arrive, ticks=ticks, layers=cone)
     return hit

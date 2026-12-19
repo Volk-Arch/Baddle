@@ -65,6 +65,39 @@ class TimeTests(TestCase):
         torch.testing.assert_close(short(short(x)), long(x))
         torch.testing.assert_close(short(short(x), backward=True), x)
 
+    def test_local_rate_and_motion_of_one_field(self):
+        torch, _ = torch_device()
+        lat = lattice(512, 16)
+        rate = lat.local_rate()
+        rows = torch.stack((rate.argmin(), rate.argmax()))
+        impulses = torch.zeros((2, lat.n), device=rows.device, dtype=torch.complex128)
+        impulses[0, rows[0]] = impulses[1, rows[1]] = 1
+        torch.testing.assert_close(lat.velocity(impulses).norm(dim=1), rate[rows].double())
+        self.assertLess(rate.min().item(), rate.max().item())
+        # Производная в том же состоянии, без второго поля и выбора времени запуска.
+        dt = .001
+        tiny = lattice(512, 16, dt=dt)
+        slope = (tiny.step(impulses) - tiny.step(impulses, backward=True)) / (2*dt)
+        torch.testing.assert_close(slope, lat.velocity(impulses), atol=1e-6, rtol=1e-5)
+
+    def test_new_pulse_cannot_supply_its_own_slope(self):
+        torch, _ = torch_device()
+        bc = BeliefCore(512, k_bonds=16)
+        lat = bc._lat
+        ports = torch.stack([bc._z(a) for a in np.random.default_rng(17).uniform(0, 2*np.pi, (12, bc.n))])
+        old, new = ports[7], ports[3]
+        h = old
+        for _ in range(32):
+            h = lat.step(h)
+        for gain in (.25, 1., 2.):
+            field = h + gain*new
+            slope = (ports.conj() @ lat.velocity(field)).real / bc.n
+            torch.testing.assert_close(slope[3], (new.conj() @ lat.velocity(h)).real / bc.n)
+            first = slope.argmin()
+            self.assertEqual(int(first), 7)
+            residue = bc._residual(ports[first], field)
+            self.assertEqual(int((ports.conj() @ residue).real.argmax()), 3)
+
     def test_retarded_fourier_and_adjoint(self):
         torch, _ = torch_device()
         bc = BeliefCore(512, k_bonds=16)
