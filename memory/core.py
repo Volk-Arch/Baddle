@@ -878,6 +878,16 @@ class Core:
         return rows[keep], a[keep]
 
     # ── L3 тождество ──
+    def _motion_return(self, z, image=None):
+        """Снимаем фазу подсказки. В остатке ожидается центр прожитого движения."""
+        center = z.conj() * self._read_hop(self._MK_tot, z)
+        if image is not None:
+            # Имя должно объяснить центр лучше, чем сам текущий ракурс.
+            gain = (image - z).conj() * center
+            if gain.real.mean() <= self._floor(gain):
+                return 0.
+        return float((z.conj() @ center).real / self.n)
+
     def _same_view(self, r, cue):
         """У прежнего образца должно хватить прожитого изменения на остаток нового вида."""
         if self._same_phase((self.Z[r].conj() @ cue).real / self.n):
@@ -890,7 +900,7 @@ class Core:
     def _identify(self, pop, c) -> tuple:
         rows, b, u, a = self._settle(pop, c)
         if rows.numel() == 0:
-            return rows, None, 0.0, False
+            return None, 0.0, False
         j = int(u.argmax())
         r = int(rows[j])
         mine = float(((self.Z[r] - self._axes()[r]).conj() @ self.Z[r]).real) / self.n
@@ -898,7 +908,7 @@ class Core:
         ctx = 1.0 if int(self.area[r]) == PLACE else float(self._context(rows[j:j + 1])[0])
         e = ctx * min(1.0, max(0.0, (float(b[j]) - usual) / max(mine - usual, 1e-12)))
         familiar = float(b[j]) > chance and float(a[j]) > HALF_SATURATED and ctx > HALF_SATURATED
-        return rows[(a > 0.0) & (b > chance)], r, (1.0 if familiar else e), familiar
+        return r, (1.0 if familiar else e), familiar
 
     def _lures(self, pop, c) -> tuple:
         bound = TWO_SIGMA / float(np.sqrt(2.0 * self.n))
@@ -915,18 +925,17 @@ class Core:
 
     def explain(self, area: int, cue, floor: "int | None" = None) -> tuple:
         m = self._m
-        if m == 0:
-            return None, 0.0, False
         pop = self.live[:m] & (self.area[:m] == area)
         if floor is not None:
             pop &= self.lvl[:m] == float(floor)
         c = self._cue(cue)
-        _rows, r, e, familiar = self._identify(pop.nonzero().flatten(), c)
-        if r is None:
-            return None, 0.0, False
-        # Знакомость управляет пластичностью и сном. Тождество читается отдельно.
+        r, e, familiar = self._identify(pop.nonzero().flatten(), c)
         same = self._same_view(r, c) if r in self._views else familiar
-        return self._key_at[r], e, same
+        if area == THING and not same and self._mk_active:
+            score = self._motion_return(c)
+            if r is None or score > HALF_SATURATED:
+                return None, max(0., min(1., score)), score > HALF_SATURATED
+        return self._key_at[r] if r is not None else None, e, same
 
     # ── запросы подсказкой (L2, только чтение) ──
     def surfaced(self, cue, floor: int, besides=()) -> list:
@@ -982,6 +991,12 @@ class Core:
 
     def tuned(self, area: int, cues) -> np.ndarray:
         torch, _dev = torch_device()
+        if self._forecast is not None and len(cues):
+            # Направления даёт сам глаз. Для проекции прогноза зрительные строки не нужны.
+            phases = torch.as_tensor(cues, device=self.H.device)
+            z = torch.exp(1j * phases.double()).to(self.H.dtype)
+            a = self._projection(self._forecast, z)
+            return (1. - (a.max() - a).clamp_max(1.)).cpu().numpy()
         weights = self._inside(area)
         rows = weights.nonzero().flatten()
         if rows.numel() == 0 or not len(cues):
@@ -1177,7 +1192,6 @@ class Core:
             t1 = tr[:m] * kp * (1.0 - oth)
             t1 = t1 * (t1 >= self.x_min)
             tr[:m].copy_(torch.maximum(t1 + ev * (1.0 - t1), sounding))
-        self.last[:m].copy_(torch.where(ev > 0.0, torch.full((m,), float(k), device=dev), self.last[:m]))
 
         # Зажигание целого возвращает волну из MC в живую речь.
         lit = (x0 <= 0.0) & (x > 0.0) & (free[:m] > 0.0) & (self.ign[:m] < self.x_min)
@@ -1191,14 +1205,15 @@ class Core:
     def _instar(self, on) -> None:
         torch, _dev = torch_device()
         ended = False
-        for r, k0, k1, zin, dream, _stream in on:
+        self._fold_views(r for r, start, _, z, dream, _ in on
+                         if start + 1 == self._k and not dream and z is not None and r in self._views)
+        for r, _k0, k1, zin, dream, _stream in on:
             ended |= self._k >= k1
             if zin is None:
                 continue
             area = int(self.area[r])
             if area == THING and not dream:
-                trace = None if self._k == k0 + 1 else self._views.get(r)
-                self._views[r] = timewaves.observe(trace, zin, self._lat.omega, GRAIN_S)
+                self._views[r] = timewaves.observe(self._views.get(r), zin, self._lat.omega, GRAIN_S)
             self._changed.add(r)
             w = self.x[r] * (GRAIN_S / TAU_S)
             self.lex[r] += w * zin
@@ -1322,7 +1337,7 @@ class Core:
             Zs = self.Z[ci] if ci.numel() > 0 else self.Z[:0]
             starts = {s[0] for s in self._src if s[1] == self._k}
             if ci.numel() > 0:
-                new = torch.as_tensor([self._surprise(int(r)) if int(r) in starts else 0.0 for r in ci.tolist()],
+                new = torch.as_tensor([r in starts for r in ci.tolist()],
                                       dtype=torch.float32, device=dev) * self._heft(ci)
             else:
                 new = torch.zeros(0, device=dev)
@@ -1380,19 +1395,11 @@ class Core:
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]
             self._aff = [s for s in self._aff if s[2] > self._k]
-            if k_next in world:
-                self._sweep()
             if self._k % AGE_GRAINS == 0:
+                self._sweep()
                 self._age(AGE_GRAINS * GRAIN_S)
             self._flow()
         return out
-
-    def _surprise(self, r: int) -> float:
-        k = self._key_at[r]
-        if int(self.area[r]) != THING or float(self.last[r]) >= 0.0 or k not in self.link or self.link[k][0] not in self:
-            return 1.0
-        p = float(self.u[self._r(self.link[k][0])].clamp(0.0, 1.0))
-        return (1.0 - p) / max(1.0 - float(self.u[r].clamp(0.0, 1.0)), 1e-6)
 
     # ── L11 лестница сосудов прямо на связях 10D кристалла (0 матриц M×M!) ──
     def _ladder(self, dt: float):

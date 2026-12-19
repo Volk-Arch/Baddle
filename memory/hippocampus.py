@@ -1,22 +1,5 @@
-"""Гиппокамп — индекс прожитого (Teyler & DiScenna 1986) и БЫСТРАЯ ПАМЯТЬ рядом с медленной корой (дополняющие системы —
-McClelland, McNaughton & O'Reilly 1995). Эпизод речи — целое среды. Звучание хранит MC, совместный отклик
-читает `speech.meaning.resonance`. Гиппокамп хранит адреса целых и очередь ночного закрепления.
-Эпизод ВЕЩИ — неузнанный
-корой вид: днём он строения не рождает и падает из коры эпизодом (`BeliefCore.episodes`: волна ⊕ ход ракурса ⊕ клетка места; L12); КАЖДУЮ
-НОЧЬ гиппокамп проигрывает свои эпизоды коре (реплей — Wilson & McNaughton 1994) ПО МЕСТАМ — эпизоды одной клетки подряд,
-клетки в порядке первой встречи (сборка места реактивирует встреченное в нём — Ólafsdóttir, Bush & Barry 2018), — эпизод
-за миг, тем же входом, что днём мир, с клеткой места рядом, — и кора учится строению со скоростью сна: вещь рождается из
-повтора, сегодняшнего или прежних ночей (повтор через дни лежит в одной клетке подряд). Темп — дня, не сжатый: окна следа —
-законы в секундах, и проигрыш эпизод за зерно размазывал контекст места по десяткам эпизодов (⊗ 10-27). Эпизод уходит, когда стал корой (его припомнили — впитан — или его
-след захвачен повтором) или когда прожил сном время однократной записи в последней ступени лестницы синапса (~3 сут)."""
+"""Адреса фраз и очередь речевого повтора. Следы движения остаются в MK."""
 from __future__ import annotations
-
-from house.laws import MOMENT_S
-from memory.core import LADDER, TAU_PTP_S, TAU_S
-from memory.field import PLACE, THING
-
-#: сколько эпизод ждёт повтора, с сна — время последней ступени лестницы синапса (ступень ×8 медленнее; `memory.core`)
-KEEP_S = 8.0 ** (LADDER - 1) * TAU_PTP_S
 
 
 class Hippocampus:
@@ -53,35 +36,6 @@ class Hippocampus:
             count += 1
         self._pending.clear()
         return count
-
-    def replay(self, bc, slept: float) -> int:
-        """Проиграть виды по местам и вернуть выдержку узнанному следу.
-        В очереди остаются ещё не усвоенные эпизоды до возраста KEEP_S."""
-        eps, bc.episodes = bc.episodes, []
-        first = {}
-        for i, ep in enumerate(eps):
-            first.setdefault(ep.place, i)
-        eps.sort(key=lambda ep: first[ep.place])
-        t = bc.lived_to
-        for ep in eps:
-            kid = bc.input(THING, ep.phases, t, t + MOMENT_S, replay=True)
-            r = bc._r(kid)
-            familiar = bc.familiarity(bc.Z[r])["deja_vu"]
-            if ep.place is not None and ep.place in bc:
-                bc.input(PLACE, None, t, t + MOMENT_S, key=ep.place, replay=True)
-            t += MOMENT_S
-            bc.live_to(t)
-            if familiar or not bc._labile(r):
-                if ep.trace is not None and r not in bc._views:
-                    # Возвращаем и ход ракурса, и интеграл прежней экспозиции.
-                    duration, modes = ep.trace
-                    modes = modes.to(bc.Z.device)
-                    bc._views[r] = duration, modes
-                    bc.lex[r] += modes[0] / TAU_S
-                    bc.wt[r] += duration / TAU_S
-            elif bc.now().explained(kid)[1] < 1. and ep.age + slept < KEEP_S:
-                bc.episodes.append(ep._replace(age=ep.age + slept))
-        return len(eps)
 
     def __contains__(self, whole) -> bool:
         return whole in self._episodes

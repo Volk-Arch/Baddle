@@ -1,13 +1,13 @@
 """Чтения среды — СНИМОК МИГА (`BeliefCore.now`): всё, что органы, рот и судьи берут у среды, — одним местом (как у goldlab:
 закон и отношение в ядре, остальное выведено). Снимок только читает: держимое, ведомое входами мира, что держит мысль, тему,
-голоса, имя вещи, «что за чем», части целого, связь объяснения. Пишут в среду только входы (`BeliefCore.input`, `feel`, `wrap`).
+голоса, имя вещи, «что за чем», части целого, происхождение отклика. Пишут в среду только входы (`BeliefCore.input`, `feel`, `wrap`).
 """
 from __future__ import annotations
 
 import numpy as np
 
 from house.device import torch_device
-from house.laws import TWO_SIGMA
+from house.laws import HALF_SATURATED, TWO_SIGMA
 from memory.core import BODY, CHUNK, LADDER, PLACE, THING, WORD
 
 
@@ -48,7 +48,7 @@ class Now:
         return bool(self.bc._inside(area).any())
 
     def labile(self, key) -> bool:
-        """Текущий отклик вида при очистке. Остальные адреса в очередь видов не переходят."""
+        """Диагностика опоры вида. На время жизни строки это чтение не влияет."""
         k = self.key(key)
         if k is None:
             return False
@@ -147,38 +147,47 @@ class Now:
             return []
         return [(bc._key_at[int(r)], float(v) / tot) for r, v in zip(rows.tolist(), w.tolist())]
 
-    def explained(self, key) -> tuple:
-        bc = self.bc
-        k = bc._key(key)
-        return (bc._key(bc.link[k][0]), float(bc.link[k][1])) if k in bc.link else (None, 0.0)
-
     def name_of(self, key) -> tuple:
-        """Форма, вызывающая встречный отклик MA у самой вещи."""
         bc = self.bc
-        m = bc._m
         if key not in bc:
-            return None, 0.0, False
-        words = (bc.live[:m] & (bc.area[:m] == WORD)).nonzero().flatten()
+            return None, 0., False
+        return self.name_for(bc.Z[bc._r(key)])
+
+    def name_for(self, wave) -> tuple:
+        """Встреча вида и слова в MA без поиска образца среди зрительных строк."""
+        bc = self.bc
+        words = (bc.live[:bc._m] & (bc.area[:bc._m] == WORD)).nonzero().flatten()
         if not words.numel():
-            return None, 0.0, False
-        r = bc._r(key)
-        peers = (bc.live[:m] & (bc.area[:m] == bc.area[r])).nonzero().flatten()
-
-        def response(i, rows):
-            z = bc.Z[i]
-            y = bc._bond_read(bc._MA_tot, z)
-            return bc._response(bc._residual(z, y), rows)
-
-        peak, j = response(r, words).max(0)
-        if peak > bc._grain_noise:
-            word = int(words[j])
-            back = response(word, peers)
-            peak, j = back.max(0)
-            here = back[peers == r].sum()
-            exemplar = int(peers[j])
-            if here > bc._grain_noise and bc._passage(bc.Z[exemplar], bc.Z[r]) > 0:
-                return bc._key_at[word], float((here / peak).square()), bc._same_view(exemplar, bc.Z[r])
-        return None, 0.0, False
+            return None, 0., False
+        z = bc._cue(wave)
+        u = bc._lat.hop(z)
+        forward = bc._residual(z, bc._read_hop(bc._MA_tot, u))
+        peak, j = bc._response(forward, words).max(0)
+        if peak <= bc._grain_noise:
+            return None, 0., False
+        word = int(words[j])
+        w = bc.Z[word]
+        v = bc._lat.hop(w)
+        back = bc._read_hop(bc._MA_tot, v)
+        returned = bc._residual(w, back)
+        match = (z.conj() @ returned).real / bc.n
+        if match <= bc._grain_noise + returned.norm() * float(np.sqrt(np.log(bc.n))) / bc.n:
+            return None, 0., False
+        # Взаимная запись z → w тоже звучит при чтении w → z. Вычитаем её ток
+        # на тех же рёбрах, прежде чем сравнивать фазы с точностью до флуктуаций.
+        cross = (u.conj() * v)[bc._lat.nbr].mean(1)
+        direct = (w.conj() @ forward).real / bc.n
+        image = (back - direct * cross * w).sgn()
+        same = bc._same_phase((z.conj() @ image).real / bc.n)
+        if not same and bc._mk_active:
+            same = bc._motion_return(z, image) > HALF_SATURATED
+        if not same and bc._views:
+            rows = list(bc._views)
+            level, i = (bc.Z[rows] @ returned.conj()).real.max(0)
+            if level / bc.n > match + bc._floor(returned):
+                same = bc._same_view(rows[int(i)], z)
+        power = match.square() * bc.n / returned.norm().square()
+        return bc._key_at[word], float(power.clamp_max(1)), bool(same)
 
     def provenance(self, key, members=None) -> tuple[dict, dict]:
         """Отклик эпизода на сенсорных сборках и встречный ход от достроенного. Значения — амплитуды."""

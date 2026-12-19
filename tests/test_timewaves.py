@@ -8,8 +8,7 @@ import numpy as np
 
 from house.device import torch_device
 from memory.crystal import lattice
-from memory.field import BeliefCore, GRAIN_S, THING, WORD, ViewEpisode
-from memory.hippocampus import Hippocampus
+from memory.field import BeliefCore, GRAIN_S, THING, WORD
 from memory.night import DAY_S, Night
 from memory.perirhinal import Familiarity
 from memory.things import ThingFloor
@@ -124,47 +123,38 @@ class FixationTests(TestCase):
                 probe, = eye.codes([v])
                 torch.testing.assert_close(probe / probe.norm(), original)
 
-    def test_legacy_and_live_views_share_a_bundle_with_episodes(self):
+    def test_live_exposure_survives_roundtrip_without_a_second_copy(self):
         torch, _ = torch_device()
         bc = BeliefCore(512, k_bonds=16)
-        phases = np.arange(bc.n, dtype=float)
-        legacy = bc.to_dict()
-        legacy["episodes"] = [[phases.tolist(), None, 120]]
-        bc = BeliefCore.from_dict(legacy)
-        self.assertIsNone(bc.episodes[0].trace)
-        modes = observe(None, bc._z(-phases), bc._lat.omega, .3)
-        bc.episodes.append(ViewEpisode(-phases, None, 0., (.3, modes[1].cpu())))
-        k = bc.input(THING, phases, 0., .09)
+        key = bc.input(THING, np.arange(bc.n, dtype=float), 0., .09)
         bc.live_to(.09)
         restored = roundtrip(bc)
-        self.assertIsNone(restored.episodes[0].trace)
-        self.assertEqual(restored.episodes[0].age, 120)
-        torch.testing.assert_close(restored.episodes[1].trace[1], modes[1].cpu(), atol=.0003, rtol=.001)
-        torch.testing.assert_close(restored._views[restored._r(k)][1], bc._views[bc._r(k)][1],
+        self.assertNotIn("episodes", restored.to_dict())
+        torch.testing.assert_close(restored._views[restored._r(key)][1], bc._views[bc._r(key)][1],
                                    atol=.0001, rtol=.001)
 
-    def test_one_visual_trace_has_one_owner_across_two_nights(self):
+    def test_two_nights_without_a_visual_address_or_replay(self):
         bc = BeliefCore(512, k_bonds=16)
-        view = np.random.default_rng(37).random(bc.n) * 6
+        view, voice, foreign = np.random.default_rng(37).random((3, bc.n)) * 6
         key = bc.input(THING, view, 0, .30)
+        word = bc.input(WORD, voice, 0, .30)
         bc.live_to(.30)
-        bc = roundtrip(bc)
         bc.wake_at(0)
         bc._sweep()
-        self.assertNotIn(key, bc)
-        for night in range(2):
-            self.assertEqual(Hippocampus().replay(bc, 28800), 1)
+        for _ in range(2):
             bc.wake_at(0, slept=28800)
-            bc._sweep()
             bc = roundtrip(bc)
-            self.assertEqual(len(bc.episodes) + len(bc._views), 1)
-            if not night:
-                self.assertEqual(bc.episodes[0].age, 28800)
-        self.assertFalse(bc.episodes)
-        trace, = bc._views.values()
-        self.assertAlmostEqual(trace[0], .30)
+            self.assertNotIn(key, bc)
+            self.assertFalse(bc._views)
+            self.assertNotIn("crystal_views", bc.to_dict())
+            self.assertEqual(bc.now().name_for(view)[::2], (word, True))
+            self.assertIsNone(bc.now().name_for(foreign)[0])
+            self.assertEqual(list(bc._row), [word])
+        bc.MA.zero_()
+        bc._refresh()
+        self.assertIsNone(bc.now().name_for(view)[0])
 
-    def test_unlabelled_turn_via_episode_and_sleep(self):
+    def test_unlabelled_turn_survives_without_an_episode(self):
         bc = BeliefCore(2048, k_bonds=32)
         rng = np.random.default_rng(18)
         a, b = rng.uniform(-.70, .70, (2, 24, 4))
@@ -183,18 +173,18 @@ class FixationTests(TestCase):
             if k not in bc:
                 break
         self.assertNotIn(k, bc)
-        self.assertEqual(len(bc.episodes), 1)
-        self.assertFalse(bc.explain(THING, own)[2])
+        self.assertFalse(bc._views)
+        self.assertNotIn("episodes", bc.to_dict())
         restored = roundtrip(bc)
-        ep, = restored.episodes
-        self.assertAlmostEqual(ep.trace[0], .81)
-        self.assertEqual(ep.trace[1].device.type, "cpu")
-        self.assertEqual(Hippocampus().replay(restored, 28800), 1)
         restored.wake_at(0, slept=28800)
         key, _, same = restored.explain(THING, own)
+        self.assertIsNone(key)
         self.assertTrue(same)
         self.assertFalse(restored.explain(THING, other)[2])
-        self.assertAlmostEqual(restored._views[restored._r(key)][0], .81)
+        self.assertFalse(restored.explain(THING, -restored._cue(own))[2])
+        restored.MK.zero_()
+        restored._refresh()
+        self.assertFalse(restored.explain(THING, own)[2])
 
 
 class ViewTests(TestCase):
@@ -211,6 +201,7 @@ class ViewTests(TestCase):
             z = bc.project(image(a, angle))
             self.key = bc.input(THING, z, i*dt, (i+1)*dt, onset=i == 0)
             bc.live_to((i+1)*dt)
+        self.sibling = b
         self.views = [bc._z(bc.project(image(a, angle))) for angle in steps]
         self.new = bc.project(image(a, 15))
         self.other = bc.project(image(b, 15))
@@ -224,6 +215,23 @@ class ViewTests(TestCase):
         self.assertEqual(bc.now().name_of(k)[::2], (self.word, True))
         bc._views.clear()
         self.assertFalse(bc.now().name_of(k)[2])
+
+    def test_two_familiar_turns_only_one_named(self):
+        bc = self.bc
+        bc.wake_at(0)
+        bc._sweep()
+        for i, angle in enumerate(range(-40, 41, 10)):
+            t = bc.lived_to
+            bc.input(THING, bc.project(image(self.sibling, angle)), t, t + .09, onset=i == 0)
+            bc.live_to(t + .09)
+        # Живой сосед не получает адрес ранее увиденной вещи.
+        self.assertEqual(bc.explain(THING, self.new)[::2], (None, True))
+        bc.wake_at(0)
+        bc._sweep()
+        bc = roundtrip(bc)
+        self.assertTrue(bc.explain(THING, self.other)[2])
+        self.assertEqual(bc.now().name_for(self.new)[::2], (self.word, True))
+        self.assertEqual(bc.now().name_for(self.other)[::2], (self.word, False))
 
     def test_time_order_matters_but_direction_does_not(self):
         bc = self.bc
@@ -250,6 +258,21 @@ class ViewTests(TestCase):
         bc.input(THING, self.new, t, t + GRAIN_S, key=self.key)
         bc.live_to(t + GRAIN_S)
         self.assertEqual(bc._views[r][0], GRAIN_S)
+
+    def test_motion_in_bonds_needs_no_rows_and_distinguishes_order(self):
+        for indices, expected in ((range(9), True), (range(8, -1, -1), True), ([0, 8, 1, 7, 2, 6, 3, 5, 4], False)):
+            bc = BeliefCore(2048, k_bonds=32)
+            for j, i in enumerate(indices):
+                t = bc.lived_to
+                bc.input(THING, self.views[i].angle().cpu().numpy(), t, t + .09, onset=j == 0)
+                bc.live_to(t + .09)
+            bc.wake_at(0)
+            bc._sweep()
+            bc = roundtrip(bc)
+            self.assertEqual(bc._m, 0)
+            self.assertFalse(bc._views)
+            self.assertEqual(bc.explain(THING, self.new)[2], expected)
+            self.assertFalse(bc.explain(THING, self.other)[2])
 
     def test_view_survives_binary_bundle_and_releases_slot(self):
         self.bc.wake_at(0, slept=8*3600)

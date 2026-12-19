@@ -6,29 +6,21 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import NamedTuple
 
 import numpy as np
 
 from house.device import torch_device
 from house.laws import TWO_PI
-from memory import echo
+from memory import echo, timewaves
 from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
                          TAU_S, THING, WORD, Core, grain_of)
 from memory.crystal import clock, lattice as _crystal_lattice
 
 #: состояние строки — вещественные · комплексные волны (n)
-_ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "last", "wt", "place_wt")
+_ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "wt", "place_wt")
 _WAVES = ("Z", "lex")
 #: активность — гаснет при пробуждении; прочее — память
 _ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
-
-
-class ViewEpisode(NamedTuple):
-    phases: np.ndarray
-    place: str | None
-    age: float
-    trace: tuple | None = None   # длительность и три моды на CPU, без кадров
 
 
 class BeliefCore(Core):
@@ -44,7 +36,6 @@ class BeliefCore(Core):
         self._labels: dict[str, str] = {}
         self._use_labels: bool = True                              # False → игнорировать _labels, читать только из MC_ph
         self._cortex = None                                        # слухо-моторная кора (фонемный декодер при пустых/выкл _labels)
-        self.link: dict[str, tuple] = {}
         self._echoes = {}
         self._scene = {}
         self._views = {}
@@ -56,7 +47,6 @@ class BeliefCore(Core):
         self._aff: list = []
         self._incident = []
         self._last: dict = {}
-        self.episodes: list[ViewEpisode] = []
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
         self._ax_buf, self._zc_buf = None, None
         self._forecast = self._pending = self._absorbed = None
@@ -161,7 +151,6 @@ class BeliefCore(Core):
         self._EM = None
         for name in _ACTIVE:
             getattr(self, name).zero_()
-        self.last.fill_(-1.0)
 
     def now(self):
         from memory.readings import Now
@@ -180,11 +169,7 @@ class BeliefCore(Core):
             score, row = response.masked_fill(~mask, -1).max(0)
             if self._same_phase(score):
                 return self._key_at[int(row)]
-        lead, e, _ = self.explain(area, phases) if area == THING else (None, 0., False)
-        key = self._recruit(_AREAS[area], phases)
-        if lead is not None:
-            self.link[key] = (lead, e)
-        return key
+        return self._recruit(_AREAS[area], phases)
 
     def _sound(self, key: str, phases, t0: float, t1: float, dream: bool, stream, onset: bool) -> None:
         r = self._r(key)
@@ -216,7 +201,6 @@ class BeliefCore(Core):
         torch, dev = torch_device()
         k = 0 if self.Z is None else self.Z.shape[0]
         new = {name: torch.zeros(cap, dtype=torch.float32, device=dev) for name in _ROWS}
-        new["last"].fill_(-1.0)
         new.update({name: torch.zeros((cap, self.n), dtype=torch.complex64, device=dev) for name in _WAVES})
         new["area"] = torch.full((cap,), OTHER, dtype=torch.int64, device=dev)
         new["live"] = torch.zeros(cap, dtype=torch.bool, device=dev)
@@ -252,49 +236,41 @@ class BeliefCore(Core):
     def __contains__(self, key) -> bool:
         return key is not None and self._key(key) in self._row
 
+    def _fold_views(self, rows) -> None:
+        # Одновременные экспозиции встречают одно состояние связей.
+        delta = None
+        for r in rows:
+            trace = self._views.pop(r, None)
+            if trace is None:
+                continue
+            current = timewaves.imprint(trace, self._lat)
+            if current is not None:
+                current.mul_(1 - self._gain(self._MK_tot.flatten(), current.flatten()))
+                delta = current if delta is None else delta + current
+        if delta is not None:
+            self._deposit(self.MK[0], self._MK_tot, delta)
+            self._mk_active = True
+
     def _release(self, rows) -> None:
-        from house.laws import TWO_SIGMA
         torch, dev = torch_device()
         rows = sorted(set(int(r) for r in rows))
         if not rows:
             return
-        m = self._m
-        pl_rows = (self.live[:m] & (self.area[:m] == PLACE)).nonzero().flatten()
-        for r in rows:
-            trace = self._views.get(r)
-            if trace is None or self.link.get(self._key_at[r], (None, 0.))[1] >= 1.:
-                continue
-            at = None
-            if pl_rows.numel() > 0:
-                y = self._bond_read(self._MK_tot, self._row_phase(r))
-                sc = (self.Z[pl_rows].conj() @ y).real / self.n
-                j = int(sc.argmax())
-                if float(sc[j]) > TWO_SIGMA / float(np.sqrt(2.0 * self.n)):
-                    at = self._key_at[int(pl_rows[j])]
-            trace = (trace[0], trace[1].cpu())
-            ph = np.angle(self.Z[r].cpu().numpy()).astype(float) % TWO_PI
-            self.episodes.append(ViewEpisode(ph, at, 0.0, trace))
+        self._fold_views(rows)
         ix = torch.as_tensor(rows, device=dev)
         for name in _ROWS + _WAVES:
             getattr(self, name)[ix] = 0
-        self.last[ix] = -1.0
         self.live[ix], self.area[ix] = False, OTHER
         row_set = set(rows)
         self._changed.difference_update(row_set)
         for r in rows:
             self._spectral.pop(r, None)
-            self._views.pop(r, None)
-        gone = {}
         for r in rows:
             key, self._key_at[r] = self._key_at[r], None
             self._free.append(r)
             self._row.pop(key)
             self._labels.pop(key, None)
-            gone[key] = self.link[key] if key in self.link else None
-        for _ in range(len(gone)):
-            self.link = {k: (v if v[0] not in gone or gone[v[0]] is None else (gone[v[0]][0], v[1] * gone[v[0]][1]))
-                         for k, v in self.link.items()}
-        self.link = {k: v for k, v in self.link.items() if k in self._row and v[0] in self._row and v[0] != k}
+            self._rp_cache.pop(key, None)
         self._last = {a: k for a, k in self._last.items() if k in self}
         self._restructure()
 
@@ -334,7 +310,7 @@ class BeliefCore(Core):
         if self._src:
             busy[torch.as_tensor([s[0] for s in self._src if s[0] < m], device=dev, dtype=torch.long)] = True
         idle = self.live[:m] & (self.area[:m] == THING) & ~busy
-        self._release([r for r in idle.nonzero().flatten().tolist() if self._labile(r)])
+        self._release(idle.nonzero().flatten().tolist())
 
     def _flow(self) -> None:
         """Окна времени и прямой вход в поле. Фразы звучат через MC."""
@@ -427,10 +403,8 @@ class BeliefCore(Core):
             "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
             "sums": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if np.any(lex[r])},
             "labels": {k: v for k, v in self._labels.items() if k in self._row},
-            "links": [[k, v[0], float(v[1])] for k, v in self.link.items()],
             "spectral": {key[r]: height for r, height in self._spectral.items()},
             "born": int(self._born),
-            "episodes": [[np.round(ep.phases, 6).tolist(), ep.place, ep.age] for ep in self.episodes],
             # Сырые комплексные массивы 10D кристалла — упаковщик `.baddle` кладёт их прямо в бинарные `.npy`!
             **{"crystal_" + name: m.cpu().numpy() for name in ("ME", "MA", "MK", "MC", "MP", "MM", "MR")
                if (m := getattr(self, name)) is not None},
@@ -446,9 +420,7 @@ class BeliefCore(Core):
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
             out[name] = {key[r]: (int(v[r]) if attr == "lvl" else float(v[r])) for r in rows if v[r] > 0}
-        # У живого образца адрес строковый, у эпизода — позиция в очереди.
         views = [(key[r], trace) for r, trace in self._views.items()]
-        views.extend((i, ep.trace) for i, ep in enumerate(self.episodes) if ep.trace is not None)
         if views:
             out["views"] = [[k, t] for k, (t, _) in views]
             out["crystal_views"] = np.stack([v.cpu().numpy() for _, (_, v) in views])
@@ -471,10 +443,7 @@ class BeliefCore(Core):
             inst.lex[row[str(k)]] = torch.as_tensor(np.asarray(re) + 1j * np.asarray(im), dtype=torch.complex64, device=dev)
             inst._changed.add(row[str(k)])
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
-        inst.link = {str(k): (str(lead), float(e)) for k, lead, e in d["links"]}
         inst._born = int(d["born"])
-        inst.episodes = [ViewEpisode(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
-                         for ph, at, age in d["episodes"]]
         for cname, attr in (("crystal_views", "_views"), ("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
                             ("crystal_MC", "MC"), ("crystal_MP", "MP"), ("crystal_MM", "MM"), ("crystal_MR", "MR"),
                             ("crystal_MG", "_att_gate")):
@@ -488,11 +457,7 @@ class BeliefCore(Core):
                     arr = f16[..., 0] + 1j * f16[..., 1]
                 if attr == "_views":
                     for (k, t), v in zip(d["views"], arr, strict=True):
-                        if isinstance(k, int):
-                            trace = float(t), torch.tensor(v, dtype=torch.complex64, device="cpu")
-                            inst.episodes[k] = inst.episodes[k]._replace(trace=trace)
-                        else:
-                            inst._views[row[k]] = float(t), torch.tensor(v, dtype=torch.complex64, device=dev)
+                        inst._views[row[k]] = float(t), torch.tensor(v, dtype=torch.complex64, device=dev)
                 elif attr in ("MC", "MM", "MR"):
                     setattr(inst, attr, torch.tensor(arr, dtype=torch.complex64, device=dev))
                 else:

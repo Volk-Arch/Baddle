@@ -39,8 +39,9 @@ def observe(trace, wave, rate, dt):
     return duration + dt, incoming + wave.new_tensor(turn)[:, None] * old
 
 
-def view_power(trace, wave, rate):
-    """Доля объяснённой мощности нового вида и превышение мощности движения над шумом."""
+def _modes(trace, rate):
+    """Три ортогональные моды экспозиции и доля движения сверх шума."""
+    wave = trace[1][0]
     import torch
     duration, (dc, pos, neg) = trace
     half = rate * duration / 2
@@ -51,10 +52,6 @@ def view_power(trace, wave, rate):
     c, c2 = np.sinc(half / np.pi), np.sinc(2 * half / np.pi)
     scales = np.sqrt(np.maximum([1, (1+c2)/2 - c*c, (1-c2)/2], np.finfo(np.float32).eps))
     modes = torch.stack((dc, (a+b)/2 - c*dc, (a-b)/(2j))) / wave.new_tensor(duration * scales)[:, None]
-    gram = (modes @ modes.mH).real / wave.numel()
-    along = (modes @ wave.conj()).real / wave.numel()
-    coefficients = torch.linalg.pinv(gram, hermitian=True) @ along
-    residual = wave - coefficients.to(wave.dtype) @ modes
     # У единичного фазора полная дисперсия равна 1−|среднее|².
     # Непокрытая гармоникой часть — шум. Сравниваем избыток мощности
     # движения с ошибкой нового вида в единицах местной дисперсии.
@@ -64,4 +61,28 @@ def view_power(trace, wave, rate):
     noise = variance - motion
     weight = variance.clamp_min(wave.numel() ** -0.5).reciprocal()
     weight = weight / weight.sum()
-    return (1 - weight @ residual.abs().square()) * (along[0] > 0), weight @ (motion - noise)
+    return modes, weight, weight @ (motion - noise)
+
+
+def view_power(trace, wave, rate):
+    """Пока экспозиция доступна, измеряем проекцию на неё непосредственно."""
+    import torch
+    modes, weight, motion = _modes(trace, rate)
+    gram = (modes @ modes.mH).real / wave.numel()
+    along = (modes @ wave.conj()).real / wave.numel()
+    coefficients = torch.linalg.pinv(gram, hermitian=True) @ along
+    residual = wave - coefficients.to(wave.dtype) @ modes
+    return (1 - weight @ residual.abs().square()) * (along[0] > 0), motion
+
+
+def imprint(trace, lat):
+    """Проектор движения только на рёбрах кристалла. Фаза центра различает z и −z."""
+    import torch
+    modes, weight, motion = _modes(trace, lat.omega)
+    if motion <= weight.numel() ** -.5:
+        return None
+    sample = modes * (weight * weight.numel())
+    gram = (sample @ modes.mH).real
+    dual = torch.linalg.pinv(gram, hermitian=True).to(modes.dtype) @ sample
+    local = (dual[:, :, None] * sample[:, lat.nbr].conj()).sum(0)
+    return local * (modes[0].sgn() * weight.numel())[:, None]

@@ -559,10 +559,12 @@ class SpeechTests(TestCase):
         self.assertFalse(bc._labels)
         self.assertEqual(rt.sleep(8*3600)["speech_replayed"], 1)
         bc._sweep()
+        self.assertNotIn(current, bc)
         bc._ME_tot.zero_()
-        self.assertEqual(bc.now().name_of(current)[0], word)
+        self.assertEqual(bc.now().name_for(b)[0], word)
+        self.assertIsNone(bc.now().name_for(a)[0])
         bc._MA_tot.zero_()
-        self.assertIsNone(bc.now().name_of(current)[0])
+        self.assertIsNone(bc.now().name_for(b)[0])
 
     def test_replay_adds_only_the_part_absent_from_the_cue(self):
         from house.device import torch_device
@@ -589,12 +591,10 @@ class SpeechTests(TestCase):
         word = bc.input(WORD, b, 0, 0.36, stream="book")
         bc.live_to(0.36)
         other = bc.input(THING, c, 0.36, 0.72)
-        bc.link.pop(other, None)
         self.assertIsNone(bc.now().name_of(other)[0])
         self.assertEqual(bc.now().name_of(seen)[::2], (word, True))
-        # Даже если узнавание приписало образцу полное сходство.
-        bc.link[other] = (seen, 1.0)
-        self.assertEqual(bc.now().name_of(other), (None, 0., False))
+        self.assertNotIn("links", bc.to_dict())
+        self.assertEqual(bc.now().name_for(c), (None, 0., False))
 
     def test_reverse_peak_distinguishes_a_similar_view(self):
         bc = self.bc
@@ -603,7 +603,6 @@ class SpeechTests(TestCase):
         word = bc.input(WORD, voice, 0, 0.36)
         bc.live_to(0.36)
         similar = bc.input(THING, view + self.rng.uniform(-1, 1, bc.n), 0.36, 0.72)
-        bc.link.clear()
         self.assertEqual(bc.now().name_of(seen)[::2], (word, True))
         self.assertEqual(bc.now().name_of(similar)[::2], (word, False))
 
@@ -616,7 +615,6 @@ class SpeechTests(TestCase):
         # Половина увиденного закрыта другим сигналом.
         other[::2] = view[::2]
         probe = bc.input(THING, other, .36, .72)
-        bc.link.clear()
         name, share, identical = bc.now().name_of(probe)
         self.assertEqual(name, called)
         self.assertGreater(share, 0)

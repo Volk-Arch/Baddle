@@ -106,7 +106,7 @@ class PresenceTests(TestCase):
         bc.wake_at(0)
         bc._sweep()
         self.assertNotIn(key, bc)
-        self.assertEqual(len(bc.episodes), 1)
+        self.assertNotIn("episodes", bc.to_dict())
 
     def test_fading_both_directions_does_not_preserve_a_name_by_ratio(self):
         bc = self.bc
@@ -119,6 +119,25 @@ class PresenceTests(TestCase):
         bc.wake_at(0, slept=30 * 86400)
         self.assertTrue(bc.now().labile(key))
         self.assertIsNone(bc.now().name_of(key)[0])
+
+    def test_forecast_aims_at_external_probes_without_visual_rows(self):
+        bc = self.bc
+        for i in (0, 1):
+            t = bc.lived_to
+            bc.input(THING, self.phases[i], t, t + .36)
+            bc.input(WORD, self.phases[i + 2], t, t + .36)
+            bc.live_to(t + .36)
+        bc.wake_at(0)
+        bc._sweep()
+        bc = BeliefCore.from_dict(bc.to_dict())
+        for i in (0, 1):
+            bc.wake_at(0)
+            bc.input(WORD, self.phases[i + 2], 0, .24)
+            bc.live_to(.24)
+            response = bc.tuned(THING, self.phases[:2])
+            self.assertGreater(response[i], response[1-i])
+            self.assertEqual(bc._m, 2)
+            self.assertFalse(bc._views)
 
     def test_stream_names_cannot_multiply_one_visual_exposure(self):
         bc = self.bc
