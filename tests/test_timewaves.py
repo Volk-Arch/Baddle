@@ -97,7 +97,8 @@ def roundtrip(bc):
 class FixationTests(TestCase):
     def test_background_has_one_vote_per_fixation(self):
         torch, _ = torch_device()
-        a, b, c = np.eye(3)
+        # Единичные контрасты с нулевым общим уровнем.
+        a, b, c = (np.eye(3) - 1/3) * np.sqrt(1.5)
         eye = Familiarity()
         eye.code(a, dt=.1)
         for _ in range(8):
@@ -105,12 +106,31 @@ class FixationTests(TestCase):
         x = eye.code(b, continuing=True, dt=.3)
         torch.testing.assert_close(x, torch.as_tensor(b, device=x.device))
         self.assertEqual(eye.to_dict()["n"], 1)
-        np.testing.assert_allclose(eye.to_dict()["mean"], [.75, .25, 0])
+        np.testing.assert_allclose(eye.to_dict()["mean"], .75*a + .25*b)
         eye.code(c)
-        np.testing.assert_allclose(eye.to_dict()["mean"], [.375, .125, .5])
+        np.testing.assert_allclose(eye.to_dict()["mean"], .375*a + .125*b + .5*c)
         restored = Familiarity()
         restored.restore(eye.to_dict())
         torch.testing.assert_close(restored.code(b, continuing=True), eye.code(b))
+
+    def test_change_of_level_and_gain_preserves_the_observed_history(self):
+        torch, _ = torch_device()
+        first, shifted = Familiarity(), Familiarity()
+        views = np.random.default_rng(5).normal(size=(12, 64))
+        for i, v in enumerate(views):
+            x = first.code(v, continuing=i % 3 != 0)
+            y = shifted.code((i+1)*v - 7*i, continuing=i % 3 != 0)
+            torch.testing.assert_close(x, y)
+        shifted.restore(shifted.to_dict())
+        torch.testing.assert_close(first.codes(views), shifted.codes(3*views+12))
+
+    def test_missing_or_uniform_view_has_no_contrast(self):
+        bc = BeliefCore(512, k_bonds=16)
+        floor = ThingFloor(SimpleNamespace(substrate=SimpleNamespace(belief_core=bc)))
+        for v in (None, np.empty(0), np.zeros(8), np.full(8, 2.)):
+            self.assertIsNone(floor.moment(v, (0., 0.), True, np.zeros_like))
+        self.assertEqual(bc._m, 0)
+        self.assertEqual(floor.cortex.to_dict()["n"], 0)
 
     def test_repeated_fixations_keep_the_direction_of_a_constant_view(self):
         torch, _ = torch_device()
@@ -163,10 +183,10 @@ class FixationTests(TestCase):
         floor = ThingFloor(rt)
         for i, angle in enumerate(range(-40, 41, 10)):
             rt._clock = bc.lived_to
-            k = floor.moment(image(a, angle), (0., 0.), i == 0, np.zeros_like)
+            k = floor.moment((1+i) * image(a, angle) + 10*i, (0., 0.), i == 0, np.zeros_like)
             bc.live_to(rt._clock + rt._frame_dt)
         self.assertEqual(floor.cortex.to_dict()["n"], 1)
-        own, other = bc.project_rows(floor.cortex.codes([image(a, 15), image(b, 15)]))
+        own, other = bc.project_rows(floor.cortex.codes([image(a, 15) - 20, image(b, 15) - 20]))
         for _ in range(40):
             bc.input(WORD, rng.random(bc.n)*6, bc.lived_to, bc.lived_to+.30)
             bc.live_to(bc.lived_to+.30)
@@ -284,6 +304,22 @@ class ViewTests(TestCase):
         torch.testing.assert_close(encounter(-1), (-1 + 1j) * first)
         torch.testing.assert_close(encounter(1), (1 + 1j) * first)
         torch.testing.assert_close(bc._water(bc.MK), bc._MK_tot)
+
+    def test_adjoint_measures_change_under_a_shift_of_visual_frame(self):
+        # Вход поворачивается на d, сравниваемый с ним квадрат фазы — на 2d.
+        bc = self.bc
+        bc.wake_at(0, slept=28800)
+        bc._sweep()
+        z = bc._cue(self.new)
+        d = (z.conj() * bc._cue(self.other)).angle()
+        y = bc._read_hop(bc._MK_tot, z)
+        back = bc._bond_read_back(bc._MK_tot, z.square())
+        score = (z.conj() @ back).real / bc.n
+        self.assertAlmostEqual(float(score), bc._motion_return(z), places=5)
+        slope = (2*z.conj().square()*y + z.conj()*back).imag @ d / bc.n
+        turn = (1j * .001 * d).exp()
+        change = bc._motion_return(z * turn) - bc._motion_return(z * turn.conj())
+        self.assertAlmostEqual(float(slope), change / .002, delta=3e-4)
 
     def test_motion_in_bonds_needs_no_rows_and_distinguishes_order(self):
         for indices, expected in ((range(9), True), (range(8, -1, -1), True), ([0, 8, 1, 7, 2, 6, 3, 5, 4], False)):

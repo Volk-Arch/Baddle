@@ -29,7 +29,7 @@ class ThingFloor:
         нет. → вещь под глазом | None."""
         bc = self.rt.substrate.belief_core
         self._ride(shift_at)
-        if view is None or not bool(view.any()):
+        if view is None or not np.size(view) or np.ptp(view) == 0:
             self._fixating = False
             return None
         rt = self.rt

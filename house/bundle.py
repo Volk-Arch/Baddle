@@ -13,11 +13,11 @@ from house.swallow import swallowed
 
 # override: BADDLE_DATA_PATH or Runtime(data_path=)
 _REPO_ROOT = Path(__file__).resolve().parent.parent
-MEMORY_DIR = _REPO_ROOT / "data" / "v15"
+MEMORY_DIR = _REPO_ROOT / "data" / "v16"
 _DEFAULT_DATA_PATH = MEMORY_DIR / "baddle.baddle"
 # LLM settings (app settings, not lived state): file > ENV > default; an explicit `llm_config` skips the file
 _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
-BUNDLE_VERSION = "baddle-v15.0-wave10d"   # WaveCore на 10D золотом квазикристалле Z[τ]¹⁰ (без матриц синапсов M×M)
+BUNDLE_VERSION = "baddle-v16.0-wave10d"   # WaveCore на 10D золотом квазикристалле Z[τ]¹⁰ (без матриц синапсов M×M)
 
 
 _CRYSTAL_ARRAYS = ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MP",

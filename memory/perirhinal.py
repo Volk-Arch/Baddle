@@ -34,13 +34,20 @@ class Familiarity:
         self._n = 0
         self._before = None
 
+    @staticmethod
+    def _units(views):
+        """Общий сдвиг и масштаб снимаются до накопления фона и до взятия фазы."""
+        import torch
+        from house.device import torch_device
+        _, dev = torch_device()
+        v = torch.as_tensor(np.asarray(views, dtype=np.float64), device=dev)
+        contrast = v - v.mean(dim=-1, keepdim=True)
+        return contrast / torch.linalg.vector_norm(contrast, dim=-1, keepdim=True).clamp_min(1e-12)
+
     def code(self, view, *, continuing=False, dt=1.0):
         """Код относительно фона до фиксации. Кадры одной фиксации усредняются по длительности."""
         import torch
-        from house.device import torch_device
-        _t, dev = torch_device()
-        v = torch.as_tensor(np.asarray(view, dtype=np.float64), device=dev).reshape(-1)
-        v = v / torch.linalg.vector_norm(v).clamp_min(1e-12)
+        v = self._units(np.asarray(view).reshape(-1))
         if self._mean is None or self._mean.numel() != v.numel():
             self._mean, self._n, self._gran, self._w = torch.zeros_like(v), 0, None, None
             self._before = None
@@ -59,13 +66,8 @@ class Familiarity:
         return v - self._before
 
     def codes(self, views):
-        """Виды строками → коды без учёбы (чтение кандидатов взгляда коры не меняет), одним проходом — тот же закон, что
-        `code`; прожитого той же ширины нет — вид как есть. → (k, D)."""
-        import torch
-        from house.device import torch_device
-        _t, dev = torch_device()
-        V = torch.as_tensor(np.asarray(views, dtype=np.float64), device=dev).reshape(len(views), -1)
-        V = V / torch.linalg.vector_norm(V, dim=1, keepdim=True).clamp_min(1e-12)
+        """Все кандидаты в той же системе отсчёта, без изменения фона."""
+        V = self._units(np.asarray(views).reshape(len(views), -1))
         return V if self._mean is None or self._mean.numel() != V.shape[1] else V - self._background()
 
     def _background(self):
