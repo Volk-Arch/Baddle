@@ -258,9 +258,24 @@ class Now:
             members = self.members(key)
         phrase = torch.zeros_like(pop)
         phrase[[bc._r(w) for w in members if w in bc]] = True
-        noise = seen.norm() * scale
+
+        def separate(scores, mask, noise):
+            # Второй образ должен звучать и после вычитания более сильного соседа.
+            rows = (mask & (scores > noise)).nonzero().flatten()
+            if rows.numel() > 1:
+                level = scores[rows]
+                z = bc.Z[rows]
+                overlap = (z @ z.mH).real / bc.n
+                echo = (overlap * level).masked_fill(level <= level[:, None], 0).amax(1)
+                rows = rows[phrase[rows] | (level - echo > noise.expand_as(scores)[rows])]
+            return rows
+
+        noise = seen.norm().clamp_min(bc.n**.5) * scale
         rows = (pop & ((area != WORD) | phrase) & (score > noise)).nonzero().flatten()
-        outer = {}
+        reverse = score.new_zeros(m)
+        background = noise.expand_as(score).clone()
+        # Обратная проба проводится только для откликнувшихся кандидатов.
+        back_scale = float(np.sqrt(TWO_SIGMA**2 + 2*np.log(1 + rows.numel()))) / (bc.n * np.sqrt(2.))
         for r in rows.tolist():
             # Обратный ход от кандидата. Убираем его связь с собой, затем общий ток.
             z = bc.Z[r]
@@ -270,9 +285,14 @@ class Now:
             current -= current.mean(1, keepdim=True)
             back = bc._scatter_bonds(current) / bc._lat.k
             match = (back @ u).real / bc.n
-            if match > torch.hypot(noise, back.norm() * scale):
-                outer[bc._key_at[r]] = float(match / power)
-        other = (pop & ~phrase & (mental > inner.norm() * scale)).nonzero().flatten()
+            # При отсутствии независимого подтверждения MC учитываем корреляцию соседей
+            # после hop. Сопряжённый ход возвращает шум к независимым фазам адреса.
+            spread = back if phrase[r] else bc._scatter_bonds(back[:, None] * bc._lat.w_hop)
+            reverse[r] = match
+            background[r] = torch.hypot(noise, spread.norm() * back_scale)
+        hits = separate(reverse, reverse > 0, background)
+        outer = {bc._key_at[i]: a for i, a in zip(hits.tolist(), (reverse[hits] / power).tolist())}
+        other = separate(mental, pop & ~phrase, inner.norm().clamp_min(bc.n**.5) * scale)
         return outer, {bc._key_at[i]: a for i, a in zip(other.tolist(), mental[other].tolist())}
 
     def members(self, key) -> list:

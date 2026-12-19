@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
-
 from house.device import torch_device
 from house.laws import TWO_PI
 
@@ -44,11 +42,16 @@ def observe(bc, on, body, grains, xs, free):
             senses.append(z)
     # Прогноз до записи встречи, после вычитания предъявленного. Учитываем лишь ожившие сборки.
     if bc._forecast is not None:
-        rows = (xs * free[:bc._m]).nonzero().flatten()
+        activity = xs * free[:bc._m]
+        if body:
+            activity[list(body)] = 0  # афферентный вход тела идёт отдельно от зажатых строк
+        rows = activity.nonzero().flatten()
         if rows.numel():
             torch, _ = torch_device()
-            w = torch.minimum(xs[rows] / grains, bc._response(bc._forecast, rows))
-            inside.append(w.to(bc.Z.dtype) @ bc.Z[rows])
+            # Как в L2, общий фон популяции не свидетельствует о конкретной мысли.
+            z = bc.Z[rows] - bc._axes()[rows]
+            w = torch.minimum(xs[rows] / grains, bc._projection(bc._forecast, z))
+            inside.append(w.to(z.dtype) @ z)
     for stream in streams:
         span, outer, inner = bc._scene.get(stream, (0, None, None))
         if senses:
@@ -66,11 +69,17 @@ def close(bc, stream, floor):
         return None
     start, height, wave, cue = pending
     field = wave * bc._advance.conj() ** (height - 1)
-    phase = np.angle(field.cpu().numpy())
+    phase = field.angle()
+    span, outer, inner = scene or (0, None, None)
+    if outer is not None or inner is not None:
+        # Встречные токи сдвигают фазу целого относительно золотых часов. В MC остаётся исходная речь.
+        context = ((0 if outer is None else outer) - (0 if inner is None else inner)) / span
+        shift = (context * bc._advance.conj()).imag / (1 + context.norm() * bc.x_min)
+        phase = phase + shift.atan()
+    phase = phase.cpu().numpy()
     key = bc._coherent(CHUNK, phase, floor)
     row = bc._r(key)
-    if scene is not None and (scene[1] is not None or scene[2] is not None):
-        span, outer, inner = scene
+    if outer is not None or inner is not None:
         address = bc._row_phase(row)
         if outer is not None:
             bc._bond_write_both(bc.MK[0], bc._MK_tot, address, outer / span)

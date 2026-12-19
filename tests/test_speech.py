@@ -101,6 +101,72 @@ class SpeechTests(TestCase):
         bc._MK_tot.zero_()
         self.assertEqual(bc.now().provenance(key), ({}, {}))
 
+    def test_same_words_recover_the_scene_matching_the_current_view(self):
+        bc = BeliefCore(2048, k_bonds=32)
+        hc = Hippocampus()
+        words, views, other, body = self.rng.uniform(0, 2*np.pi, (4, 2, bc.n))
+
+        def hear(phrase, view, touch):
+            bc.wake_at(0)
+            for i, z in enumerate(phrase):
+                bc.input(WORD, z, 4*i*GRAIN_S, 4*(i+1)*GRAIN_S)
+            bc.input(THING, views[view], 0, 8*GRAIN_S, key=f"вещь:{view}")
+            if touch is not None:
+                bc.feel(f"тело:ось{touch}", body[touch], 0, 8*GRAIN_S, 1 + .7*np.sqrt(bc.n))
+            bc.live_to(8*GRAIN_S)
+            key = bc.wrap(1)
+            hc.lay(key)
+            return key
+
+        keys = [hear(words, i, i) for i in (0, 1)]
+        self.assertNotEqual(*keys)
+        self.assertEqual(bc.now().members(keys[0]), bc.now().members(keys[1]))
+        # В другой истории у тех же образов обратное сочетание ощущений.
+        for i in (0, 1):
+            hear(other, i, 1-i)
+        for i in (0, 1):
+            q = hear([words[0], self.rng.uniform(0, 2*np.pi, bc.n)], i, None)
+            state = Substrate.from_dict(Substrate(hc, bc).to_dict())
+            state.belief_core.wake_at(0, slept=28800)
+            best = recalled_keys(state, [q])[0]
+            self.assertEqual(best, keys[i])
+            sensed, _ = state.belief_core.now().provenance(best)
+            self.assertEqual(set(sensed), {f"вещь:{i}", f"тело:ось{i}"})
+
+    def test_expected_touch_without_contact_is_only_internal(self):
+        bc = BeliefCore(2048, k_bonds=32)
+        word, touch = self.rng.uniform(0, 2*np.pi, (2, bc.n))
+        keys = []
+        for i in range(6):
+            bc.wake_at(0)
+            bc.input(WORD, word, 0, 8*GRAIN_S)
+            if i < 5:
+                bc.feel("тело:толчок", touch, 0, 8*GRAIN_S, 1 + .7*np.sqrt(bc.n))
+            bc.live_to(8*GRAIN_S)
+            keys.append(bc.wrap(1))
+        self.assertEqual(len(set(keys[:-1])), 1)
+        bc.wake_at(0, slept=28800)
+        seen, inner = bc.now().provenance(keys[0])
+        self.assertIn("тело:толчок", seen)
+        self.assertNotIn("тело:толчок", inner)
+        seen, inner = bc.now().provenance(keys[-1])
+        self.assertNotIn("тело:толчок", seen)
+        self.assertIn("тело:толчок", inner)
+
+    def test_long_fixation_does_not_mask_a_quiet_sound(self):
+        from memory import echo
+        bc = BeliefCore(2048, k_bonds=32)
+        view, sound = self.rng.uniform(0, 2*np.pi, (2, bc.n))
+        bc.input(THING, view, 0, 160*GRAIN_S, key="вещь:вид")
+        bc.live_to(159*GRAIN_S)
+        bc.incident(bc._z(sound), .2, stream="x")
+        bc.live_to(160*GRAIN_S)
+        fragment = bc._coherent(WORD, sound, 0)
+        echo.onset(bc, "x", bc._r(fragment), start=159)
+        key = bc.wrap(1, stream="x")
+        bc.wake_at(0, slept=28800)
+        self.assertEqual(set(bc.now().provenance(key)[0]), {fragment, "вещь:вид"})
+
     def test_stream_scene_includes_sound_and_body_before_word_closure(self):
         from memory import echo
         bc = self.bc

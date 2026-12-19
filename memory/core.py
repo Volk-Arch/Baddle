@@ -1347,7 +1347,12 @@ class Core:
         if (k % 3 == 0) and bool((held > 0.0).any()):
             h_idx = (held > 0.0).nonzero().flatten()
             w_h = (held[h_idx].to(self.Z.dtype)[:, None] * self.Z[h_idx]).sum(dim=0)
-            self._bond_write_both(self.MK[0], self._MK_tot, w_h, w_h * (3.0 * moments))
+            # Когда отклик превышает вход, его избыточная мощность замедляет запись.
+            # Иначе один долгий взгляд заглушает в MK все краткие сигналы.
+            y_h = self._bond_read(self._MK_tot, w_h)
+            match = (w_h.conj() @ y_h).real / w_h.abs().square().sum().clamp_min(1e-12)
+            step = (3 * moments) / (1 + (match - 1).relu().square())
+            self._bond_write_both(self.MK[0], self._MK_tot, w_h, w_h * step)
             if bool((around > 0.0).any()):
                 p_idx = (around > 0.0).nonzero().flatten()
                 ar_n = around[p_idx] / torch.linalg.vector_norm(around[p_idx]).clamp_min(1e-12)

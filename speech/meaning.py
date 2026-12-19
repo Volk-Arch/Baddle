@@ -5,7 +5,7 @@ import math
 
 from house.device import torch_device
 from memory import echo
-from memory.core import WORD
+from memory.core import BODY, PLACE, THING, WORD
 
 
 def population(bc, row):
@@ -33,18 +33,24 @@ def residual_power(bc, rows, incoming):
 
 
 def context_power(bc, rows, incoming):
-    """Делительная нормировка по общему фону MK."""
+    """Одинаковый для всех фон MK сокращается. Совпадение обстановки поддерживает эпизод."""
     torch, _ = torch_device()
+
+    area = bc.area[:bc._m]
+    env = (bc.live[:bc._m] & ((area == THING) | (area == PLACE) | (area == BODY))).nonzero().flatten()
+    if not env.numel():
+        return 1.
+    z = bc.Z[env]
 
     def context(row):
         wave = bc._bond_read(bc._MK_tot, bc._row_phase(row))
-        noise = wave.norm() * math.sqrt(math.log(bc._m)) / bc.n
-        return ((bc.Z[:bc._m] @ wave.conj()).real / bc.n - noise).relu() * bc.live[:bc._m]
+        return bc._projection(wave, z)
 
     background = sum(map(context, incoming))
     waves = torch.stack([context(r) for r in rows])
-    similarity = torch.nn.functional.cosine_similarity(waves, background[None])
-    return (1 + similarity.square()).pow(-2)
+    similarity = (waves @ background) / (waves.norm(dim=1) * background.norm()).clamp_min(1)
+    power = 1 + similarity.square()
+    return power / power.max()
 
 
 def excite(bc, src, dst, adjoint=False):
