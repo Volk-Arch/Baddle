@@ -554,6 +554,7 @@ class SpeechTests(TestCase):
             t = bc.lived_to
             again = bc.input(THING, view, t, t + 0.12)
             bc.live_to(t + 0.12)
+            self.assertEqual(again, seen)
             self.assertEqual(bc.now().name_of(again)[::2], (word, True))
 
     def test_names_resist_one_mismatch_and_follow_repeated_change(self):

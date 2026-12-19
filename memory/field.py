@@ -56,7 +56,6 @@ class BeliefCore(Core):
         self._aff: list = []
         self._incident = []
         self._last: dict = {}
-        self._new: set = set()
         self.episodes: list[ViewEpisode] = []
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
         self._ax_buf, self._zc_buf = None, None
@@ -116,7 +115,7 @@ class BeliefCore(Core):
             k = now
         else:
             if key is None and area != PLACE:
-                k = self._meet(area, wave)
+                k = self._coherent(area, wave, 0)
             else:
                 if key is None:
                     k = self._recruit(_AREAS[area], wave)
@@ -129,7 +128,7 @@ class BeliefCore(Core):
             if label and self._use_labels:
                 self._labels.setdefault(k, str(label))
             self._last[area] = k
-        self._sound(k, wave, t0, t1, replay, stream, area == WORD and onset)
+        self._sound(k, wave, t0, t1, replay, stream, onset)
         return k
 
     def incident(self, wave, strength: float, stream=None) -> None:
@@ -186,14 +185,8 @@ class BeliefCore(Core):
             response = (self.Z[:m] @ self._z(phases).conj()).real / self.n
             score, row = response.masked_fill(~mask, -1).max(0)
             if self._same_phase(score):
-                self.tag[row] = 0
                 return self._key_at[int(row)]
-        return self._recruit(_AREAS[area], phases)
-
-    def _meet(self, area: int, phases) -> str:
-        if area == WORD:
-            return self._coherent(area, phases, 0)
-        lead, e, _ = self.explain(area, phases)
+        lead, e, _ = self.explain(area, phases) if area == THING else (None, 0., False)
         key = self._recruit(_AREAS[area], phases)
         if lead is not None:
             self.link[key] = (lead, e)
@@ -204,7 +197,7 @@ class BeliefCore(Core):
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
         k1 = max(k0 + 1, int(round(float(t1) / GRAIN_S)))
         for s in self._src:
-            if not onset and stream == s[5] and s[0] == r and s[1] <= k0 <= s[2]:
+            if s[0] == r and stream == s[5] and dream == s[4] and (s[1] == k0 or (not onset and s[1] < k0 <= s[2])):
                 s[2] = max(s[2], k1)
                 if phases is not None and s[3] is not None:
                     s[3] = self._z(phases)
@@ -274,21 +267,19 @@ class BeliefCore(Core):
         m = self._m
         pl_rows = (self.live[:m] & (self.area[:m] == PLACE)).nonzero().flatten()
         for r in rows:
-            if self._key_at[r] in self._new:
-                self._new.discard(self._key_at[r])
-                if int(self.area[r]) == THING and float(self.wt[r]) > 0.0:
-                    at = None
-                    if pl_rows.numel() > 0:
-                        y = self._bond_read(self._MK_tot, self._row_phase(r))
-                        sc = (self.Z[pl_rows].conj() @ y).real / self.n
-                        j = int(sc.argmax())
-                        if float(sc[j]) > TWO_SIGMA / float(np.sqrt(2.0 * self.n)):
-                            at = self._key_at[int(pl_rows[j])]
-                    trace = self._views.get(r)
-                    if trace is not None:
-                        trace = (trace[0], trace[1].cpu())
-                    ph = np.angle(self.Z[r].cpu().numpy()).astype(float) % TWO_PI
-                    self.episodes.append(ViewEpisode(ph, at, 0.0, trace))
+            trace = self._views.get(r)
+            if trace is None or self.link.get(self._key_at[r], (None, 0.))[1] >= 1.:
+                continue
+            at = None
+            if pl_rows.numel() > 0:
+                y = self._bond_read(self._MK_tot, self._row_phase(r))
+                sc = (self.Z[pl_rows].conj() @ y).real / self.n
+                j = int(sc.argmax())
+                if float(sc[j]) > TWO_SIGMA / float(np.sqrt(2.0 * self.n)):
+                    at = self._key_at[int(pl_rows[j])]
+            trace = (trace[0], trace[1].cpu())
+            ph = np.angle(self.Z[r].cpu().numpy()).astype(float) % TWO_PI
+            self.episodes.append(ViewEpisode(ph, at, 0.0, trace))
         ix = torch.as_tensor(rows, device=dev)
         for name in _ROWS + _WAVES:
             getattr(self, name)[ix] = 0
@@ -434,7 +425,6 @@ class BeliefCore(Core):
             "links": [[k, v[0], float(v[1])] for k, v in self.link.items()],
             "spectral": {key[r]: height for r, height in self._spectral.items()},
             "born": int(self._born),
-            "new": sorted(k for k in self._new if k in self._row),
             "episodes": [[np.round(ep.phases, 6).tolist(), ep.place, ep.age] for ep in self.episodes],
             # Сырые комплексные массивы 10D кристалла — упаковщик `.baddle` кладёт их прямо в бинарные `.npy`!
             **{"crystal_" + name: m.cpu().numpy() for name in ("ME", "MA", "MK", "MC", "MP", "MM", "MR")
@@ -480,7 +470,6 @@ class BeliefCore(Core):
         inst._labels = {str(k): str(v) for k, v in d["labels"].items()}
         inst.link = {str(k): (str(lead), float(e)) for k, lead, e in d["links"]}
         inst._born = int(d["born"])
-        inst._new = {str(k) for k in d["new"]}
         inst.episodes = [ViewEpisode(np.asarray(ph, dtype=float), None if at is None else str(at), float(age))
                          for ph, at, age in d["episodes"]]
         for cname, attr in (("crystal_views", "_views"), ("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),

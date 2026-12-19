@@ -828,7 +828,6 @@ class Core:
         G = ((Zc.conj() @ Zc.T).real / self.n).clamp(min=0.0)
         G.fill_diagonal_(0.0)
         ctx_g = self._context(rows)
-        tag = self.tag[rows]
         u = torch.zeros_like(b)
         a = torch.zeros_like(b)
         tol = self.x_min * GRAIN_S * 0.25
@@ -839,10 +838,10 @@ class Core:
             raw_k = ((self.Z[rows].conj() @ y_k).real / self.n).clamp(min=0.0)
             ka_base = (ctx_g * raw_k / (1.0 + raw_k)).clamp(max=0.28)
         bh, Gh = b.double().cpu().numpy(), G.double().cpu().numpy()
-        kh, th = ka_base.double().cpu().numpy(), tag.double().cpu().numpy()
+        kh = ka_base.double().cpu().numpy()
         uh, ah = np.zeros_like(bh), np.zeros_like(bh)
         for _ in range(int(round(TAU_S / GRAIN_S)) * _M_STEPS):
-            du = 0.25 * ((bh + kh * ah - Gh @ (ah * (1.0 - th))) - uh)
+            du = 0.25 * ((bh + kh * ah - Gh @ ah) - uh)
             uh = uh + du
             a1 = np.where(uh > lam, np.minimum(uh, 1.0), 0.0)
             if max(np.abs(a1 - ah).max(), np.abs(du).max()) < tol:
@@ -874,7 +873,6 @@ class Core:
         # Локальное перекрытие ≤32 активных кандидатов одним быстрым GEMM (в 15× быстрее цикла по n=16384!)
         G = ((Zsub.conj() @ Zsub.T).real / self.n).clamp(min=0.0) * (fl[:, None] == fl[None, :]).to(bc.dtype)
         G.fill_diagonal_(0.0)
-        tag = self.tag[cand]
         ac = torch.where(uc > lam, uc.clamp(max=1.0), torch.zeros_like(uc))
         if self._mk_active and bool((ac > 0.0).any()):
             ctx_g = self._context(cand)
@@ -885,9 +883,8 @@ class Core:
             bc_eff = bc + ka
         else:
             bc_eff = bc
-        one_m_tag = 1.0 - tag
         for _ in range(_M_STEPS):
-            uc = uc + 0.25 * ((bc_eff - G @ (ac * one_m_tag)) - uc)
+            uc = uc + 0.25 * ((bc_eff - G @ ac) - uc)
             ac = torch.where(uc > lam, uc.clamp(max=1.0), torch.zeros_like(uc))
         self.u[:m].mul_(0.75 ** _M_STEPS)
         self.u[cand] = uc
@@ -1228,16 +1225,16 @@ class Core:
         if self._play_active:
             decay_p = 0.65 if ext_hearing else float(np.exp(-GRAIN_S / 4.0))
             self.H_play.mul_(self._advance).mul_(decay_p)
-        # В L8 пишем также авто-след самой сборки в MA[0] с малым весом (0.15 — не зашумляет _MK_tot и _presence,
-        # но сохраняет волновую тень сборки в глубоких слоях MA[1..4] после сна для дежавю / savings in relearning!)
+        # Само событие оставляет след в MK. В MA остаётся совместный опыт.
         has_onset = is_first and ci.numel() > 0 and bool((alpha > 0.0).any())
         if has_onset:
             a_idx = (alpha > 0.0).nonzero().flatten()
+            self._mk_active = True
             self._mk_bg_cache = None
             for r_j in a_idx.tolist():
                 al = float(alpha[r_j])
                 z = self.Z[r_j]
-                self._bond_write_both(self.MA[0], self._MA_tot, z, z * (0.15 * al))
+                self._bond_write_both(self.MK[0], self._MK_tot, z, z * (al * GRAIN_S / TAU_S))
                 fl_j = round(float(self.lvl[r_j]))
                 c_mask = self.live[:m] & (self.lvl[:m].round() == fl_j) & (self.ctx[:m] > 0.0)
                 c_mask[r_j] = False
@@ -1297,7 +1294,6 @@ class Core:
 
     def _instar(self, on, xs, seen: dict, start) -> None:
         torch, _dev = torch_device()
-        m = self._m
         ended = False
         for r, k0, k1, zin, dream, _stream in on:
             ended |= self._k >= k1
@@ -1307,39 +1303,20 @@ class Core:
             if area == THING and not dream:
                 trace = None if start == k0 else self._views.get(r)
                 self._views[r] = timewaves.observe(trace, zin, self._lat.omega, (self._k - start) * GRAIN_S)
-            self._changed.add(r)
-            w = torch.zeros(m, dtype=xs.dtype, device=xs.device)
-            w[r] = xs[r]
-            # Фаза спектральной сборки — опора для чтения MC.
-            # Чужой вход через ближайшего соседа её не поворачивает.
-            if area != WORD and seen[r][1] is not None and seen[r][1] not in self._spectral:
-                self._changed.add(seen[r][1])
-                w[seen[r][1]] = xs[seen[r][1]]
-            w = w * (GRAIN_S / TAU_S)
-            nz = (w > 0.0).nonzero().flatten()
-            if nz.numel() > 0:
-                self.lex[nz] += w[nz].to(self.lex.dtype)[:, None] * zin[None, :]
-                self.wt[nz] += w[nz]
-            if area == WORD:
-                continue
-            _mask, lead, e, familiar = seen[r]
-            key = self._key_at[r]
-            if lead is not None:
-                self.link[key] = (self._key_at[lead], e)
-            if area != THING:
-                if not familiar:
-                    others = (w > 0.0) & self.live[:m]
-                    others[r] = False
-                    self.tag[:m][others] = 0.0
-            elif dream:
-                if not (familiar and lead is not None and float(self.tag[lead]) <= 0.0):
-                    others = (w > 0.0) & self.live[:m]
-                    others[r] = False
-                    self.tag[:m][others] = 0.0
-            elif familiar:
-                self._new.discard(key)
-            else:
-                self._new.add(key)
+            rows = [r]
+            if area != WORD:
+                _, lead, e, familiar = seen[r]
+                if lead is not None:
+                    self.link[self._key_at[r]] = (self._key_at[lead], e)
+                    # Адрес MC не поворачиваем вслед за соседним образом.
+                    if lead not in self._spectral:
+                        rows.append(lead)
+                        if dream or (area != THING and not familiar):
+                            self.tag[lead].mul_(xs[lead] <= 0)
+            self._changed.update(rows)
+            w = xs[rows] * (GRAIN_S / TAU_S)
+            self.lex[rows] += w[:, None] * zin
+            self.wt[rows] += w
         # Только затронутые входами строки. Интервалы разных органов могут пересекаться.
         if ended and self._changed:
             touched = torch.as_tensor(sorted(self._changed), device=self.Z.device)
@@ -1446,8 +1423,11 @@ class Core:
                 k_next = self._k + 1
             self._hearing = bool(self._incident) or any(self._key_at[s[0]].startswith(_AREAS[WORD]) for s in on)
             for r, start, _, _, _, stream in on:
-                if start == self._k and self._key_at[r].startswith(_AREAS[WORD]):
-                    echo.onset(self, stream, r)
+                if start == self._k:
+                    # Подтверждает лишь уже прожитая фаза. Два входа в одном зерне видят один и тот же wt.
+                    self.tag[r].mul_(self.wt[r] <= 0)
+                    if self._key_at[r].startswith(_AREAS[WORD]):
+                        echo.onset(self, stream, r)
             ci = torch.as_tensor(sorted({s[0] for s in on}), dtype=torch.int64, device=dev)
             free = self.live.float()
             if ci.numel() > 0:

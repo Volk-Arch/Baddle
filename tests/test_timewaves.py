@@ -143,6 +143,27 @@ class FixationTests(TestCase):
         torch.testing.assert_close(restored._views[restored._r(k)][1], bc._views[bc._r(k)][1],
                                    atol=.0001, rtol=.001)
 
+    def test_one_visual_trace_has_one_owner_across_two_nights(self):
+        bc = BeliefCore(512, k_bonds=16)
+        view = np.random.default_rng(37).random(bc.n) * 6
+        key = bc.input(THING, view, 0, .30)
+        bc.live_to(.30)
+        bc = roundtrip(bc)
+        bc.wake_at(0)
+        bc._sweep()
+        self.assertNotIn(key, bc)
+        for night in range(2):
+            self.assertEqual(Hippocampus().replay(bc, 28800), 1)
+            bc.wake_at(0, slept=28800)
+            bc._sweep()
+            bc = roundtrip(bc)
+            self.assertEqual(len(bc.episodes) + len(bc._views), 1)
+            if not night:
+                self.assertEqual(bc.episodes[0].age, 28800)
+        self.assertFalse(bc.episodes)
+        trace, = bc._views.values()
+        self.assertAlmostEqual(trace[0], .30)
+
     def test_unlabelled_turn_via_episode_and_sleep(self):
         bc = BeliefCore(2048, k_bonds=32)
         rng = np.random.default_rng(18)

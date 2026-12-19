@@ -43,6 +43,24 @@ class PresenceTests(TestCase):
             bc.live_to(GRAIN_S)
             self.assertEqual(bc.now().labile(key), i == 0)
 
+    def test_two_copies_in_one_grain_are_not_a_repeat(self):
+        for batched in (True, False):
+            bc = BeliefCore(512, k_bonds=16)
+            def show(k):
+                return bc.input(THING, self.phases[0], k*GRAIN_S, (k+1)*GRAIN_S)
+            key = show(0)
+            self.assertEqual(show(0), key)
+            if batched:
+                self.assertEqual(show(1), key)
+            bc.live_to(GRAIN_S)
+            self.assertTrue(bc.now().labile(key))
+            if not batched:
+                self.assertEqual(show(1), key)
+            bc.live_to(2*GRAIN_S)
+            self.assertFalse(bc.now().labile(key))
+            self.assertEqual(bc._m, 1)
+            self.assertFalse(bool(bc.MA.any()))
+
     def test_surprise_and_reversal(self):
         self.learn()
         self.assertFalse(self.bc._labels)

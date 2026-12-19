@@ -70,10 +70,6 @@ class Hippocampus:
         for ep in eps:
             kid = bc.input(THING, ep.phases, t, t + MOMENT_S, replay=True)
             kids.append(kid)
-            if ep.trace is not None:
-                # Восстановить исходную выдержку. Время сна к ней не прибавляется.
-                duration, modes = ep.trace
-                bc._views[bc._r(kid)] = duration, modes.to(bc.Z.device)
             if ep.place is not None and ep.place in bc:
                 bc.input(PLACE, None, t, t + MOMENT_S, key=ep.place, replay=True)
             t += MOMENT_S
@@ -82,6 +78,11 @@ class Hippocampus:
         now = bc.now()
         for ep, kid, k in zip(eps, kids, known):
             taken = now.key(kid) is not None and not now.labile(kid)
+            # Пока след не закреплён, выдержка принадлежит только эпизоду.
+            # Иначе вымывание после сна снова запишет тот же вид как новый.
+            if taken and ep.trace is not None:
+                duration, modes = ep.trace
+                bc._views.setdefault(bc._r(kid), (duration, modes.to(bc.Z.device)))
             if not (k or taken) and ep.age + slept < KEEP_S:
                 bc.episodes.append(ep._replace(age=ep.age + slept))
         return len(eps)
