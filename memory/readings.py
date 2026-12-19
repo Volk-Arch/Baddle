@@ -7,8 +7,8 @@ from __future__ import annotations
 import numpy as np
 
 from house.device import torch_device
-from house.laws import HALF_SATURATED, TWO_SIGMA, visibility
-from memory.core import BODY, CHUNK, LADDER, NAME, PLACE, THING, WORD
+from house.laws import HALF_SATURATED, TWO_SIGMA
+from memory.core import BODY, CHUNK, LADDER, PLACE, THING, WORD
 
 
 class Now:
@@ -62,33 +62,6 @@ class Now:
     def label(self, key) -> "str | None":
         bc = self.bc
         k = bc._key(key)
-        if k.startswith("имя:") and k in bc._row:
-            r_nm = bc._row[k]
-            parts = bc._members.get(r_nm)
-            if parts:
-                best_pt = max(parts.items(), key=lambda pw: pw[1] * (float(bc.x[pw[0]]) + bc.x_min))[0]
-                k = bc._key_at[best_pt]
-            elif bc._mc_active:
-                # Чисто волновое чтение формы лексемы из кристалла `MC` (без `_members`!) с отказом по видности
-                torch, _dev = torch_device()
-                y_nm = bc._bond_read(bc.MC, bc._row_phase(r_nm))
-                w_pop = (bc.live[:bc._m] & (bc.area[:bc._m] == WORD)).nonzero().flatten()
-                if w_pop.numel() > 0:
-                    sc = (bc.Z[w_pop].conj() @ y_nm).real / bc.n
-                    if w_pop.numel() >= 2:
-                        top2 = torch.topk(sc, 2)
-                        s1, s2 = float(top2.values[0]), float(top2.values[1])
-                        if s1 <= 0.0 or visibility(s1, s2) < 0.35:
-                            return None
-                        k = bc._key_at[int(w_pop[int(top2.indices[0])])]
-                    else:
-                        if float(sc[0]) <= 0.0:
-                            return None
-                        k = bc._key_at[int(w_pop[0])]
-                else:
-                    return None
-            else:
-                return None
         if bc._use_labels and k in bc._labels:
             return bc._labels[k]
         # Если текстовые ярлыки `_labels` выключены или удалены — расшифровываем волну через фонемный кристалл MC_ph
@@ -98,22 +71,7 @@ class Now:
                 return f"/{ipa}/"
         return None
 
-    def lexeme_of(self, key) -> "str | None":
-        bc = self.bc
-        k = self.key(key)
-        if k is None:
-            return None
-        r = bc._row[k]
-        best_nm, best_w = None, 0.0
-        for wh, parts in bc._members.items():
-            if r in parts and wh < bc._m and int(bc.area[wh]) == NAME:
-                w = parts[r] * (float(bc.x[wh]) + bc.x_min)
-                if w > best_w:
-                    best_nm, best_w = bc._key_at[wh], w
-        return best_nm
-
-    def voice(self, key) -> "str | None":
-        return self.label(self.lexeme_of(key) or key)
+    voice = label
 
     def voices(self, keys) -> list:
         return list(dict.fromkeys(w for k in keys for m in (self.concrete(k) if str(k).startswith("chunk:") else (k,))
@@ -132,16 +90,7 @@ class Now:
         m = bc._m
         if m == 0:
             return []
-        held = bc.x[:m] + bc.trace[:m]
-        h = held.clone()
-        bc._flow()
-        V_idx = bc._geo.V_idx
-        if V_idx.numel() > 0:
-            wh, pt = V_idx[0], V_idx[1]
-            for _ in range(max(1, int(bc.lvl[:m].max()))):
-                nxt = held.clone()
-                nxt.index_add_(0, pt, h[wh])
-                h = nxt
+        h = bc.x[:m] + bc.trace[:m]
         rows = (bc.live[:m] & (bc.area[:m] == WORD) & (h > 0)).nonzero().flatten()
         if rows.numel() == 0:
             return []
@@ -302,7 +251,7 @@ class Now:
         from memory import echo
         bc = self.bc
         key = self.key(key)
-        if key is None or not bc._mc_active:
+        if key is None or not bc._spectral:
             return
         torch, _ = torch_device()
         r = bc._r(key)
@@ -319,21 +268,10 @@ class Now:
                 yield parent, parts
 
     def members(self, key) -> list:
-        """Состав услышанного эпизода с повторами. Для старых связок доступно только приближённое чтение."""
+        """Состав услышанного эпизода с повторами в порядке MC."""
         bc = self.bc
         k = self.key(key)
-        if k is None:
-            return []
-        r = bc._row[k]
-        if bc._mc_active and str(k).startswith("chunk:"):
-            pts = bc.replay_echo(r)
-            if pts:
-                return [bc._key_at[int(pt)] for pt in pts if pt < bc._m and bc._key_at[int(pt)] is not None]
-        parts = bc._members.get(r)
-        if not parts:
-            return []
-        ordered = sorted(parts.items(), key=lambda kv: kv[1])
-        return [bc._key_at[int(pt)] for pt, _w in ordered if pt < bc._m and bc._key_at[int(pt)] is not None]
+        return [bc._key_at[i] for i in bc.replay_echo(bc._row[k])] if k is not None else []
 
     def concrete(self, key, _seen=None):
         """Конкретные ключи под целым на любой глубине, в порядке разворота; конкретный отдаёт себя."""
@@ -342,7 +280,7 @@ class Now:
         if k in _seen:
             return {}.keys()
         _seen.add(k)
-        parts = self.members(k) if k.startswith(("chunk:", "имя:")) else []
+        parts = self.members(k)
         if not parts:
             return {k: None}.keys()
         out: dict = {}

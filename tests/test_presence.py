@@ -35,6 +35,14 @@ class PresenceTests(TestCase):
             self.scene(0, 2, 3, 6)
             self.scene(1, 4, 5, 7)
 
+    def test_self_echo_cannot_secure_a_new_view(self):
+        for i in (0, 1):
+            bc = BeliefCore(512, k_bonds=16)
+            key = bc.input(THING, self.phases[0], 0, GRAIN_S)
+            bc.incident(bc._z(self.phases[i]), 1.)
+            bc.live_to(GRAIN_S)
+            self.assertEqual(bc.now().labile(key), i == 0)
+
     def test_surprise_and_reversal(self):
         self.learn()
         self.assertFalse(self.bc._labels)

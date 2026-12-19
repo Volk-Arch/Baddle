@@ -103,7 +103,6 @@ class Hippocampus:
     @classmethod
     def from_dict(cls, d: dict) -> "Hippocampus":
         inst = cls()
-        # Из прежнего словаря голосов нужны только адреса.
-        inst._episodes = dict.fromkeys(d["episodes"] if "episodes" in d else d["voices"])
-        inst._pending = dict.fromkeys(d.get("pending", inst._episodes))
+        inst._episodes = dict.fromkeys(d["episodes"])
+        inst._pending = dict.fromkeys(d["pending"])
         return inst

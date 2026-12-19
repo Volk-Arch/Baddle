@@ -62,7 +62,7 @@ WORK = ["сдать рабочий отчёт", "созвон по проект�
 N_VOID = 200
 B_SEEDS = (42, 1, 2, 3, 4, 5, 6)                    # особи «среды B»: одна особь — хаос, свойство — медиана
 TICK = 0.2
-WORD_FIRST = ("слово:", "имя:", "chunk:")
+WORD_FIRST = ("слово:", "chunk:")
 
 
 def _meori() -> str:
@@ -147,7 +147,7 @@ def _word_stats(bouts: list) -> dict:
     multi = [e for e in word if len(e["path"]) >= 2]
     return {"bouts": len(bouts), "word": len(word), "multi": len(multi), "len": sum(len(e["path"]) for e in multi),
             "body": sum(1 for e in bouts if str(e["path"][0]).startswith("тело:")),
-            "words": len({k for e in word for k in e["path"] if str(k).startswith(("слово:", "имя:"))})}
+            "words": len({k for e in word for k in e["path"] if str(k).startswith("слово:")})}
 
 
 def _walked(rt) -> None:

@@ -27,7 +27,9 @@ from scipy.io import wavfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-PRESET_PATH = ROOT / "data" / "v2" / "preset_book.baddle"
+from house.bundle import MEMORY_DIR
+
+PRESET_PATH = MEMORY_DIR / "preset_book.baddle"
 OUT_DIR = ROOT / "demo"
 OUT_MP4 = OUT_DIR / "wavecore10d_demo.mp4"
 
@@ -311,7 +313,7 @@ def ensure_demo_preset() -> Path:
     rt.save(str(PRESET_PATH))
     bc = rt.substrate.belief_core
     # Также сохраняем как дефолтный baddle.baddle, чтобы веб-интерфейс сразу открывался с 32K начитанным мозгом!
-    rt.save(str(ROOT / "data" / "v2" / "baddle.baddle"))
+    rt.save(str(MEMORY_DIR / "baddle.baddle"))
     norms = [round(float(bc.ME[s].abs().mean().item()), 5) for s in range(bc.ME.shape[0])]
     print(f"✓ Готов {PRESET_PATH.name} за {time.perf_counter() - t0:.1f} с · m={bc._m} · {total_s} уник. предложений · "
           f"фонем={len(rt.cortex.phonemes)} · Benna–Fusi ME={norms} · {PRESET_PATH.stat().st_size / 1e6:.1f} МБ", flush=True)

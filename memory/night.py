@@ -74,7 +74,6 @@ class Night:
     def to_dict(self) -> dict:
         return {"wave_mass_waking": float(self.mass_waking)}
 
-    def wake(self, d: dict, mass: float = 0.0) -> None:
+    def wake(self, d: dict) -> None:
         """Масса пробуждения из связки; сутки — у часов мира, окно ночи — заново."""
-        # У прежних связок сумма шагов записи была в других единицах.
-        self.woke(d.get("wave_mass_waking", mass))
+        self.woke(d["wave_mass_waking"])

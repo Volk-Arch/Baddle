@@ -406,10 +406,11 @@ class StreamTests(TestCase):
         self.assertGreater(sensitivity(), .95)
         torch.testing.assert_close(bc._ME_tot, bc._water(bc.ME))
         clock = Night(0)
-        clock.wake({"mass_waking": 1234}, bc.now().mass())
+        clock.woke(bc.now().mass())
         self.assertEqual(clock.pressure(bc.now().mass()), 0.)
         saved = clock.to_dict()
-        clock.wake(saved, 0.)
+        clock = Night(0)
+        clock.wake(saved)
         self.assertEqual(clock.mass_waking, bc.now().mass())
 
     def test_simultaneous_waves_see_the_same_field(self):

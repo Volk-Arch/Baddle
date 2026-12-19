@@ -4,7 +4,6 @@ from __future__ import annotations
 import math
 
 from house.device import torch_device
-from house.laws import TWO_PI
 
 
 def imprint(bc, row, cue):
@@ -102,9 +101,8 @@ def close(bc, stream, floor):
         bc._mk_active = True
         bc._mk_bg_cache = None
     if row not in bc._spectral:
-        bc._bond_write(bc.MC, bc._row_phase(row), field)
+        bc.MC = bc._bond_write(bc.MC, bc._row_phase(row), field)
         imprint(bc, row, cue)
-        bc._mc_active = True
         bc._spectral[row] = height
         bc.span[row] = max(1, bc._k - start) * GRAIN_S
         bc.lvl[row] = float(floor)
@@ -119,17 +117,10 @@ def close(bc, stream, floor):
 
 def peaks(bc, row, max_steps=None):
     """Согласованный фильтр по всем слоям. Возвращает строки и амплитуды пиков."""
-    from memory.core import CHUNK, GRAIN_S, WORD
+    from memory.core import CHUNK, WORD
     torch, dev = torch_device()
     width = bc._spectral[row]
     advance = bc._advance
-    if not width:  # ранняя связка с периодическим носителем и временем в зёрнах
-        from memory.crystal import TAU
-        width = min(bc.n, max(1, round(float(bc.span[row]) / GRAIN_S)))
-        step = round(bc.n / TAU)
-        while math.gcd(step, bc.n) != 1:
-            step += 1
-        advance = torch.exp(1j * TWO_PI * (torch.arange(bc.n, device=dev).double() * step % bc.n) / bc.n)
     if max_steps is not None:
         width = min(width, max_steps)
     floor = int(bc.lvl[row]) - 1
@@ -177,28 +168,3 @@ def peaks(bc, row, max_steps=None):
         remaining -= t.numel()
     active = winner >= 0
     return winner[active], amplitude[active]
-
-
-def legacy(bc, row, limit):
-    """Волны прежних файлов распространялись шагом Чебышёва по соседям."""
-    from memory.core import GRAIN_S
-    from memory.crystal import lattice, OMEGA_ECHO_RAD_S
-    torch, _ = torch_device()
-    pop = (bc.live[:bc._m] & (bc.lvl[:bc._m] < bc.lvl[row]) & bc._speech()).nonzero().flatten()
-    if not len(pop):
-        return []
-    wave = bc._bond_read(bc.MC, bc._row_phase(row))
-    step = lattice(bc.n, bc._lat.k, GRAIN_S, OMEGA_ECHO_RAD_S, order=8).step
-    bar = 1.4 * max(3.6, math.sqrt(2 * math.log(len(pop)))) * wave.norm() / (bc.n * math.sqrt(2))
-    z = bc.Z[pop]
-    scores = []
-    for _ in range(max(240, math.ceil(float(bc.span[row]) / GRAIN_S) + 1) if limit is None else limit):
-        scores.append((z @ wave.conj()).real / bc.n)
-        wave = step(wave)
-    if not scores:
-        return []
-    s = torch.stack(scores)
-    height, ix = s.max(1)
-    local = torch.nn.functional.max_pool1d(s.T[None], 3, stride=1, padding=1)[0].T
-    t = ((height > bar) & (height >= local.gather(1, ix[:, None]).flatten())).nonzero().flatten()
-    return pop[ix[t]].tolist()

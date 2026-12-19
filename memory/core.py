@@ -15,7 +15,7 @@ import numpy as np
 from house.device import torch_device
 from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, cancellation_gain, stein
 from memory import echo, timewaves
-from memory.crystal import K_BONDS, N_UNITS, OMEGA_ECHO_RAD_S, lattice as _crystal_lattice  # noqa: F401
+from memory.crystal import K_BONDS, N_UNITS  # noqa: F401
 
 TAU_S = 1.5
 GRAIN_S = 0.03
@@ -26,8 +26,8 @@ TAU_PTP_S = 60.0
 AGE_GRAINS = int(round(1.0 / GRAIN_S))   # старение 5-ступенчатой лестницы раз в 1 с мира (τ_PTP=60 с → точность 99.98%, в 5× быстрее!)
 _R: dict = {}
 
-_AREAS = ("слово:", "имя:", "вещь:", "chunk:", "тело:", "место:", "мотор:")
-WORD, NAME, THING, CHUNK, BODY, PLACE, MOTOR, OTHER = range(8)
+_AREAS = ("слово:", "вещь:", "chunk:", "тело:", "место:", "мотор:")
+WORD, THING, CHUNK, BODY, PLACE, MOTOR, OTHER = range(7)
 
 
 def grain_of(t: float) -> int:
@@ -47,17 +47,14 @@ class Core:
     """Волновые законы среды (`WaveCore`); состояние, записи и чтения — `memory/field.BeliefCore`."""
 
     def replay_echo(self, r: int, max_steps: int | None = None) -> list[int]:
-        """Прямой ход по причинным слоям. Связки до появления слоёв читаем старым U."""
-        if not self._mc_active or r >= self._m:
-            return []
-        if r in self._spectral:
-            return echo.peaks(self, r, max_steps)[0].tolist()
-        return echo.legacy(self, r, max_steps)
+        """Последовательность из волны MC и глубины причинной цепи."""
+        return echo.peaks(self, r, max_steps)[0].tolist() if r in self._spectral else []
 
     # ── Примитивы волновой памяти на связях 10D кристалла (0 матриц M×M!) ──
-    def _bond_write(self, M_layer, src_wave, dst_wave) -> None:
+    def _bond_write(self, bonds, src_wave, dst_wave):
         u = self._lat.hop(src_wave)
-        M_layer.add_(u[self._lat.nbr].conj() * dst_wave[:, None])
+        current = u[self._lat.nbr].conj() * dst_wave[:, None]
+        return current if bonds is None else bonds.add_(current)
 
     @staticmethod
     def _noise(bonds):
@@ -216,8 +213,7 @@ class Core:
         """Прямое O(1) позиционное внимание в свёрнутом чанке (`copy-задача`: «какое слово было pos-м?»).
 
         Развязывает позицию `pos` (0-индекс) из волны `Z[chunk]` унитарным сопряжением `D^pos`
-        и возвращает `(ключ_победителя, резонанс, видность)`. Не требует прокрутки всей цепочки `replay_echo`
-        и не обращается к таблице `_members`.
+        и возвращает `(ключ_победителя, резонанс, видность)`. Не требует прокрутки всей цепочки `replay_echo`.
         """
         from house.laws import visibility
         torch, _dev = torch_device()
@@ -240,55 +236,24 @@ class Core:
             return None, round(s1, 4), 0.0
         return self._key_at[int(pop[int(top.indices[0])])], round(s1, 4), round(vis, 4)
 
-    def _attend_axis_scores(self, q, pop, Z_pop, *, cue_key: str | None = None):
-        """Читает 4 оси внимания без softmax (`content` MA, `causal` ME, `causal2` ME², `rule` MR)."""
-        torch, dev = torch_device()
-        n_pop = int(pop.numel())
-        z0 = torch.zeros(n_pop, dtype=torch.float32, device=dev)
-        out_sc, out_en = {}, {}
-        sqn = float(np.sqrt(self.n))
+    def _attend_axis_scores(self, q, Z_pop, threshold):
+        """На следующий шаг проходит только отклик сверх шума и эха подсказки."""
+        scores, energy = {}, {}
 
-        def _sc(y_vec, *, min_peak: float = 0.08):
-            nrm = float(torch.linalg.vector_norm(y_vec))
-            if nrm <= 1e-9:
-                return z0, 0.0
-            yu = y_vec * (sqn / nrm)
-            raw_v = (Z_pop.conj() @ yu).real / self.n
-            # Двойной фильтр оси: выше популяционного шума `(g + 0.6)·MAD` и выше `min_peak`
-            # (отсекает белый шум MA/ME и слабый ~0.05-0.10 эхо-хвост MR на OOD и `positional`).
-            med_v = float(raw_v.median()) if n_pop >= 3 else 0.0
-            mad_v = float((raw_v - med_v).abs().median()) * 1.4826 if n_pop >= 3 else 0.0
-            peak = float(raw_v.max()) - med_v
-            g_thr = float(np.sqrt(2.0 * np.log(max(4.0, float(n_pop)))))
-            noise_floor = max(float(min_peak), 2.5 / float(np.sqrt(2.0 * self.n)), (g_thr + 0.6) * mad_v)
-            if peak <= noise_floor:
-                return z0, 0.0
-            # Мягкое сжатие Штейна по отношнию сигнал/шум оси, затем нормировка к единой шкале [0..1]
-            # чтобы `causal2` (ME²) и `rule` (MR) могли честно конкурировать с `content`/`causal`
-            snr_gain = float(stein(noise_floor * noise_floor, peak * peak))
-            norm_v = snr_gain * ((raw_v - med_v) / peak).clamp(min=0.0)
-            return norm_v, nrm / sqn
+        def read(axis, wave):
+            response = self._projection(self._residual(q, wave), Z_pop)
+            response = (response - threshold * wave.norm() * self.x_min).clamp_min(0)
+            amplitude = response.norm()
+            scores[axis] = response / amplitude.clamp_min(1e-12)
+            energy[axis] = float(amplitude)
 
-        y_a = self._bond_read(self._MA_tot, q)
-        out_sc["content"], out_en["content"] = _sc(y_a, min_peak=0.08)
-        y_e = self._bond_read(self._ME_tot, q)
-        out_sc["causal"], out_en["causal"] = _sc(y_e, min_peak=0.08)
-        if out_en["causal"] > 1e-6:
-            y_e1 = y_e * (sqn / max(float(torch.linalg.vector_norm(y_e)), 1e-9))
-            out_sc["causal2"], out_en["causal2"] = _sc(self._bond_read(self._ME_tot, y_e1), min_peak=0.06)
-        else:
-            out_sc["causal2"], out_en["causal2"] = z0, 0.0
-        if self._mr_active:
-            if cue_key is not None and cue_key in self:
-                q_ctx = self._context_wave(cue_key)
-            else:
-                yc = self._bond_read_sum(self._MA_tot, self._ME_tot, q)
-                cn = float(torch.linalg.vector_norm(yc))
-                q_ctx = yc * (sqn / cn) if cn > 1e-6 else q
-            out_sc["rule"], out_en["rule"] = _sc(self._bond_read(self.MR, q_ctx), min_peak=0.14)
-        else:
-            out_sc["rule"], out_en["rule"] = z0, 0.0
-        return out_sc, out_en
+        read("content", self._bond_read(self._MA_tot, q))
+        read("causal", self._bond_read(self._ME_tot, q))
+        forward = scores["causal"].to(q.dtype) @ Z_pop
+        read("causal2", self._bond_read(self._ME_tot, forward))
+        context = forward + scores["content"].to(q.dtype) @ Z_pop
+        read("rule", self._bond_read(self.MR, context) if self.MR is not None else q * 0)
+        return scores, energy
 
     def _attend_axis_weights(self, q, axis_en: dict[str, float]) -> np.ndarray:
         """Эмерджентные веса 4 осей внимания из 5-го уровня (`_att_theta` + волновой гейт `_att_gate @ q`)."""
@@ -338,7 +303,7 @@ class Core:
         p_use = float(self._att_sharp if sharpness is None else sharpness)
 
         if mode == "auto":
-            ax_sc, ax_en = self._attend_axis_scores(q, pop, Z_pop, cue_key=cue_key)
+            ax_sc, ax_en = self._attend_axis_scores(q, Z_pop, abstain_threshold)
             w_ax = self._attend_axis_weights(q, ax_en)
             raw = torch.zeros(int(pop.numel()), dtype=torch.float32, device=dev)
             y_nrm_rel = 0.0
@@ -367,7 +332,7 @@ class Core:
                 y = self._bond_read(self._ME_tot, y1 * (float(np.sqrt(self.n)) / n1)) if n1 > 1e-9 else zero_w
                 ax_w_dict = {"causal2": 1.0}
             elif mode == "rule":
-                y = self._bond_read(self.MR, self._context_wave(cue_key) if cue_key else q) if self._mr_active else zero_w
+                y = self._bond_read(self.MR, self._context_wave(cue_key) if cue_key else q) if self.MR is not None else zero_w
                 ax_w_dict = {"rule": 1.0}
             elif mode == "positional":
                 y, ax_w_dict = q * self._advance ** max(0, int(pos or 0)), {"positional": 1.0}
@@ -520,20 +485,16 @@ class Core:
             return
         torch, _dev = torch_device()
         z_dst = self.Z[self._r(conclusion_key)] * float(weight)
-        wrote = False
         for pk in premise_keys:
             if pk not in self:
                 continue
             c_wave = self._context_wave(pk)
             if float(torch.linalg.vector_norm(c_wave)) > 1e-6:
-                self._bond_write(self.MR, c_wave, z_dst)
-                wrote = True
-        if wrote:
-            self._mr_active = True
+                self.MR = self._bond_write(self.MR, c_wave, z_dst)
 
     def infer_rule(self, cue_key: str, area: int = WORD, top_k: int = 5) -> list[tuple[str, float]]:
         """Применяет абстрактные правила 2-го этажа `MR` к слову `cue_key`: `ctx(cue) → MR → следствия`."""
-        if not self._mr_active or cue_key not in self:
+        if self.MR is None or cue_key not in self:
             return []
         torch, _dev = torch_device()
         c_wave = self._context_wave(cue_key)
@@ -682,7 +643,7 @@ class Core:
                 break
             z_cur = self.Z[cur_r]
             y_fwd = self._bond_read(self._ME_tot, z_cur)
-            if self._mr_active:
+            if self.MR is not None:
                 c_w = self._context_wave(self._key_at[cur_r])
                 y_fwd = y_fwd + 0.5 * self._bond_read(self.MR, c_w)
             n_f = float(torch.linalg.vector_norm(y_fwd))
@@ -783,10 +744,12 @@ class Core:
             # Ошибка предсказания награды (RPE): если результат ЛУЧШЕ ожидания — усиливаем пробу, ХУЖЕ — разворачиваем!
             rpe = r_sig - self._motor_r_base
             self._motor_r_base = 0.85 * self._motor_r_base + 0.15 * r_sig
-            self.MM.mul_(0.99)
-            self.MM.add_(self._EM, alpha=0.85 * rpe)
-            self._mm_active = True
-            self._EM.zero_()
+            if self.MM is not None:
+                self.MM.mul_(0.99)
+            if self._EM is not None:
+                trial = self._EM.mul_(0.85 * rpe)
+                self.MM = trial if self.MM is None else self.MM.add_(trial)
+                self._EM = None
             self._motor_last_err = float(np.clip(self._motor_last_err * 0.80 + 0.20 * max(0.0, 1.0 - r_sig), 0.12, 1.0))
             return {str(ch): 0.0 for ch in channels}
 
@@ -798,7 +761,7 @@ class Core:
         src_u = src * (float(np.sqrt(self.n)) / src_nrm)
 
         # 3) Читаем моторную волну `y = MM(src_u)` одним проходом 10D кристалла
-        y = self._bond_read(self.MM, src_u) if self._mm_active else torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        y = self._bond_read(self.MM, src_u) if self.MM is not None else torch.zeros(self.n, dtype=torch.complex64, device=dev)
         y_nrm = float(torch.linalg.vector_norm(y))
         scale = 1.0 / max(1.0, y_nrm / float(np.sqrt(self.n)))
 
@@ -810,7 +773,7 @@ class Core:
         for ch in channels:
             ch_s = str(ch)
             zp, zm = self._motor_port(ch_s)
-            if self._mm_active:
+            if self.MM is not None:
                 sp = float(torch.real(zp.conj() @ y).item()) / float(self.n)
                 sm = float(torch.real(zm.conj() @ y).item()) / float(self.n)
                 base = float(np.tanh(2.5 * (sp - sm) * scale))
@@ -824,9 +787,9 @@ class Core:
             elig_wave = elig_wave + delta * (zp - zm)
 
         # 5) Обновляем след пригодности `_EM` (eligibility trace, затухает за ~3 шага)
-        u_src = self._lat.hop(src_u)
-        self._EM.mul_(0.55)
-        self._EM.add_(u_src[self._lat.nbr].conj() * elig_wave[:, None])
+        if self._EM is not None:
+            self._EM.mul_(0.55)
+        self._EM = self._bond_write(self._EM, src_u, elig_wave)
         return pulls
 
     def _water(self, M_stack):
@@ -1206,7 +1169,7 @@ class Core:
         return ((z @ wave.conj()).real / self.n - self._floor(wave)).clamp_min(0.0)
 
     def _wave_feed(self, out_vec, m: int):
-        """Волновая подача через кристалл `ME[0] + MA[0]` + структуру целых `V`: out_vec (m,) → вектор подачи (m,)."""
+        """Волновая подача через кристалл `ME + MA`: out_vec (m,) → вектор подачи (m,)."""
         torch, dev = torch_device()
         if m == 0 or not bool((out_vec > 0.0).any()):
             return torch.zeros(m, dtype=torch.float32, device=dev)
@@ -1221,14 +1184,6 @@ class Core:
         # Доли тока пропорциональны мощности. Суммарная доля — амплитуда отклика, не более единицы.
         amplitude = sc.norm()
         feed = sc.square() / (amplitude * amplitude.clamp_min(1.)).clamp_min(1e-30) * out_vec.sum()
-        # Структурная подача имён и резонанс очередного слоя H_play.
-        geo = self._geo
-        if geo.V_idx.numel() > 0:
-            wh, pt = geo.V_idx[0], geo.V_idx[1]
-            feed.index_add_(0, wh, out_vec[pt] * 0.5)
-            is_nm = (self.area[wh] == NAME)
-            if bool(is_nm.any()):
-                feed.index_add_(0, pt[is_nm], out_vec[wh[is_nm]] * 0.5)
         if self._play_active:
             p_norm = float(torch.linalg.vector_norm(self.H_play))
             if p_norm > 1e-3:
@@ -1288,25 +1243,11 @@ class Core:
         # ── L4 подача ──
         x0 = self.x[:m].clone()
         live = geo.live
-        if geo.V_idx.numel() > 0:
-            wh, pt = geo.V_idx[0], geo.V_idx[1]
-            f_sum = self.f[:m].clone()
-            f_cnt = torch.ones(m, dtype=torch.float32, device=dev)
-            f_sum.index_add_(0, pt, self.f[wh])
-            f_cnt.index_add_(0, pt, torch.ones_like(wh, dtype=torch.float32))
-            awake = (1.0 - f_sum / f_cnt).clamp(0.0, 1.0)
-        else:
-            awake = (1.0 - self.f[:m]).clamp(0.0, 1.0)
+        awake = (1.0 - self.f[:m]).clamp(0.0, 1.0)
         out = x0 * awake * ((1.0 - keep) / GRAIN_S)
         fm = (self.f[:m] * live).sum() / live.sum().clamp_min(1.0)
         homeo = torch.where(self.f[:m] > 0, fm / (fm + self.f[:m]).clamp_min(1e-12), torch.ones(m, device=dev))
-        lift = torch.ones(m, dtype=torch.float32, device=dev)
-        if geo.Vc_idx.numel() > 0:
-            wh, pt = geo.Vc_idx[0], geo.Vc_idx[1]
-            add = torch.zeros(m, dtype=torch.float32, device=dev)
-            add.index_add_(0, pt, (x0 * awake)[wh])
-            lift = 1.0 + add.clamp(max=1.0)
-        gate = free[:m] * (1.0 - x0) * (1.0 - self.dep[:m]) * homeo * awake * lift / (1.0 + float(pressure))
+        gate = free[:m] * (1.0 - x0) * (1.0 - self.dep[:m]) * homeo * awake / (1.0 + float(pressure))
         o = (self.Z[:m] @ self.H.conj()).real / self.n
         # При активном внешнем вводе (ci.numel() > 0) и отсутствии зажиганий не дёргаем 2-й _wave_feed,
         # а при чтении длинной речи обновляем feed_all на каждом 2-м зерне (кэш на 60 мс ≪ τ=1.5 с → ×2 ускорение на 32K!)
@@ -1375,11 +1316,7 @@ class Core:
             self._mk_bg_cache = None
 
         # L6: усталость и депрессия
-        spent = x.clone()
-        if geo.V_idx.numel() > 0:
-            wh, pt = geo.V_idx[0], geo.V_idx[1]
-            spent.index_add_(0, wh, x[pt])
-        spent = spent.clamp(max=1.0)
+        spent = x.clamp(max=1.0)
         self.f[:m].copy_((self.f[:m] * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
         self.dep[:m].copy_((self.dep[:m] + HALF_SATURATED * x * (1.0 - self.dep[:m]) * moments
                             - self.dep[:m] * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
@@ -1414,12 +1351,7 @@ class Core:
                     w_ctx = (self.ctx[c_idx].to(self.Z.dtype)[:, None] * self.Z[c_idx]).sum(dim=0)
                     self._bond_write_both(self.ME[0], self._ME_tot, w_ctx, self.Z[r_j] * al)
 
-        # L7: следы контекста и членства
-        closed = torch.zeros(m, dtype=torch.float32, device=dev)
-        if geo.V_idx.numel() > 0 and has_onset:
-            wh, pt = geo.V_idx[0], geo.V_idx[1]
-            closed.index_add_(0, pt, ev[wh])
-            closed = closed.clamp(max=1.0)
+        # L7: следы контекста
         other_ctx = torch.zeros(m, dtype=torch.float32, device=dev)
         if has_onset:
             for fl_v in torch.unique(self.lvl[:m][alpha > 0.0].round()).tolist():
@@ -1427,14 +1359,14 @@ class Core:
                 s_al = float((alpha * sel.to(alpha.dtype)).sum())
                 other_ctx = torch.where(sel, (s_al - alpha).clamp(0.0, 1.0), other_ctx)
         for tr, kp, oth in ((self.ctx, geo.ckeep, other_ctx), (self.trace, geo.tkeep, 0.0)):
-            t1 = tr[:m] * kp * (1.0 - oth) * (1.0 - closed)
+            t1 = tr[:m] * kp * (1.0 - oth)
             t1 = t1 * (t1 >= self.x_min)
             tr[:m].copy_(torch.maximum(t1 + ev * (1.0 - t1), sounding))
         self.last[:m].copy_(torch.where(ev > 0.0, torch.full((m,), float(k), device=dev), self.last[:m]))
 
         # Зажигание целого возвращает волну из MC в живую речь.
         lit = (x0 <= 0.0) & (x > 0.0) & (free[:m] > 0.0) & (self.ign[:m] < self.x_min)
-        if self._mc_active and not ext_hearing:
+        if self._spectral and not ext_hearing:
             # Запускаем проигрывание при автономном зажигании `lit` или когда чанк подан в тишине (кроме только что свёрнутого!)
             ch_trig = ((lit if self._echoes else ((x0 <= 0.0) & (x > 0.0))) & (self.area[:m] == CHUNK)).nonzero().flatten()
             if ch_trig.numel() > 0:
@@ -1548,10 +1480,6 @@ class Core:
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
         sound = [(z.sgn(), a) for z, a, _ in self._incident]
         waves = sound + [(z, 1.0) for z in held.values()]
-        # Совпали два независимых входа. Удерживаем их носители, пока связь созревает.
-        sensory = {r for r, _, _, z, dream, _ in on if z is not None and not dream and r in held}
-        if sensory and (self._incident or len(sensory) > 1):
-            self.tag[list(sensory)] = 0.0
         external = bool(waves)
         felt = [(self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0]
         waves.extend(felt)
@@ -1592,6 +1520,12 @@ class Core:
             delta = current if delta is None else delta + current
         if delta is not None:
             self._deposit(self.MA[0], self._MA_tot, delta)
+            # Восстанавливает ли остальной вход эту сборку сверх собственного эха и фона?
+            for row, z in held.items():
+                rest = self._cue(total - z)
+                reply = self._bond_read(self._MA_tot, rest)
+                support = (z.conj() @ self._residual(rest, reply)).real / self.n
+                self.tag[row].mul_(support <= self._floor(reply))
         return forecast
 
     # ── жизнь зёрнами ──

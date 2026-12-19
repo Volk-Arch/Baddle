@@ -55,7 +55,7 @@ def resonance(bc, hc, episodes):
     torch, dev = torch_device()
     keys = list(hc.sentences(bc))
     incoming = [bc._r(k) for k in episodes if k in bc]
-    if not incoming or not keys or not bc._mc_active:
+    if not incoming or not keys or not bc._spectral:
         return []
     rows = [bc._r(k) for k in keys]
     gain = residual_power(bc, torch.tensor(rows, device=dev), incoming)

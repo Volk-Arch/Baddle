@@ -13,7 +13,7 @@ import numpy as np
 from house.device import torch_device
 from house.laws import TWO_PI
 from memory import echo
-from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, K_BONDS, LADDER, N_UNITS, NAME, OMEGA_ECHO_RAD_S, OTHER, PLACE,  # noqa: F401
+from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
                          TAU_S, THING, WORD, Core, grain_of)
 from memory.crystal import clock, lattice as _crystal_lattice
 
@@ -45,7 +45,6 @@ class BeliefCore(Core):
         self._use_labels: bool = True                              # False → игнорировать _labels, читать только из MC_ph
         self._cortex = None                                        # слухо-моторная кора (фонемный декодер при пустых/выкл _labels)
         self.link: dict[str, tuple] = {}
-        self._members: dict[int, dict[int, float]] = {}
         self._echoes = {}
         self._scene = {}
         self._views = {}
@@ -82,12 +81,8 @@ class BeliefCore(Core):
         self.MA = torch.zeros(shape, dtype=torch.complex64, device=dev)
         self.MK = torch.zeros(shape, dtype=torch.complex64, device=dev)
         self.MP = torch.zeros_like(self._lat.past, dtype=torch.complex64)
-        self.MC = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
-        # 2-й кортикальный этаж: память абстрактных правил/схем `MR` на связях 10D кристалла (роль/контекст A → следствие B)
-        self.MR = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
-        # Универсальная моторная область `MM` + след пригодности `EM` (3-факторная пластичность дофамин/боль на связях 10D!)
-        self.MM = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
-        self._EM = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
+        # Фраза, правило, моторная проба и её подкрепление возникают при первой записи.
+        self.MC = self.MR = self.MM = self._EM = None
         self._motor_rng = np.random.default_rng(self._seed + 77)
         self._motor_last_err: float = 1.0
         self._motor_r_base: float = 0.0
@@ -95,9 +90,6 @@ class BeliefCore(Core):
         self._MA_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._MK_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._mk_active = False
-        self._mc_active = False
-        self._mm_active = False
-        self._mr_active = False
         # 12 нуль-зондов на GPU для самокалибровки фона глубоких слоёв MK[1..4] (дежавю / savings in relearning)
         _ngen = torch.Generator(device=dev).manual_seed((self._seed * 11400714819323198485 ^ 0xD3A7B1) & 0x7FFFFFFFFFFFFFFF)
         self._null_probes = torch.exp(1j * TWO_PI * torch.rand((12, self.n), generator=_ngen, device=dev, dtype=torch.float32)).to(torch.complex64)
@@ -178,7 +170,7 @@ class BeliefCore(Core):
         self._goal_target_r = -1
         self._play_active = False
         self._just_wrapped_r = -1
-        self._EM.zero_()
+        self._EM = None
         for name in _ACTIVE:
             getattr(self, name).zero_()
         self.last.fill_(-1.0)
@@ -312,13 +304,6 @@ class BeliefCore(Core):
         for r in rows:
             self._spectral.pop(r, None)
             self._views.pop(r, None)
-            self._members.pop(r, None)
-        for wh in list(self._members):
-            d = self._members[wh]
-            for r in row_set:
-                d.pop(r, None)
-            if not d:
-                self._members.pop(wh, None)
         gone = {}
         for r in rows:
             key, self._key_at[r] = self._key_at[r], None
@@ -360,35 +345,18 @@ class BeliefCore(Core):
         self._release((self.live[:m] & (self.tag[:m] > 0) & ~busy).nonzero().flatten().tolist())
 
     def _flow(self) -> None:
-        """Разреженная структура под потоком: окна этажей и пары (целое → часть) — 0 матриц M×M!"""
+        """Окна времени и прямой вход в поле. Фразы звучат через MC."""
         if not self._stale:
             return
         torch, dev = torch_device()
         m = self._m
         live = self.live[:m].to(self.x.dtype)
-        wh_list, pt_list, wc_list, pc_list = [], [], [], []
-        has_child = torch.zeros(m, dtype=torch.float32, device=dev)
-        for wh, parts in self._members.items():
-            if wh < m and self._key_at[wh] is not None:
-                is_chunk = self._key_at[wh].startswith("chunk:")
-                for pt in parts:
-                    if pt < m and self._key_at[pt] is not None:
-                        wh_list.append(wh)
-                        pt_list.append(pt)
-                        if is_chunk:
-                            wc_list.append(wh)
-                            pc_list.append(pt)
-        V_idx = (torch.tensor([wh_list, pt_list], dtype=torch.long, device=dev)
-                 if wh_list else torch.zeros((2, 0), dtype=torch.long, device=dev))
-        Vc_idx = (torch.tensor([wc_list, pc_list], dtype=torch.long, device=dev)
-                  if wc_list else torch.zeros((2, 0), dtype=torch.long, device=dev))
-        has_child[V_idx[0]] = 1.0
+        drive = live.clone()
         if self._spectral:
-            has_child[list(self._spectral)] = 1.0
+            drive[list(self._spectral)] = 0
         own, above = self._windows()
         self._geo = SimpleNamespace(
-            live=live, V_idx=V_idx, Vc_idx=Vc_idx,
-            drive=live * (1.0 - has_child * (self.area[:m] == CHUNK).to(live.dtype)),
+            live=live, drive=drive,
             place=live * (self.area[:m] == PLACE).to(live.dtype),
             ckeep=torch.exp(-GRAIN_S / own), tkeep=torch.exp(-GRAIN_S / above),
         )
@@ -462,8 +430,6 @@ class BeliefCore(Core):
         ph = np.angle(self.Z[: self._m].cpu().numpy())
         lex = self.lex[: self._m].cpu().numpy()
         tag = self.tag[: self._m].cpu().numpy()
-        unfold = [[key[wh], key[pt], float(w)] for wh, parts in self._members.items() if wh < self._m and key[wh]
-                  for pt, w in parts.items() if pt < self._m and key[pt]]
         out = {
             "n_units": self.n, "seed": self._seed, "k_bonds": self._lat.k,
             "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
@@ -471,20 +437,13 @@ class BeliefCore(Core):
             "tagged": [key[r] for r in rows if tag[r] > 0],
             "labels": {k: v for k, v in self._labels.items() if k in self._row},
             "links": [[k, v[0], float(v[1])] for k, v in self.link.items()],
-            "unfold": unfold,
             "spectral": {key[r]: height for r, height in self._spectral.items()},
             "born": int(self._born),
-            "mass": self.now().mass(),
             "new": sorted(k for k in self._new if k in self._row),
             "episodes": [[np.round(ep.phases, 6).tolist(), ep.place, ep.age] for ep in self.episodes],
             # Сырые комплексные массивы 10D кристалла — упаковщик `.baddle` кладёт их прямо в бинарные `.npy`!
-            "crystal_ME": self.ME.cpu().numpy(),
-            "crystal_MA": self.MA.cpu().numpy(),
-            "crystal_MK": self.MK.cpu().numpy(),
-            "crystal_MC": self.MC.cpu().numpy(),
-            "crystal_MP": self.MP.cpu().numpy(),
-            "crystal_MM": self.MM.cpu().numpy(),
-            "crystal_MR": self.MR.cpu().numpy(),
+            **{"crystal_" + name: m.cpu().numpy() for name in ("ME", "MA", "MK", "MC", "MP", "MM", "MR")
+               if (m := getattr(self, name)) is not None},
             "att_meta": {
                 "theta": [round(float(v), 6) for v in self._att_theta.tolist()],
                 "sharp": round(float(self._att_sharp), 4),
@@ -508,17 +467,12 @@ class BeliefCore(Core):
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
         inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]),
-                   k_bonds=int(d["k_bonds"]) if "k_bonds" in d else K_BONDS)
+                   k_bonds=int(d["k_bonds"]))
         torch, dev = torch_device()
         for k, ph in d["nodes"].items():
             inst._alloc(str(k), ph)
         row = inst._row
-        heights = d.get("spectral", {})
-        if isinstance(heights, list):
-            heights = dict.fromkeys(heights, 0)
-        inst._spectral = {row[k]: int(v) for k, v in heights.items()}
-        for a, b, w in d["unfold"]:
-            inst._members.setdefault(row[str(a)], {})[row[str(b)]] = float(w)
+        inst._spectral = {row[k]: int(v) for k, v in d["spectral"].items()}
         for name, attr in cls._VECS:
             if name in d:
                 for k, v in d[name].items():
@@ -545,13 +499,6 @@ class BeliefCore(Core):
                     raw = zlib.decompress(base64.b64decode(arr["__z16__"]))
                     f16 = np.frombuffer(raw, dtype=np.float16).reshape(arr["shape"]).astype(np.float32)
                     arr = f16[..., 0] + 1j * f16[..., 1]
-                elif isinstance(arr, dict) and "__b64__" in arr:
-                    import base64
-                    raw = base64.b64decode(arr["__b64__"])
-                    f16 = np.frombuffer(raw, dtype=np.float16).reshape(arr["shape"]).astype(np.float32)
-                    arr = f16[..., 0] + 1j * f16[..., 1]
-                elif isinstance(arr, list):
-                    arr = np.asarray(arr[0], dtype=np.float32) + 1j * np.asarray(arr[1], dtype=np.float32)
                 if attr == "_views":
                     for (k, t), v in zip(d["views"], arr, strict=True):
                         if isinstance(k, int):
@@ -559,6 +506,8 @@ class BeliefCore(Core):
                             inst.episodes[k] = inst.episodes[k]._replace(trace=trace)
                         else:
                             inst._views[row[k]] = float(t), torch.tensor(v, dtype=torch.complex64, device=dev)
+                elif attr in ("MC", "MM", "MR"):
+                    setattr(inst, attr, torch.tensor(arr, dtype=torch.complex64, device=dev))
                 else:
                     getattr(inst, attr).copy_(torch.as_tensor(arr, dtype=torch.complex64, device=dev))
         if "att_meta" in d and isinstance(d["att_meta"], dict):
@@ -577,15 +526,7 @@ class BeliefCore(Core):
         inst._MA_tot = inst._water(inst.MA)
         inst._MK_tot = inst._water(inst.MK)
         inst._mk_active = bool((inst._MK_tot.abs() > 0).any())
-        inst._mc_active = bool((inst.MC.abs() > 0).any())
-        # В старом файле нет MP. Однократное переобучение по сохранившейся волне MC.
-        if "crystal_MP" not in d and inst._mc_active:
-            for r in row.values():
-                if int(inst.area[r]) == CHUNK and float(inst.lvl[r]) == 1:
-                    heard = inst.replay_echo(r)
-                    if heard:
-                        echo.imprint(inst, r, sum(inst.Z[w] * inst._row_phase(w) for w in heard))
-        inst._mm_active = bool((inst.MM.abs() > 0).any())
-        inst._mr_active = bool((inst.MR.abs() > 0).any())
+        if inst._spectral and inst.MC is None:
+            inst.MC = torch.zeros_like(inst._MA_tot)
         inst._restructure()
         return inst

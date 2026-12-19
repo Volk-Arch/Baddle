@@ -83,10 +83,34 @@ class SpeechTests(TestCase):
                              {"episodes": laid["episodes"], "pending": laid["episodes"]})
             self.assertEqual(recalled(state, [], selected=laid["episodes"]), ["  • вспомнилось — река"])
 
-    def test_legacy_voice_index_preserves_order_and_pending_only(self):
+    def test_bonds_appear_on_first_write_and_survive_binary_reload(self):
+        from io import BytesIO
+        from house.bundle import _pack_binary, _unpack_binary
+        from house.device import torch_device
+        torch, _ = torch_device()
+        bc = self.bc
+        self.assertFalse({"crystal_MC", "crystal_MM", "crystal_MR"} & bc.to_dict().keys())
+        self.assertIsNone(bc._EM)
+        key = self.sentence("река и берег")
+        first, _, last = bc.now().members(key)
+        bc.bind_rule([first], last)
+        cue = self.waves["река"]
+        bc.motor_step(["руль"], cue=cue)
+        bc.motor_step(["руль"], reward=1.)
+        self.assertIsNone(bc._EM)
+        data = BytesIO()
+        _pack_binary({"soul": self.state.to_dict(), "hearing": {"codes": {}}}, data)
+        copy = Substrate.from_dict(_unpack_binary(data)["soul"]).belief_core
+        self.assertEqual(copy.now().members(key), bc.now().members(key))
+        for name in ("MC", "MR", "MM"):
+            original = getattr(bc, name)
+            self.assertGreater(float(original.norm()), 0)
+            torch.testing.assert_close(getattr(copy, name), original, atol=1e-6, rtol=1e-3)
+
+    def test_saved_voice_index_preserves_order_and_pending_only(self):
         a, b = self.sentence("река"), self.sentence("берег")
         data = self.state.to_dict()
-        data["hippocampus"] = {"voices": {a: ["user_message", "book"], b: ["radio"]}, "pending": [b]}
+        data["hippocampus"]["pending"] = [b]
         state = Substrate.from_dict(data)
         self.assertEqual(state.to_dict()["hippocampus"], {"episodes": [a, b], "pending": [b]})
         self.assertEqual(recalled(state, [], selected=[a]), ["  • вспомнилось — река"])
@@ -297,7 +321,7 @@ class SpeechTests(TestCase):
 
     def test_only_mc_carries_replay(self):
         fact = self.sentence("раз два три два")
-        self.assertNotIn(self.bc._r(fact), self.bc._members)
+        self.assertNotIn("unfold", self.bc.to_dict())
         self.assertEqual(len(self.bc.now().members(fact)), 4)
         self.bc.MC.zero_()
         self.assertEqual(self.bc.now().members(fact), [])
@@ -467,7 +491,7 @@ class SpeechTests(TestCase):
         word, = bc.now().members(laid["episodes"][0])
         self.assertIsNone(bc.now().name_of(old)[0])
         self.assertEqual(bc.now().name_of(current)[0], word)
-        self.assertFalse(bc._members)
+        self.assertFalse(hasattr(bc, "_members"))
         self.assertFalse(bc._labels)
         self.assertEqual(rt.sleep(8*3600)["speech_replayed"], 1)
         bc._sweep()
