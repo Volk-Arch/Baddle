@@ -319,6 +319,29 @@ class StreamTests(TestCase):
         torch.testing.assert_close(count, area[i].long())
         torch.testing.assert_close(gain, sparks[i].long())
 
+    def test_one_field_retains_pairing_until_reset(self):
+        from memory.crystal import lattice
+        from scripts.bench_stream import port_echo
+        torch, _ = torch_device()
+        bc = self.bc
+        lat = lattice(bc.n, 16, omega=24., order=12)
+        self.assertIsNot(lat, lattice(bc.n, 16, omega=24., order=6))
+        rng = np.random.default_rng(42)
+        ports = torch.stack([bc._z(row) for row in rng.uniform(0, 2*np.pi, (8, bc.n))])
+        for pairs in ([1, 3, 0, 2], [3, 0, 2, 1]):
+            h = torch.zeros_like(bc.H)
+            for i, gap in enumerate((27, 19, 32, 100)):
+                h = h + ports[i] + ports[4 + pairs[i]]
+                for _ in range(gap):
+                    h = lat.step(h)
+            # Считывание получает только поле и выходы. Моменты входа ему неизвестны.
+            trace = port_echo(lat, h, ports, 256)
+            torch.testing.assert_close(trace[:, 1], ports @ lat.step(h, backward=True).conj())
+            trace = trace / trace.norm(dim=1, keepdim=True)
+            same = (trace[:4] @ trace[4:].conj().T).real
+            self.assertEqual(same.argmax(1).tolist(), pairs)
+        self.assertFalse(port_echo(lat, h*0, ports, 8).any())
+
     def test_a_meeting_can_be_a_parent_until_paths_end(self):
         from itertools import product
         from scripts.bench_stream import Meetings

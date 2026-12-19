@@ -53,6 +53,17 @@ class Meetings(SoundStream):
         return event
 
 
+def port_echo(lat, field, ports, ticks):
+    """Отразить фазу один раз. Снимаем отклик выходов на обычном прямом ходу."""
+    torch, _ = torch_device()
+    wave = field.conj()
+    samples = []
+    for _ in range(ticks):
+        samples.append(ports @ wave)
+        wave = lat.step(wave)
+    return torch.stack(samples, dim=-1)
+
+
 def order_readout(stream, pcm, width=64):
     """Независимые моносигналы (запись × время). Смотрим, что встретит следующий отсчёт."""
     torch, dev = torch_device()

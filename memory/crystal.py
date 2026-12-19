@@ -305,7 +305,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     from house.swallow import swallowed
     torch, dev = torch_device()
     n, k_bonds = int(n), min(int(k_bonds), int(n) - 1)
-    key = (n, k_bonds, round(float(dt), 6), round(float(omega), 6), str(dev))
+    key = (n, k_bonds, round(float(dt), 6), round(float(omega), 6), order, str(dev))
     hit = _LATTICE_CACHE.get(key)
     if hit is not None:
         return hit
