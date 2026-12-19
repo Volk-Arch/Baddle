@@ -69,10 +69,7 @@ class BeliefCore(Core):
         self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self._advance = torch.as_tensor(clock(self.n), device=dev)
         self.H_play = torch.zeros(self.n, dtype=torch.complex64, device=dev)
-        # Префронтальный буфер цели (PFC working-goal gate): защищённая волна удержания цели для многошагового вывода
-        self.H_goal = torch.zeros(self.n, dtype=torch.complex64, device=dev)
-        self._goal_active = False
-        self._goal_target_r: int = -1
+        self.H_goal = None
         self._play_active = False
         self._just_wrapped_r = -1
         # Три 5-ступенчатые лестницы Benna–Fusi + структурная волновая память абстракций `MC` прямо на связях 10D кристалла!
@@ -165,9 +162,7 @@ class BeliefCore(Core):
         self._scene.clear()
         self.H.zero_()
         self.H_play.zero_()
-        self.H_goal.zero_()
-        self._goal_active = False
-        self._goal_target_r = -1
+        self.clear_goal()
         self._play_active = False
         self._just_wrapped_r = -1
         self._EM = None

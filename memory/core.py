@@ -539,177 +539,89 @@ class Core:
         }
 
     def set_goal(self, goal_key: "str | None") -> bool:
-        """Префронтальный буфер цели (`H_goal`): удерживает целевую сборку защищённой от вытеснения,
-        подсвечивая ведущие к ней пути в потоке мысли и многошаговом выводе `goal_plan`."""
-        if goal_key is None or goal_key not in self:
-            self.H_goal.zero_()
-            self._goal_active = False
-            self._goal_target_r = -1
-            return False
-        r = self._r(goal_key)
-        self.H_goal.copy_(self.Z[r])
-        self._goal_active = True
-        self._goal_target_r = r
-        return True
+        """Цель удерживает фазу даже при переиспользовании строки."""
+        self.H_goal = self.Z[self._r(goal_key)].clone() if goal_key in self else None
+        return self.H_goal is not None
 
     def clear_goal(self) -> None:
-        """Сбрасывает префронтальную цель."""
-        self.H_goal.zero_()
-        self._goal_active = False
-        self._goal_target_r = -1
+        self.H_goal = None
+
+    def _passage(self, wave, basis):
+        """Мощность проекции в единицах активности поля."""
+        power = self._projection(self._cue(wave), basis).square()
+        return power * (power >= self.x_min)
+
+    def _backward(self, target, rows):
+        """Сопряжённое чтение возвращает причины в координатах hop."""
+        torch, _ = torch_device()
+        y = self._bond_read_back(self._ME_tot, target)
+        # Ограничиваем временный тензор (пакет × n × k), не число кандидатов.
+        return torch.cat([self._passage(y, self._lat.hop(self.Z[r])) for r in rows.split(16)])
+
+    def _return_path(self, start, end, limit, area):
+        """От цели назад по ME. Вперёд проходят только встречные отклики."""
+        pop = (self.live[:self._m] & (self.area[:self._m] == area)).nonzero().flatten()
+        origin = pop == start
+        reached = pop == end
+        if not origin.any() or not reached.any():
+            return []
+        front = reached.float()
+        fronts = []
+        while not reached[origin].item():
+            if len(fronts) >= limit:
+                return []
+            rows = front.nonzero().flatten()
+            active, power = pop[rows], front[rows]
+            fronts.append((active, power))
+            source = power.to(self.Z.dtype) @ self.Z[active]
+            front = self._backward(source, pop).masked_fill(reached, 0)
+            if not front.any():
+                return []
+            reached |= front > 0  # каждый участок излучает только при первом приходе
+
+        path = []
+        for active, power in reversed(fronts):
+            forward = self._bond_read(self._ME_tot, self.Z[start])
+            both = self._passage(forward, self.Z[active]) * power
+            if not both.any():
+                return []
+            start = int(active[both.argmax()])
+            path.append((start, both))
+        return path
 
     def bridge(self, key_a: str, key_b: str, area: int = WORD, top_k: int = 5, directed: bool = True) -> list:
-        """Пересечение двух волновых облаков (мост между мыслями `A` и `B`, 0 обхода графа!):
-        Накачивает облако из `A` (вперёд по `ME` / `ME²`) и облако из `B` (обратно по причинам `ME^T` при
-        `directed=True`, или ассоциативно по `MA` при `directed=False`), и находит сборки `X`, лежащие
-        одновременно в обоих облаках (`sqrt(res_A(X) * res_B(X))`). Всё, что связано только с `A`
-        или только с `B`, обнуляется произведением."""
-        torch, _dev = torch_device()
-        if key_a not in self or key_b not in self:
+        """Промежуточные сборки пути или общий отклик двух подсказок."""
+        if key_a not in self or key_b not in self or top_k <= 0:
             return []
-        m = self._m
-        pop = (self.live[:m] & (self.area[:m] == int(area))).nonzero().flatten()
-        if pop.numel() == 0:
-            return []
-        ra, rb = self._r(key_a), self._r(key_b)
-        za, zb = self.Z[ra], self.Z[rb]
-        Z_pop = self.Z[pop]
+        a, b = self._r(key_a), self._r(key_b)
         if directed:
-            y_a1 = self._bond_read(self._ME_tot, za)
-            na1 = float(torch.linalg.vector_norm(y_a1))
-            if na1 <= 1e-9:
-                return []
-            y_a2 = self._bond_read(self._ME_tot, y_a1 * (float(np.sqrt(self.n)) / na1))
-            na2 = float(torch.linalg.vector_norm(y_a2))
-            cloud_a = y_a1 / (na1 / float(np.sqrt(self.n)))
-            if na2 > 1e-9:
-                cloud_a = cloud_a + 0.35 * (y_a2 / (na2 / float(np.sqrt(self.n))))
-            u_b = self._bond_read_back(self._ME_tot, zb)
-            nb = float(torch.linalg.vector_norm(u_b))
-            if nb <= 1e-9:
-                return []
-            cloud_b = u_b / (nb / float(np.sqrt(self.n)))
-            sa = ((Z_pop.conj() @ cloud_a).real / self.n).clamp(min=0.0)
-            nbr = self._lat.nbr
-            wh = self._lat.w_hop.to(Z_pop.dtype)
-            U_pop = (Z_pop[:, nbr] * wh[None, :, :]).sum(dim=2)
-            U_pop = U_pop / U_pop.abs().clamp_min(1e-9)
-            sb = ((U_pop.conj() @ cloud_b).real / self.n).clamp(min=0.0)
+            path = self._return_path(a, b, self._m, area)
+            hits = [(self._key_at[r], float(w.max().sqrt())) for r, w in path[:-1]]
         else:
-            y_a1 = self._bond_read_sum(self._MA_tot, self._ME_tot, za)
-            y_b1 = self._bond_read_sum(self._MA_tot, self._ME_tot, zb)
-            na, nb = float(torch.linalg.vector_norm(y_a1)), float(torch.linalg.vector_norm(y_b1))
-            if na <= 1e-9 or nb <= 1e-9:
-                return []
-            cloud_a = y_a1 / (na / float(np.sqrt(self.n)))
-            cloud_b = y_b1 / (nb / float(np.sqrt(self.n)))
-            sa = ((Z_pop.conj() @ cloud_a).real / self.n).clamp(min=0.0)
-            sb = ((Z_pop.conj() @ cloud_b).real / self.n).clamp(min=0.0)
-        both = torch.sqrt((sa * sb).clamp(min=0.0))
-        thr = 2.0 / float(np.sqrt(2.0 * self.n))
-        valid = (sa > thr) & (sb > thr) & (pop != ra) & (pop != rb)
-        idx = valid.nonzero().flatten()
-        if idx.numel() == 0:
-            return []
-        vals, locs = torch.topk(both[idx], min(int(top_k), int(idx.numel())))
-        return [(self._key_at[int(pop[idx[i]])], round(float(vals[j]), 4)) for j, i in enumerate(locs.tolist())]
+            pop = (self.live[:self._m] & (self.area[:self._m] == area)).nonzero().flatten()
+            pop = pop[(pop != a) & (pop != b)]
+            def response(r):
+                wave = self._bond_read_sum(self._MA_tot, self._ME_tot, self.Z[r])
+                return self._passage(wave, self.Z[pop])
+            both = (response(a) * response(b)).sqrt()
+            hits = [(self._key_at[int(pop[i])], float(both[i])) for i in both.nonzero().flatten()]
+        return sorted(hits, key=lambda pair: -pair[1])[:top_k]
 
     def goal_plan(self, start_key: str, goal_key: str, max_hops: int = 8, area: int = WORD) -> dict:
-        """Многошаговый целенаправленный вывод в 10D кристалле (`start → … → goal`) под защищённым буфером цели `H_goal`:
-        на каждом шаге прямая волна `ME` (+ правила `MR`) порождает кандидатов, а `H_goal` наводит выбор
-        (прямой резонанс + 1-шаговое заглядывание вперёд в кристалле) до достижения цели, после чего буфер гасится."""
+        """Последовательность событий в ME. Правила о свойствах читаются отдельно через infer_rule."""
         from house.laws import visibility
-        torch, _dev = torch_device()
-        if start_key not in self or goal_key not in self:
-            return {"reached": False, "path": [], "goal_held_during": False, "goal_cleared": True, "min_visibility": 0.0}
-        self.set_goal(goal_key)
-        m = self._m
-        pop = (self.live[:m] & (self.area[:m] == int(area))).nonzero().flatten()
-        if pop.numel() == 0:
-            self.clear_goal()
-            return {"reached": False, "path": [], "goal_held_during": False, "goal_cleared": True, "min_visibility": 0.0}
-        Z_pop = self.Z[pop]
-        r_goal = self._r(goal_key)
-        cur_r = self._r(start_key)
-        u_goal_bwd = self._bond_read_back(self._ME_tot, self.H_goal)
-        ng_bwd = float(torch.linalg.vector_norm(u_goal_bwd))
-        u_goal_bwd = (u_goal_bwd / (ng_bwd / float(np.sqrt(self.n)))) if ng_bwd > 1e-9 else None
-        path = [start_key]
-        visited = {cur_r}
-        reached = (cur_r == r_goal)
-        min_vis = 1.0
-        for _ in range(int(max_hops)):
-            if reached:
-                break
-            z_cur = self.Z[cur_r]
-            y_fwd = self._bond_read(self._ME_tot, z_cur)
-            if self.MR is not None:
-                c_w = self._context_wave(self._key_at[cur_r])
-                y_fwd = y_fwd + 0.5 * self._bond_read(self.MR, c_w)
-            n_f = float(torch.linalg.vector_norm(y_fwd))
-            if n_f <= 1e-9:
-                break
-            sc_fwd = ((Z_pop.conj() @ y_fwd).real / (self.n * max(n_f / float(np.sqrt(self.n)), 1e-9))).clamp(min=0.0)
-            thr = 2.5 / float(np.sqrt(2.0 * self.n))
-            cand_mask = sc_fwd > thr
-            for vr in visited:
-                cand_mask &= (pop != vr)
-            cand_idx = cand_mask.nonzero().flatten()
-            if cand_idx.numel() == 0:
-                break
-            top_k = min(6, int(cand_idx.numel()))
-            top_loc = cand_idx[torch.topk(sc_fwd[cand_idx], top_k).indices]
-            best_r, best_score, second_score = -1, -1.0, 0.0
-            direct_hit = False
-            for idx_p in top_loc.tolist():
-                cand_r = int(pop[idx_p])
-                base_s = float(sc_fwd[idx_p])
-                if cand_r == r_goal:
-                    best_r, best_score, direct_hit = cand_r, 1e9, True
-                    break
-                z_cand = self.Z[cand_r]
-                direct_g = max(0.0, float(torch.real(self.H_goal.conj() @ z_cand).item()) / self.n)
-                y_next = self._bond_read(self._ME_tot, z_cand)
-                nn = float(torch.linalg.vector_norm(y_next))
-                look1_g = (max(0.0, float(torch.real(self.H_goal.conj() @ y_next).item())
-                               / (self.n * max(nn / float(np.sqrt(self.n)), 1e-9))) if nn > 1e-9 else 0.0)
-                look2_g = 0.0
-                if nn > 1e-9:
-                    y_next2 = self._bond_read(self._ME_tot, y_next * (float(np.sqrt(self.n)) / nn))
-                    nn2 = float(torch.linalg.vector_norm(y_next2))
-                    if nn2 > 1e-9:
-                        look2_g = max(0.0, float(torch.real(self.H_goal.conj() @ y_next2).item())
-                                      / (self.n * max(nn2 / float(np.sqrt(self.n)), 1e-9)))
-                bwd_g = 0.0
-                if u_goal_bwd is not None:
-                    u_cand = self._lat.hop(z_cand)
-                    bwd_g = max(0.0, float(torch.real(u_cand.conj() @ u_goal_bwd).item()) / self.n)
-                score = base_s + 0.8 * direct_g + 1.4 * look1_g + 1.1 * look2_g + 0.7 * bwd_g
-                if score > best_score:
-                    second_score = best_score if best_score > 0.0 else 0.0
-                    best_score, best_r = score, cand_r
-                elif score > second_score:
-                    second_score = score
-            if best_r < 0:
-                break
-            if not direct_hit and top_loc.numel() >= 2:
-                min_vis = min(min_vis, visibility(best_score, second_score))
-            cur_r = best_r
-            visited.add(cur_r)
-            path.append(self._key_at[cur_r])
-            if cur_r == r_goal:
-                reached = True
-                break
-        goal_held = bool(self._goal_active)
+        path, strength = [], 1.
+        self.clear_goal()
+        if start_key in self and self.set_goal(goal_key):
+            path.append(start_key)
+            for row, both in self._return_path(self._r(start_key), self._r(goal_key), max_hops, area):
+                path.append(self._key_at[row])
+                strength = min(strength, visibility(*both.topk(min(2, both.numel())).values.tolist()))
+        reached = bool(path and path[-1] == goal_key)
         if reached:
             self.clear_goal()
-        return {
-            "reached": reached,
-            "path": path,
-            "goal_held_during": goal_held,
-            "goal_cleared": not self._goal_active,
-            "min_visibility": round(min_vis, 4) if len(path) > 1 else 0.0,
-        }
+        return dict(path=path, reached=reached, min_visibility=strength if len(path) > 1 else 0.,
+                    goal_held_during=bool(path), goal_cleared=self.H_goal is None)
 
     # ── Универсальная адаптивная моторика прямо в 10D кристалле `MM` (любое число конечностей/суставов!) ──
     # Каждый моторный канал `<name>` имеет в кристалле пару ортогональных полярных фаз `мотор:<name>+` / `мотор:<name>-`
@@ -1184,6 +1096,14 @@ class Core:
         # Доли тока пропорциональны мощности. Суммарная доля — амплитуда отклика, не более единицы.
         amplitude = sc.norm()
         feed = sc.square() / (amplitude * amplitude.clamp_min(1.)).clamp_min(1e-30) * out_vec.sum()
+        if self.H_goal is not None:
+            # Цель перераспределяет только уже пришедший ток.
+            rows = ((feed > 0) & self.live[:m]).nonzero().flatten()
+            if rows.numel():
+                back = self._backward(self.H_goal, rows) + self._passage(self.H_goal, self.Z[rows])
+                focus = feed[rows] * back
+                if focus.any():
+                    feed[rows] = focus * (feed[rows].sum() / focus.sum())
         if self._play_active:
             p_norm = float(torch.linalg.vector_norm(self.H_play))
             if p_norm > 1e-3:
@@ -1194,31 +1114,6 @@ class Core:
                 feed = feed + hit_p
             else:
                 self._play_active = False
-        # 5) Префронтальный буфер цели `H_goal` + ЭМЕРДЖЕНТНОЕ ПЕРЕСЕЧЕНИЕ ОБЛАКОВ В ПОТОКЕ МЫСЛИ!
-        #    Пока цель удерживается, текущее облако `y` (вперёд от активных мыслей) само пересекается
-        #    с обратным облаком причин цели `ME^T(H_goal)`: узлы-мосты, ведущие к цели через 1–2 шага,
-        #    получают естественный приток без явного вызова планировщика — и гаснут, как только цель достигнута.
-        if self._goal_active:
-            if 0 <= self._goal_target_r < m and float(self.x[self._goal_target_r]) > 0.5:
-                self.clear_goal()
-            else:
-                sc_g = ((self.Z[:m].conj() @ self.H_goal).real / self.n).clamp(min=0.0)
-                thr_g = 3.0 / float(np.sqrt(2.0 * self.n))
-                feed = feed + torch.where(sc_g > thr_g, (sc_g - thr_g) * 0.35, torch.zeros_like(sc_g))
-                # Эмерджентный двусторонний мост в живом потоке: пересечение облака активной мысли `sc` и причин цели `ME^T(H_goal)`
-                if bool((sc > 0.0).any()):
-                    u_gb = self._bond_read_back(self._ME_tot, self.H_goal)
-                    ngb = float(torch.linalg.vector_norm(u_gb))
-                    if ngb > 1e-9:
-                        cand_b = (sc > 0.0).nonzero().flatten()
-                        if cand_b.numel() > 0:
-                            Zb = self.Z[cand_b]
-                            wh = self._lat.w_hop.to(Zb.dtype)
-                            Ub = (Zb[:, self._lat.nbr] * wh[None, :, :]).sum(dim=2)
-                            Ub = Ub / Ub.abs().clamp_min(1e-9)
-                            sb_g = ((Ub.conj() @ (u_gb / (ngb / float(np.sqrt(self.n))))).real / self.n).clamp(min=0.0)
-                            br_hit = torch.sqrt((sc[cand_b] * sb_g).clamp(min=0.0))
-                            feed.index_add_(0, cand_b, br_hit * 0.45)
         return feed
 
     def _clamp_wave(self, wave, Zs, Gi, level):
@@ -1480,6 +1375,9 @@ class Core:
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
         sound = [(z.sgn(), a) for z, a, _ in self._incident]
         waves = sound + [(z, 1.0) for z in held.values()]
+        if self.H_goal is not None and any(self._same_phase((z @ self.H_goal.conj()).real / self.n)
+                                           for z, _ in waves):
+            self.clear_goal()
         external = bool(waves)
         felt = [(self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0]
         waves.extend(felt)

@@ -495,7 +495,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         return cached(propagate_order, wave, adjoint)
 
     def hop(x):
-        y = (x[nbr] * w_hop).sum(dim=1)
+        y = (x[..., nbr] * w_hop).sum(dim=-1)
         return y / y.abs().clamp_min(1e-6)
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(

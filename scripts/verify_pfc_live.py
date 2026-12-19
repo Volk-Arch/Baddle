@@ -102,18 +102,17 @@ def main() -> int:
         bc.live_to(t + 1.5)
         t += 1.5
     k_by_lbl = {v: k for k, v in bc._labels.items()}
+    short = bc.goal_plan(k_by_lbl["берег"], k_by_lbl["маяк"], max_hops=2)
+    assert not short["reached"] and not short["goal_cleared"], short
     plan = bc.goal_plan(k_by_lbl["берег"], k_by_lbl["маяк"], max_hops=6)
     path_lbl = [bc._labels.get(k, k) for k in plan["path"]]
     assert plan["reached"], f"Цель не достигнута: {path_lbl}"
-    assert path_lbl[0] == "берег" and path_lbl[-1] == "маяк", f"Неверный путь: {path_lbl}"
-    assert "болото" not in path_lbl, f"Свернул в ложную ветку: {path_lbl}"
+    assert path_lbl == ["берег", "лодка", "пролив", "маяк"], f"Неверный путь: {path_lbl}"
     assert plan["goal_held_during"] and plan["goal_cleared"], f"Нарушен цикл H_goal: {plan}"
     assert plan["min_visibility"] > 0.0, f"Ожидалась положительная видность шагов: {plan}"
-    # Мост между двумя мыслями (пересечение облака следствий A и облака причин B без обхода графа!)
     br = [(bc._labels.get(k, k), s) for k, s in bc.bridge(k_by_lbl["берег"], k_by_lbl["маяк"], directed=True)]
-    assert br and br[0][0] in ("лодка", "пролив"), f"Мост берег..маяк не нашёл пролив/лодку: {br}"
-    assert not any(w == "болото" for w, _ in br[:1]), f"Мост попал в тупиковое болото: {br}"
-    print(f"3) Целеудержание H_goal + 2-hop goal_plan + bridge PASS: {' → '.join(path_lbl)} | min_vis={plan['min_visibility']:.3f} | bridge={br[:2]} | cleared={plan['goal_cleared']}")
+    assert {w for w, _ in br} == {"лодка", "пролив"}, br
+    print(f"3) Целеудержание H_goal + 3-hop goal_plan + bridge PASS: {' → '.join(path_lbl)} | min_vis={plan['min_visibility']:.3f} | bridge={br[:2]} | cleared={plan['goal_cleared']}")
 
     # 4) Персистентность MR + живой гейт H_goal
     bc2 = BeliefCore.from_dict(bc.to_dict())
@@ -122,10 +121,10 @@ def main() -> int:
     bc2.wake_at(100.0)
     assert bc2.set_goal(k_by_lbl["маяк"])
     bc2.live_to(100.6)
-    assert bc2._goal_active, "Цель погасла раньше достижения!"
+    assert bc2.H_goal is not None, "Цель погасла раньше достижения!"
     bc2.input(WORD, vocab["маяк"], 100.6, 101.0, key=k_by_lbl["маяк"])
     bc2.live_to(101.0)
-    assert not bc2._goal_active, "Цель не погасла после достижения!"
+    assert bc2.H_goal is None, "Цель не погасла после достижения!"
     print(f"4) Персистентность MR и живой гейт H_goal PASS: reload={inf_lynx2[:1]}, H_goal авто-сброшен")
 
     # 5) 2-hop транзитивность в Now.after(steps=2) + Дежавю (экономия при переучивании из глубоких слоёв MK[1..4])

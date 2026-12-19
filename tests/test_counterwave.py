@@ -40,6 +40,47 @@ class CounterwaveTests(TestCase):
                 bc.live_to(t+.24)
         bc.wake_at(0)
 
+    def test_goal_needs_a_return_path_even_with_a_weak_shortcut(self):
+        torch, _ = torch_device()
+        bc = self.bc
+        keys = [f"слово:{i}" for i in range(8)]
+        for i, key in enumerate(keys):
+            bc._alloc(key, self.ph[i])
+        for a, b, w in [(0, 1, 1), (1, 2, 1), (2, 3, 1), (1, 3, .04),
+                        (0, 4, 1.6), (4, 5, 1), (5, 4, 1), (6, 7, 1)]:
+            bc._bond_write(bc._ME_tot, bc.Z[a], w * bc.Z[b])
+        before = bc._ME_tot.clone()
+        for end, limit in [(3, 2), (7, 8)]:
+            plan = bc.goal_plan(keys[0], keys[end], limit)
+            self.assertFalse(plan["reached"])
+            self.assertFalse(plan["goal_cleared"])
+        self.assertEqual(bc.goal_plan(keys[0], keys[3], 3)["path"], keys[:4])
+        self.assertIsNone(bc.H_goal)
+        self.assertEqual({k for k, _ in bc.bridge(keys[0], keys[3])}, set(keys[1:3]))
+        torch.testing.assert_close(bc._ME_tot, before)
+        out = bc.x.new_tensor([1.] + [0.] * 7)
+        free = bc._wave_feed(out, 8)
+        self.assertGreater(float(free[4]), float(free[1]))
+        bc.set_goal(keys[2])
+        focused = bc._wave_feed(out, 8)
+        self.assertGreater(float(focused[1]), float(focused[4]))
+        torch.testing.assert_close(focused.sum(), free.sum())
+
+    def test_goal_cannot_supply_its_own_evidence(self):
+        bc = self.bc
+        a = bc._alloc("слово:a", self.ph[0])
+        b = bc._alloc("слово:b", self.ph[1])
+        bc.set_goal("слово:b")
+        self.assertEqual(float(bc._wave_feed(bc.x.new_tensor([1., 0.]), 2).sum()), 0.)
+        bc._together([(b, 0, 1, None, True, None)], {}, 1)
+        self.assertIsNotNone(bc.H_goal)
+        bc._release([b])
+        self.assertEqual(bc._alloc("слово:c", self.ph[2]), b)
+        bc._together([(b, 0, 1, None, False, None)], {}, 1)
+        self.assertIsNotNone(bc.H_goal)
+        bc._together([(a, 0, 1, self.z[1], False, None)], {}, 1)
+        self.assertIsNone(bc.H_goal)
+
     def test_feed_cancels_self_echo_before_sharing_current(self):
         torch, _ = torch_device()
         bc = self.bc
