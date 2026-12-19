@@ -281,6 +281,32 @@ class StreamTests(TestCase):
         _, silence = SoundStream(self.bc).listen(np.zeros(sr), final=True)
         self.assertFalse(any(z is not None for _, z, _ in silence))
 
+    def test_exchanging_inputs_moves_the_learned_response_after_reset(self):
+        from memory.crystal import cut
+        from memory.core import TAU_S
+        torch, dev = torch_device()
+        x = torch.as_tensor(cut(self.bc.n)[0][:, 1], device=dev, dtype=torch.float32)
+        phase = np.random.default_rng(17).uniform(0, 2*np.pi, (4, self.bc.n))
+        a, b, c, d = map(self.bc._z, phase)
+        keep = np.exp(-GRAIN_S / TAU_S)
+        for side in (1, -1):
+            bc = BeliefCore(self.bc.n, k_bonds=16)
+            # Две истории одновременно. При чтении на входе один и тот же полный образ.
+            mask = .5 * (1 + side*x/x.abs().max())
+            raw = 0
+            for u, v in ((a, c), (b, d)):
+                raw = keep*raw + mask*u + (1-mask)*v
+                bc.incident(raw, 1.)
+                bc.live_to(bc.lived_to + GRAIN_S)
+            bc.wake_at(0)
+            self.assertFalse(bc.H.any())
+            before = bc._ME_tot.clone()
+            for u, v, sign in ((a, b, side), (c, d, -side)):
+                reply = bc._reflection(bc._lat.hop(u), 1., 1.)
+                work = (reply * v.conj()).real
+                self.assertGreater(float(work[sign*x > 0].mean()), float(work[sign*x < 0].mean()))
+            torch.testing.assert_close(bc._ME_tot, before)
+
     def test_local_storage_preserves_full_cones_without_counting_meetings(self):
         from memory.crystal import cut, later, meeting_trace, continuations
         torch, dev = torch_device()

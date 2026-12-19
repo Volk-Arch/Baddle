@@ -64,6 +64,71 @@ def port_echo(lat, field, ports, ticks):
     return torch.stack(samples, dim=-1)
 
 
+def regional_transfer(folder, n=16384, k=96, seed=47):
+    """Сдвиг при обмене входами, форма (3 оси, обычный и перемешанный вход, новые записи)."""
+    from memory.crystal import cut
+    torch, dev = torch_device()
+    ear = BeliefCore(n, k_bonds=k)
+    keep = np.exp(-GRAIN_S / TAU_S)
+    train, probes = ([], []), []
+    paths = sorted((folder / "esc-fresh").glob("[1-4]-*-[05].wav"))
+    for path in paths + [folder / (s + ".wav") for s in CHECK]:
+        sr, pcm = wavfile.read(path)
+        width = round(sr * GRAIN_S)
+        if pcm.ndim != 1 or pcm.dtype != np.int16 or len(pcm) < 16 * width:
+            raise ValueError(f"Нужен фрагмент ESC-50 в моно PCM16, получен {path}")
+        pcm = pcm.astype(float) / 32768.
+        start = np.clip(np.argmax(abs(pcm)) - 6*width, 0, len(pcm) - 16*width)
+        prev, frames = 0, []
+        for z, a in SoundStream(ear, sr).feed(pcm[start:start+16*width]):
+            if a > 0:
+                frames.append(((z - prev).sgn(), a))
+                prev = keep * z
+        if len(frames) != 16:
+            raise ValueError(f"Для сравнения нужны 16 звучащих тактов в {path}")
+        group = int(path.stem.endswith("-5"))
+        if int(path.stem[0]) <= 2:
+            train[group].append(frames)
+        else:
+            probes.append((1 - 2*group, frames))
+    del ear
+    for clips in train:
+        np.random.default_rng(seed).shuffle(clips)
+    if not all(train) or not probes:
+        raise ValueError("Нужны оба класса в folds 1–2 и отдельные записи для проверки")
+
+    def response(mask):
+        bc = BeliefCore(n, k_bonds=k)
+        # Равное число показов обоих классов. Сила входа одинакова при обмене сторон.
+        for left, right in zip(*train):
+            bc.wake_at(0)
+            raw = 0
+            for (u, a), (v, b) in zip(left, right):
+                raw = keep * raw + mask * (a*u) + (1-mask) * (b*v)
+                bc.incident(raw, np.hypot(a, b) / np.sqrt(2))
+                bc.live_to(bc.lived_to + GRAIN_S)
+        bc.wake_at(0)
+        # На проверке каждый звук приходит на все узлы. Веса связей зафиксированы.
+        rows = []
+        for sign, frames in probes:
+            work = 0
+            for (u, a), (v, b) in zip(frames, frames[1:]):
+                reply = bc._reflection(bc._lat.hop(u), a, 1.)
+                work = work + b * (reply * v.conj()).real
+            rows.append(sign * work / sum(b for _, b in frames[1:]))
+        return torch.stack(rows)
+
+    axes = torch.as_tensor(cut(n)[0][:, 1:4].T, device=dev, dtype=torch.float32)
+    perm = torch.as_tensor(np.random.default_rng(seed).permutation(n), device=dev)
+    result = []
+    for axis in axes:
+        mask = .5 * (1 + axis / axis.abs().max())
+        for m in (mask, mask[perm]):
+            shift = response(m) - response(1-m)
+            result.append(shift[:, axis > 0].mean(1) - shift[:, axis < 0].mean(1))
+    return torch.stack(result).view(3, 2, -1).cpu().numpy()
+
+
 def order_readout(stream, pcm, width=64):
     """Независимые моносигналы (запись × время). Смотрим, что встретит следующий отсчёт."""
     torch, dev = torch_device()

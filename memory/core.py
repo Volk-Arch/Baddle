@@ -1249,13 +1249,17 @@ class Core:
         if self._front is None:
             return _KEEP * wave
         _, _, u, level = self._front
+        return _KEEP * wave + self._reflection(u.conj(), level, (1 - _KEEP) * wave.abs())
+
+    def _reflection(self, source, level, amplitude):
+        """Отклик прежнего порядка без записи следующего фронта."""
         bonds = self._ME_tot
         # По Коши |ответ|² ≤ среднему |связь|², поскольку |hop| ≤ 1.
         # На узел возвращается не больше того, что он потерял за зерно.
-        reply = self._read_hop(bonds, u.conj())
+        reply = self._read_hop(bonds, source)
         power = bonds.norm(dim=1).square() / self._lat.k
         gain = level * (1 + level**2 * power).rsqrt()
-        return _KEEP * wave + (1 - _KEEP) * wave.abs() * gain * reply
+        return amplitude * gain * reply
 
     def _turn(self, waves, strength):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
