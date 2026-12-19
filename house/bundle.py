@@ -51,6 +51,8 @@ def _pack_binary(data: dict, target_file) -> None:
         arrays["bc_sums_im"] = im
     bc["sum_keys"] = sum_keys
     bc["sums"] = {}
+    if "crystal_area" in bc:
+        arrays["crystal_area"] = bc.pop("crystal_area")
     for cname in _CRYSTAL_ARRAYS:
         arr = bc.pop(cname, None)
         if arr is not None:
@@ -118,6 +120,8 @@ def _unpack_binary(source: Path) -> dict:
             re = load_arr("bc_sums_re").astype(np.float32)
             im = load_arr("bc_sums_im").astype(np.float32)
             bc["sums"] = {k: [re[i].tolist(), im[i].tolist()] for i, k in enumerate(sum_keys)}
+        if "crystal_area.npy" in names:
+            bc["crystal_area"] = load_arr("crystal_area")
         for cname in _CRYSTAL_ARRAYS:
             if f"{cname}_re.npy" in names:
                 re = load_arr(f"{cname}_re").astype(np.float32)

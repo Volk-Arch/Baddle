@@ -741,6 +741,12 @@ class Core:
                 torch.sub(self.Z[:m], ax[:m], out=self._zc_buf[:m])
                 self._zc_buf[:m].mul_(self.live[:m].to(self.Z.dtype)[:, None])
             self._Zc = self._zc_buf[:m]
+            if m:
+                # На каждом контакте читаем той же апертурой, что и пишем.
+                # Сумма n/k независимых фаз имеет среднеквадратичный модуль √(n/k).
+                sites = self.medium.sites
+                local = self.medium.project(self._Zc) * np.sqrt(sites.shape[1] / self.n)
+                self._Zc[:, sites] = local[:, None]
         return self._ax
 
     def _context(self, rows):
@@ -1126,7 +1132,7 @@ class Core:
         self.pull[:m].copy_(self.pull[:m] * keep + J * (GRAIN_S * g))
         route = (self.pull[:m] > bar).to(torch.int8) * (1 + (2.0 * through <= J).to(torch.int8))
         H_new = kH + D * g
-        if ci.numel() > 0:
+        if Zs.numel() > 0:
             H_new = self._clamp_wave(H_new, Zs, 1.0)
         self.H.copy_(H_new)
         return self._after_grain(k, m, x0, ci, free, new_alpha, moments, rec, route)
@@ -1223,11 +1229,12 @@ class Core:
             ended |= self._k >= k1
             if zin is None:
                 continue
-            area = int(self.area[r])
-            if area == THING and not dream:
+            w = self.x[r] * (GRAIN_S / TAU_S)
+            if int(self.area[r]) == THING and not dream:
+                # Постоянная мода экспозиции и вычитаемый из неё взгляд имеют одну меру времени.
+                w = GRAIN_S / TAU_S
                 self._views[r] = timewaves.observe(self._views.get(r), zin, self._lat.omega, GRAIN_S)
             self._changed.add(r)
-            w = self.x[r] * (GRAIN_S / TAU_S)
             self.lex[r] += w * zin
             self.wt[r] += w
         # Только затронутые входами строки. Интервалы разных органов могут пересекаться.
@@ -1245,7 +1252,7 @@ class Core:
 
     def _propagate(self):
         """Прошлый фронт рассеивается на уже прожитом порядке до записи следующего."""
-        wave = self._lat.step(self.H)
+        wave = self._lat.step(self.H, area=self.medium.area)
         if self._front is None:
             return _KEEP * wave
         _, _, u, level = self._front
@@ -1297,17 +1304,17 @@ class Core:
         sources = [self._lat.hop(z) for z, _ in waves]
         prior = [self._read_hop(self._MA_tot, u) for u in sources]
         predictions = [a * self._residual(z, y) for (z, a), y in zip(waves, prior)]
+        eye, ear, skin = self.medium.sites
+        views = [z for r, z in held.items() if self._key_at[r].startswith(_AREAS[THING])]
+        if views:
+            self.H[eye] = self.medium.project(sum(views))
+        if felt:
+            self.H[skin] = self.medium.project(sum(a * z for z, a in felt))
         if self._incident:
             # Все фронты зерна видят одну MA. От непрерывного входа остаётся одна волна ожидания.
             incoming = sum(predictions[:len(self._incident)])
             self._pending = incoming if self._pending is None else self._pending + incoming
-            drive = 0
-            for (z, a), y in zip(sound, prior):
-                q = z + y / (1 + y.norm() * self.x_min)
-                q = q / (q.norm() * self.x_min).clamp_min(1e-12)
-                overlap = (q.conj() @ self.H).real / self.n
-                drive = drive + q * (a - overlap.clamp_min(0)).clamp_min(0)
-            self.H.add_(drive)
+            self.H[ear] = self.medium.project(sum(a * z for z, a in sound))
             self._turn(waves, strength)
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
         # энергии входа, которую вернувшаяся волна сняла с общего остатка.
@@ -1371,6 +1378,9 @@ class Core:
             # У свёртки есть момент в истории, но нет второго внешнего тока.
             # Вход и свободная подача используют одну проводимость.
             Zs = self.Z[ci] * self._geo.drive[ci, None] if ci.numel() else self.Z[:0]
+            # У внешнего вида уже есть контакт. Не подаём его второй раз на весь объём.
+            local = {r for r, _, _, _, dream, _ in on if not dream and self._key_at[r].startswith(_AREAS[THING])}
+            forced = Zs[[r not in local for r in sorted(inputs)]] if local else Zs
             starts = {s[0] for s in self._src if s[1] == self._k}
             if ci.numel() > 0:
                 new = torch.as_tensor([r in starts for r in ci.tolist()],
@@ -1389,7 +1399,8 @@ class Core:
                 if s_ev[2] == k_seg:
                     holds[s_ev[0]] = True
             for k in range(k_seg, k_next):
-                self.H.copy_(self._propagate())
+                old = self.H
+                self.medium.field = self._propagate()
                 if not self._incident:
                     self._front = None
                 if self._pending is not None:
@@ -1399,11 +1410,12 @@ class Core:
                 if k == k_seg:
                     self._forecast = self._together(on, body)
                 if m > 0:
-                    code = self._step_grain(k, ci, Zs, free, aff, new, pressure)
+                    code = self._step_grain(k, ci, forced, free, aff, new, pressure)
                     lit.append(code)
                     holds[:m] &= self.x[:m] > 0.0
                 else:
                     lit.append(torch.zeros(0, dtype=torch.int8, device=dev))
+                self.medium.record(old, self.H)
             self._k = k_next
             if m > 0:
                 if self._forecast is not None and ci.numel():

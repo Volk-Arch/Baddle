@@ -347,9 +347,9 @@ class StreamTests(TestCase):
 
     def test_contact_order_changes_reciprocity_without_adding_energy(self):
         from memory.crystal import Resonator
-        from scripts.bench_stream import atlas, ring
+        from scripts.bench_stream import ring
         lat = self.bc._lat
-        sites, _ = atlas(lat, .5, 2)
+        sites = np.arange(16)[:, None]
         medium = Resonator(lat, sites)
         self.assertEqual(len(np.unique(sites)), sites.size)
         pulse = medium.field.new_zeros(sites.shape)
@@ -359,7 +359,7 @@ class StreamTests(TestCase):
         for frame in range(1, len(sites)):
             pulse.zero_()
             pulse[frame, 0] = 1
-            medium.step(pulse)
+            medium.step(pulse[frame], ports=frame)
         self.assertFalse(medium.area[lat.weights == 0].any())
         frozen = medium.area.clone()
         h = medium.field
@@ -379,11 +379,11 @@ class StreamTests(TestCase):
         self.assertFalse(Resonator(lat, sites).area.any())
 
     def test_atlas_spacing_and_independent_stream_control(self):
-        from scripts.bench_stream import atlas, order_probe, ring, replay_pairs
+        from memory.crystal import contact_sites
+        from scripts.bench_stream import regions, ring, replay_pairs, regional_response
         lat = self.bc._lat
-        near, a = atlas(lat, .5, 2)
-        far, b = atlas(lat, 2., 2)
-        self.assertLess(a.mean(), b.mean())
+        near = contact_sites(lat.n, 2)
+        far = contact_sites(lat.n, 2, spread=True)
         p, overlap = ring(lat, near, 20)
         q, separate = ring(lat, far, 20)
         pairs = np.triu_indices(len(near), 1)
@@ -399,14 +399,61 @@ class StreamTests(TestCase):
         perm = np.random.default_rng(42).permutation(len(near))
         swapped, _ = ring(lat, near[perm], 20)
         np.testing.assert_allclose(swapped, p[np.ix_(perm, perm)], atol=1e-6)
-        rates = order_probe(lat, near, [32], pause=3, random_phase=True)
-        self.assertTrue(((0 <= rates) & (rates <= 1)).all())
+        energy = regional_response(lat, near, signals, ticks=10)
+        roots = regions(lat, near, energy)
+        self.assertTrue((roots[near] == -1).all())
+        self.assertTrue((roots >= 0).any())
+        peaks = np.unique(roots[roots >= 0])
+        np.testing.assert_array_equal(roots[peaks], peaks)
+        np.testing.assert_array_equal(regions(lat, near[perm], energy[perm]), roots)
+
+    def test_contact_readout_recovers_each_driven_view(self):
+        bc = self.bc
+        phases = np.random.default_rng(13).uniform(0, 2*np.pi, (8, bc.n))
+        for i, p in enumerate(phases):
+            bc._alloc(f"вещь:{i}", p)
+        for i, p in enumerate(phases):
+            bc.wake_at(0)
+            bc.input(THING, p, 0, 3*GRAIN_S, key=f"вещь:{i}")
+            bc.live_to(3*GRAIN_S)
+            scores = bc.x[:len(phases)].cpu().numpy()
+            self.assertGreater(scores[i], np.delete(scores, i).max())
+
+    def test_live_contacts_leave_geometry_in_the_binary_bundle(self):
+        import io
+        from house.bundle import _pack_binary, _unpack_binary
+        bc = self.bc
+        a, b = np.random.default_rng(12).uniform(0, 2*np.pi, (2, bc.n))
+        eye, ear, skin = bc.medium.sites
+        bc.incident(bc._z(a), 1.)
+        bc.live_to(GRAIN_S)
+        self.assertEqual(int(bc.H.count_nonzero()), len(ear))
+        self.assertTrue(bc.H[ear].abs().all())
+        bc.input(THING, b, GRAIN_S, 2*GRAIN_S)
+        bc.live_to(2*GRAIN_S)
+        self.assertTrue(bc.H[eye].abs().all())
+        bc.feel("тело:бок", a, 2*GRAIN_S, 3*GRAIN_S, 10.)
+        bc.live_to(3*GRAIN_S)
+        self.assertTrue(bc.H[skin].abs().all())
+        before = bc.medium.area.clone()
+        self.assertGreater(float(before.norm()), 0)
+        file = io.BytesIO()
+        _pack_binary({"soul": {"belief_core": bc.to_dict()}, "hearing": {"codes": {}}}, file)
+        state = _unpack_binary(file)["soul"]["belief_core"]
+        loaded = BeliefCore.from_dict(state)
+        self.assertFalse(loaded.H.any())
+        self.assertTrue(loaded.medium.area.equal(before))
+        probe = bc._z(a)
+        learned = loaded._lat.step(probe, area=loaded.medium.area)
+        self.assertGreater(float((learned - loaded._lat.step(probe)).norm()), 0)
+        state.pop("crystal_area")
+        self.assertFalse(BeliefCore.from_dict(state).medium.area.any())
 
     def test_contact_spreads_before_a_local_trace_can_form(self):
-        from scripts.bench_stream import contact_flow, contact_sites, field_turn
+        from memory.crystal import contact_sites
         torch, dev = torch_device()
         bc = self.bc
-        sites = contact_sites(bc.n)
+        sites = contact_sites(bc.n, spread=True)
         self.assertEqual(len(np.unique(sites)), 3)
         outside = torch.ones(bc.n, dtype=torch.bool, device=dev)
         outside[torch.as_tensor(sites, device=dev)] = False
@@ -421,14 +468,18 @@ class StreamTests(TestCase):
         bc.wake_at(0)
         self.assertGreater(bc._ME_tot.norm().item(), 0)
         self.assertFalse(bc._ME_tot[outside].any())
-        history = list(contact_flow(bc._lat, signals, sites, 32))
-        # Вклад источников можно измерить раздельно, ход у их суммы тот же.
-        total = history[2][0].sum(0)
+        # Сырой ME видит вход, а поворот живого поля остаётся и в глубине.
+        outside[bc.medium.sites] = False
+        self.assertGreater(float(bc.medium.area[outside].norm()), 0)
+        # При замороженных связях ход суммы равен сумме свободных ходов.
+        parts = signals[0, 0].clone()
+        parts[:, outside] = 0
+        total = parts.sum(0)
         for _ in range(32):
-            total = bc._lat.step(total)
-        torch.testing.assert_close(history[-1][0].sum(0), total)
-        self.assertGreater(total[outside].norm().item(), 0)
-        self.assertGreater(field_turn(bc._lat, iter(history))[:, outside].norm().item(), 0)
+            parts = bc._lat.step(parts, area=bc.medium.area)
+            total = bc._lat.step(total, area=bc.medium.area)
+        torch.testing.assert_close(parts.sum(0), total)
+        self.assertGreater(float(total[outside].norm()), 0)
 
     def test_one_field_retains_pairing_until_reset(self):
         from memory.crystal import lattice
@@ -581,12 +632,12 @@ class StreamTests(TestCase):
             bc.wake_at(0)
             hear(bc, a)
             old = bc.ME.clone()
-            free = bc._lat.step(bc.H)
+            free = bc._lat.step(bc.H, area=bc.medium.area)
             bc.live_to(2 * GRAIN_S)
             change = bc.H - keep * free
             self.assertTrue(bool((bc.H.abs() <= free.abs() + 1e-6).all()))
             # Без нового входа фронт проходит один раз и не пишет сам себя.
-            tail = bc._lat.step(bc.H) * keep
+            tail = bc._lat.step(bc.H, area=bc.medium.area) * keep
             bc.live_to(3 * GRAIN_S)
             torch.testing.assert_close(bc.H, tail)
             torch.testing.assert_close(bc.ME, old)

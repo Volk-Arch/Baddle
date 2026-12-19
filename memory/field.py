@@ -14,7 +14,7 @@ from house.laws import TWO_PI
 from memory import echo, timewaves
 from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
                          TAU_S, THING, WORD, Core, grain_of)
-from memory.crystal import clock, lattice as _crystal_lattice
+from memory.crystal import Resonator, clock, lattice as _crystal_lattice
 
 #: состояние строки — вещественные · комплексные волны (n)
 _ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "wt", "place_wt")
@@ -55,7 +55,7 @@ class BeliefCore(Core):
         self.Z = None
         self._alloc_tensors(64)
         torch, dev = torch_device()
-        self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.medium = Resonator(self._lat, unit=np.sqrt(self.n))
         self._advance = torch.as_tensor(clock(self.n), device=dev)
         self.H_play = None
         self.H_goal = None
@@ -93,6 +93,10 @@ class BeliefCore(Core):
         return len(self._key_at)
 
     # ── запись: вход мира, тело, ключ мира ──
+    @property
+    def H(self):
+        return self.medium.field
+
     def input(self, area: int, wave, t0: float, t1: float, onset: bool = True, key: "str | None" = None,
               label: "str | None" = None, replay: bool = False,
               stream: str | None = None) -> str:
@@ -421,6 +425,7 @@ class BeliefCore(Core):
                 "updates": int(self._att_updates),
             },
             "crystal_MG": self._att_gate.cpu().numpy(),
+            "crystal_area": self.medium.area.cpu().numpy().copy(),
         }
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
@@ -436,6 +441,11 @@ class BeliefCore(Core):
         inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]),
                    k_bonds=int(d["k_bonds"]))
         torch, dev = torch_device()
+        if "crystal_area" in d:
+            area = torch.as_tensor(d["crystal_area"], device=dev)
+            if area.shape != inst.medium.area.shape or not area.isfinite().all():
+                raise ValueError("Повреждена геометрия резонатора")
+            inst.medium.area.copy_(area)
         for k, ph in d["nodes"].items():
             inst._alloc(str(k), ph)
         row = inst._row

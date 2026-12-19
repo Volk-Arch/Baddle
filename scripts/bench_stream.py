@@ -18,7 +18,7 @@ from hearing.ear import Ear
 from hearing.stream import SoundStream
 from house.device import host_threads, torch_device
 from memory.core import TAU_S
-from memory.field import BeliefCore, GRAIN_S
+from memory.field import BeliefCore, GRAIN_S, THING
 from memory.things import ThingFloor
 from vision.colliculus import Gaze
 from vision.eye import default_eye
@@ -64,7 +64,7 @@ def port_echo(lat, field, ports, ticks):
     return torch.stack(samples, dim=-1)
 
 
-def contact_signals(bc, folder):
+def contact_signals(bc, folder, listeners=()):
     """Одна фиксация, 480 мс звука и поворот с изменением боковой и продольной нагрузки."""
     from body.vestibular import Vestibular
     torch, _ = torch_device()
@@ -77,6 +77,9 @@ def contact_signals(bc, folder):
         pic = cv2.resize(image, (52, 52), interpolation=cv2.INTER_AREA)[:, :, ::-1]
         _, m, _ = next(look(scene([(pic, 0)]), 1))
         view = bc._z(bc.project(floor(bc).cortex.code(m["view"], dt=16*GRAIN_S)))
+        live = listeners if i < len(FILES)//2 else ()
+        for core in live:
+            core.input(THING, view.angle().cpu().numpy(), core.lived_to, core.lived_to + 16*GRAIN_S)
         sr, pcm = wavfile.read(folder / (stem + ".wav"))
         x = pcm.astype(float) / 32768.
         width = round(sr * GRAIN_S)
@@ -87,71 +90,16 @@ def contact_signals(bc, folder):
             prev = z * np.exp(-GRAIN_S / TAU_S)
             angle = 2*np.pi*(i/len(FILES) + t/32)
             loads, _ = body.moment(dict(gravity=9.81, g_lat=4*np.cos(angle), g_lon=4*np.sin(angle)))
+            for core in live:
+                end = core.lived_to + GRAIN_S
+                core.incident(z, level)
+                for key, ph, strength in loads:
+                    core.feel(key, ph, core.lived_to, end, strength)
+                core.live_to(end)
             felt = sum(bc._z(ph)*s for _, ph, s in loads)
             frames.append(torch.stack([view, sound, felt]))
         episodes.append(torch.stack(frames))
     return torch.stack(episodes)
-
-
-def contact_sites(n, width=1):
-    """Крайние точки по трём направлениям через 120°, окрестности в полной геометрии."""
-    from memory.crystal import cut
-    pts = cut(n)[0]
-    angle = np.arange(3) * (2*np.pi/3)
-    axes = np.stack((np.cos(angle), np.sin(angle)), axis=1)
-    anchors = (axes @ pts[:, 1:3].T).argmax(1)
-    distances = np.linalg.norm(pts[anchors, None] - pts[None], axis=2)
-    return distances.argsort(axis=1)[:, :width].copy()
-
-
-# Порядок строк docs/brain-map.ru.md. Соседство для размещения, направления опущены.
-PORTS = ("thalamus", "visual", "auditory", "somatic", "vestibular", "smell/taste",
-         "insula/ACC", "hypothalamus", "amygdala", "medial-temporal", "control",
-         "default", "language", "basal", "cerebellum", "motor/stem")
-NEAR = ((1, 2, 3, 4, 5, 10, 13, 14, 15), (8, 9, 10, 12), (8, 9, 12), (10, 14, 15),
-        (14, 15), (6, 8), (7, 8, 10), (8, 15), (9, 15), (10, 11), (11, 12, 13, 15),
-        (), (15,), (15,), (15,), ())
-
-
-def atlas(lat, spacing, width=1, *, anchor=0):
-    """Вписать схему в граф U. Держим расстояния только от уже занятых центров."""
-    from scipy.sparse import csr_matrix
-    from scipy.sparse.csgraph import dijkstra
-    from memory.crystal import cut
-    m = len(PORTS)
-    if width < 1 or width * m > lat.n or spacing <= 0:
-        raise ValueError("Контакты должны помещаться в кристалл, шаг положителен")
-    links = np.zeros((m, m))
-    for i, row in enumerate(NEAR):
-        links[i, list(row)] = 1
-    target = spacing * dijkstra(links, directed=False, unweighted=True)
-    i, j = np.nonzero(lat.weights.cpu().numpy())
-    graph = csr_matrix((np.ones(len(i)), (i, lat.neighbors.cpu().numpy()[i, j])), shape=(lat.n, lat.n))
-    points = cut(lat.n)[0]
-    used = np.zeros(lat.n, bool)
-    sites = np.empty((m, width), dtype=int)
-    dist = np.zeros((m, lat.n))
-    placed = []
-    for _ in PORTS:
-        # Сначала узел с наибольшим числом уже размещённых соседей.
-        degree = (links + links.T)[:, placed].sum(1)
-        degree[placed] = -1
-        p = degree.argmax()
-        error = ((dist[placed] - target[placed, p, None])**2).sum(0)
-        error[used] = np.inf
-        center = error.argmin() if placed else anchor
-        if not np.isfinite(error[center]):
-            raise ValueError("Недостаточно доступных узлов в связной компоненте")
-        sites[p, 0] = center
-        used[center] = True
-        dist[p] = dijkstra(graph, indices=center, unweighted=True)
-        placed.append(p)
-    for p, center in enumerate(sites[:, 0]):
-        r = np.linalg.norm(points - points[center], axis=1)
-        r[used] = np.inf
-        sites[p, 1:] = r.argsort(kind="stable")[:width-1]
-        used[sites[p]] = True
-    return sites, dist[:, sites[:, 0]]
 
 
 def ring(lat, sites, ticks=100, area=None):
@@ -179,8 +127,7 @@ def order_probe(lat, sites, seeds, *, pause=0, random_phase=False):
         pulse = medium.field.new_zeros(sites.shape)
         for i in seq:
             pulse[i, 0] = complex(np.exp(2j*np.pi*rng.random())) if random_phase else 1
-            medium.step(pulse)
-            pulse[i, 0] = 0
+            medium.step(pulse[i], ports=int(i))
         for _ in range(pause):
             medium.step()
         power, _ = ring(lat, sites, area=medium.area)
@@ -191,12 +138,10 @@ def order_probe(lat, sites, seeds, *, pause=0, random_phase=False):
     return np.mean(scores, axis=0)
 
 
-def replay_pairs(lat, sites, signals, pause=32):
+def replay_pairs(lat, sites, x, pause=32):
     """Одни входы, два сочетания. После сброса поля для чтения остаётся только геометрия."""
     from memory.crystal import Resonator
     torch, dev = torch_device()
-    x = signals[..., :sites.shape[1]]
-    x = x / x.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
     if len(x) % 2:
         raise ValueError("Для попарной перестановки нужно чётное число эпизодов")
     same = torch.arange(len(x), device=dev)
@@ -211,90 +156,108 @@ def replay_pairs(lat, sites, signals, pause=32):
         for t in range(x.shape[1] + pause):
             h = lat.step(h, area=area)
             if t < x.shape[1]:
-                h[:, contacts[p]] += cues[:, t]
-            out.append(h[:, contacts[2]])
+                h[:, contacts[p]] = cues[:, t]
+            out.append(h[:, contacts[1]])
         return torch.stack(out, 1).flatten(1)
 
     def live(eyes, ears):
         medium = Resonator(lat, sites)
-        drive = x.new_zeros((len(x), x.shape[1], *sites.shape))
-        drive[:, :, 1], drive[:, :, 2], drive[:, :, 4] = view[eyes], sound[ears], body
+        drive = torch.stack((view[eyes], sound[ears], body), dim=2)
         for episode in drive:
             for frame in episode:
                 medium.step(frame)
             for _ in range(pause):
                 medium.step()
-        return read(1, view, medium.area)
+        return read(0, view, medium.area)
 
-    audio = read(2, sound)
+    audio = read(1, sound)
     # Смешанная разность устраняет сдвиги, зависящие только от одного потока.
     delta = ((live(same, same) - live(same, swap)) - (live(swap, same) - live(swap, swap))) / 2
     match = (delta * (audio - audio[swap]).conj()).real.sum(1)
     return float(delta.norm()/len(x)**.5), int((match > 0).sum())
 
 
+def regions(lat, sites, energy):
+    """Только наблюдение. Каждая точка вне контактов поднимается к локальному максимуму."""
+    power = energy.sum(0).copy()
+    power[np.asarray(sites).ravel()] = 0
+    j = lat.neighbors.cpu().numpy()
+    levels = np.where(lat.weights.cpu().numpy() != 0, power[j], 0)
+    root = np.arange(lat.n)
+    above = j[root, levels.argmax(1)]
+    root = np.where((power > 0) & (power[above] > power), above, root)
+    while not np.array_equal(root, root[root]):
+        root = root[root]
+    return np.where(power > 0, root, -1)
+
+
+def regional_response(lat, sites, x, area=None, ticks=100):
+    """Независимые пробы в одной замороженной геометрии, без учителя внутри поля."""
+    torch, dev = torch_device()
+    rows = torch.arange(len(sites), device=dev)[:, None]
+    ports = torch.as_tensor(sites, device=dev)
+    h = x.new_zeros((len(x), len(sites), lat.n))
+    for frame in x.unbind(1):
+        h = lat.step(h, area=area)
+        h[:, rows, ports] = frame
+    energy = 0
+    for _ in range(ticks):
+        h = lat.step(h, area=area)
+        energy = energy + h.abs().square().sum(0)
+    energy = energy / energy.sum(1, keepdim=True).clamp_min(1e-12)
+    return energy.cpu().numpy()
+
+
 def scan_atlas(folder, trials):
-    from memory.crystal import cut, lattice
+    from memory.crystal import Resonator, contact_sites, cut, lattice
     lat = lattice(2048, 32)
-    seeds = range(32, 32 + trials)
     points = cut(lat.n)[0]
-    local = np.linalg.norm(points - points[0], axis=1).argsort(kind="stable")[:len(PORTS), None]
-    print(f"Nearest sites without map | predecessor strongest: "
-          f"{order_probe(lat, local, seeds)[-1]:.1%}", flush=True)
-    signals = None
-    if all((folder / path).is_file() for stem, image in FILES for path in (image, stem + ".wav")):
-        signals = contact_signals(BeliefCore(n_units=lat.n, k_bonds=32), folder)
+    local = np.linalg.norm(points - points[0], axis=1).argsort(kind="stable")[:16, None]
+    print(f"16 adjacent probes | predecessor strongest: "
+          f"{order_probe(lat, local, range(32, 32 + trials))[-1]:.1%}", flush=True)
+    listeners = [BeliefCore(lat.n, k_bonds=lat.k) for _ in range(2)]
+    listeners[1].medium = Resonator(lat, contact_sites(lat.n, lat.k, spread=True), unit=np.sqrt(lat.n))
+    media = all((folder / path).is_file() for stem, image in FILES for path in (image, stem + ".wav"))
+    if media:
+        signals = contact_signals(BeliefCore(lat.n, k_bonds=lat.k), folder, listeners)
     else:
-        print("No local image/WAV set. Running impulse tests only.")
-    for gap in (.5, 1., 1.5, 2.):
-        sites, d = atlas(lat, gap, 8)
-        power, overlap = ring(lat, sites)
-        pairs = np.triu_indices(len(PORTS), 1)
-        print(f"spacing {gap:g} | mean hops {d[pairs].mean():.2f} | "
-              f"median transfer {np.median(power[pairs]):.3g} | "
-              f"median overlap {np.median(overlap[pairs]):.1%}", flush=True)
-        one, two, eight, best = order_probe(lat, sites, seeds)
-        print(f"  backward > forward at lags 1/2/8: {one:.1%}/{two:.1%}/{eight:.1%} | "
-              f"predecessor strongest of 15: {best:.1%}", flush=True)
-        if signals is not None:
-            rms, hits = replay_pairs(lat, sites, signals)
-            print(f"  joint effect {rms:.3g} | audio preference {hits}/{len(signals)}", flush=True)
-        if gap == 1.:
-            np.fill_diagonal(power, 0)
-            for i, name in enumerate(PORTS):
-                j = power[:, i].argmax()
-                print(f"  {name:16} <- {PORTS[j]:16} hops {d[i,j]:.0f}  "
-                      f"power {power[j,i]:.3g}  share {power[j,i]/power[:, i].sum():.1%}")
+        print("No local image/WAV set. Using random phases.")
+        torch, dev = torch_device()
+        a = np.random.default_rng(42).uniform(0, 2*np.pi, (8, 16, 3, lat.n))
+        signals = torch.as_tensor(np.exp(1j*a), device=dev, dtype=torch.complex64)
+    for spread, core in enumerate(listeners):
+        medium = core.medium
+        sites = medium.sites.cpu().numpy()
+        x = medium.project(signals)
+        x = x / x.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
+        if not media:
+            for frame in x[:4].flatten(0, 1):
+                medium.step(frame * medium.unit)
+        for area in (None, medium.area):
+            a = regional_response(lat, sites, x[:4], area)
+            b = regional_response(lat, sites, x[4:], area)
+            if area is None:
+                baseline = b
+            else:
+                print(f"  relative change {np.linalg.norm(b-baseline)/np.linalg.norm(baseline):.2%}")
+            roots = regions(lat, sites, a)
+            mask = roots >= 0
 
+            def pool(e):
+                return np.stack([np.bincount(roots[mask], row[mask], minlength=lat.n) for row in e])
 
-def contact_flow(lat, signals, sites, silence):
-    """Шаг U для всех входов. Ось источника оставлена для измерения вкладов по линейности."""
-    torch, _ = torch_device()
-    mask = signals.real.new_zeros((len(sites), lat.n))
-    mask.scatter_(1, torch.as_tensor(sites, device=signals.device), 1.)
-    j = signals * mask
-    # Сравниваем расположение при равной энергии входов за весь эпизод.
-    j = j / j.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
-    h = torch.zeros_like(j[:, 0])
-    for x in j.unbind(1):
-        h = lat.step(h) + x
-        yield h
-    for _ in range(silence):
-        h = lat.step(h)
-        yield h
-
-
-def field_turn(lat, history):
-    """Ориентированная площадь на рёбрах для всего прошедшего поля с сохранением амплитуд."""
-    old = next(history).sum(1)
-    src = lat.gather(old).conj()
-    area = 0
-    for parts in history:
-        wave = parts.sum(1)
-        new = lat.gather(wave).conj()
-        area = area + (src[:, lat.nbr] * wave[..., None] - new[:, lat.nbr] * old[..., None])
-        src, old = new, wave
-    return area
+            early, late = pool(a), pool(b)
+            power = late.sum(0)
+            share = late[early.argmax(0), np.arange(lat.n)].sum() / power.sum()
+            peaks = np.unique(roots[mask])
+            print(f"spread={spread} lived={area is not None} | peaks {len(peaks)} | "
+                  f"effective {power.sum()**2/(power@power):.1f} | outside {power.sum()/b.sum():.1%} | "
+                  f"held-out source {share:.1%}")
+            for peak in power.argsort()[:-5:-1]:
+                print(f"  {peak:4d} {power[peak]/power.sum():.1%} | eye/ear/body "
+                      f"{np.round(late[:, peak]/power[peak], 3)}")
+        rms, hits = replay_pairs(lat, sites, x)
+        print(f"joint effect {rms:.3g} | audio preference {hits}/{len(x)}", flush=True)
 
 
 def regional_transfer(folder, n=16384, k=96, seed=47):
@@ -553,7 +516,7 @@ def main():
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--gaze", action="store_true")
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
-                        help="16 контактов кристалла, N порядков импульсов на каждое расстояние")
+                        help="Свободная карта отклика, N порядков контрольных импульсов")
     args = parser.parse_args()
     host_threads()
     if args.atlas is not None:

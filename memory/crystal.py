@@ -530,28 +530,62 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     return hit
 
 
+def contact_sites(n, width=1, *, spread=False):
+    """Три непересекающихся пятна. Оси через 120°, расстояния в полной геометрии."""
+    if not 0 < 3 * width <= n:
+        raise ValueError("Три контакта должны помещаться в кристалл")
+    points = cut(n)[0]
+    angles = np.arange(3) * (2*np.pi/3)
+    axes = np.stack((np.cos(angles), np.sin(angles)), axis=1)
+    pool = points if spread else points[:3 * width]
+    anchors = (axes @ pool[:, 1:3].T).argmax(1)
+    distance = np.linalg.norm(points[anchors, None] - points[None], axis=2)
+    sites = np.empty((3, width), dtype=int)
+    for col in sites.T:
+        for i in range(len(col)):
+            col[i] = distance[i].argmin()
+            distance[:, col[i]] = np.inf
+    return sites
+
+
 class Resonator:
     """Одно поле. Контактам можно одновременно передавать и снимать комплексные амплитуды."""
 
-    def __init__(self, lat, sites):
+    def __init__(self, lat, sites=None, *, unit=1.):
         from house.device import torch_device
         torch, _ = torch_device()
         self.lat = lat
+        self.unit = unit
+        if sites is None:
+            sites = contact_sites(lat.n, min(lat.k, lat.n // 3))
         self.sites = torch.as_tensor(sites, device=lat.weights.device, dtype=torch.long)
         self.field = lat.weights.new_zeros(lat.n, dtype=torch.complex64)
         self.area = torch.zeros_like(lat.weights)
 
-    def step(self, drive=None, *, write=True):
+    def project(self, wave):
+        """Когерентное сложение всех компонент входа на конечной ширине контакта."""
+        width = self.sites.shape[1]
+        tail = -wave.shape[-1] % width
+        if tail:
+            from torch.nn.functional import pad
+            wave = pad(wave, (0, tail))
+        return wave.unflatten(-1, (-1, width)).sum(-2) * (self.unit / math.sqrt(self.lat.n))
+
+    def record(self, old, h):
+        j = self.lat.neighbors
+        turn = (h[:, None] * old[j].conj() - old[:, None] * h[j].conj()).real
+        self.area.add_(turn.masked_fill(self.lat.weights == 0, 0), alpha=1 / self.unit**2)
+
+    def step(self, drive=None, *, ports=slice(None), write=True):
         """Такт по прежней геометрии. Поворот поля меняет только следующий такт."""
         old = self.field
         h = self.lat.step(old, area=self.area)
         if drive is not None:
-            if drive.shape != self.sites.shape:
+            contact = self.sites[ports]
+            if drive.shape != contact.shape:
                 raise ValueError("Одна амплитуда на каждую точку контакта")
-            h.index_add_(0, self.sites.flatten(), drive.flatten())
+            h[contact] = drive
         if write:
-            j = self.lat.neighbors
-            turn = (h[:, None] * old[j].conj() - old[:, None] * h[j].conj()).real
-            self.area.add_(turn.masked_fill(self.lat.weights == 0, 0))
+            self.record(old, h)
         self.field = h
         return h[self.sites]
