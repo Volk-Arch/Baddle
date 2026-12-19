@@ -174,13 +174,15 @@ class Now:
             if not peak > 0:
                 continue
             word = int(words[j])
-            # Ракурсы одной вещи коррелированы. Повтор того же детектора
-            # не меняет пиковую мощность, но менял бы сумму по строкам.
-            back = response(word, peers).square()
-            power, winner = back.max(0)
-            share = strength * float(back[peers == i].sum() / power.clamp_min(1e-12))
-            if share > HALF_SATURATED:
-                return bc._key_at[word], share, bc._same_view(int(peers[winner]), bc.Z[r])
+            # Слово должно вернуть и текущий вид, и образец, созвучный этому виду.
+            # При смене ракурса обратный пик обычно остаётся у исходного образца.
+            back = response(word, peers)
+            peak, j = back.max(0)
+            here = back[peers == i].sum()
+            exemplar = int(peers[j])
+            if here > 0 and bc._passage(bc.Z[exemplar], bc.Z[i]) > 0:
+                share = strength * float((here / peak).square())
+                return bc._key_at[word], share, bc._same_view(exemplar, bc.Z[r])
         return None, 0.0, False
 
     def provenance(self, key, members=None) -> tuple[dict, dict]:

@@ -594,6 +594,22 @@ class SpeechTests(TestCase):
         self.assertEqual(bc.now().name_of(seen)[::2], (word, True))
         self.assertEqual(bc.now().name_of(similar)[::2], (word, False))
 
+    def test_a_weaker_view_can_recover_the_name_without_claiming_identity(self):
+        bc = self.bc
+        view, word, other = self.rng.uniform(0, 2*np.pi, (3, bc.n))
+        bc.input(THING, view, 0, .36)
+        called = bc.input(WORD, word, 0, .36)
+        bc.live_to(.36)
+        # Половина увиденного закрыта другим сигналом.
+        other[::2] = view[::2]
+        probe = bc.input(THING, other, .36, .72)
+        bc.link.clear()
+        name, share, identical = bc.now().name_of(probe)
+        self.assertEqual(name, called)
+        self.assertGreater(share, 0)
+        self.assertLess(share, .5)
+        self.assertFalse(identical)
+
     def test_repeated_view_does_not_dilute_the_name(self):
         bc = self.bc
         view, voice = self.rng.uniform(0, 2*np.pi, (2, bc.n))
