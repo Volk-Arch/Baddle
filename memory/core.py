@@ -23,6 +23,7 @@ TAU_REC_S = 0.8
 _M_STEPS = int(round(GRAIN_S / (0.25 * 0.01)))
 LADDER = 5
 TAU_PTP_S = 60.0
+_KEEP = float(np.exp(-GRAIN_S / TAU_S))
 AGE_GRAINS = int(round(1.0 / GRAIN_S))   # старение 5-ступенчатой лестницы раз в 1 с мира (τ_PTP=60 с → точность 99.98%, в 5× быстрее!)
 _R: dict = {}
 
@@ -1073,7 +1074,7 @@ class Core:
         """Один шаг зерна Δ = 30 мс на чистой 10D кристаллической волне (L4–L10, 0 матриц M×M!)."""
         torch, dev = torch_device()
         m = self._m
-        keep = float(np.exp(-GRAIN_S / TAU_S))
+        keep = _KEEP
         room = self.n * (1.0 - keep * keep)
         J0 = self.x_min * (1.0 - keep) / GRAIN_S
         rec = float(np.exp(-GRAIN_S / TAU_REC_S))
@@ -1101,7 +1102,7 @@ class Core:
         jj = (Jd * Jd).sum()
         s = jj / (jj + J0 * J0)
         D = self.Z[:m].T @ (Jd * GRAIN_S).to(self.Z.dtype) if m > 0 else torch.zeros_like(self.H)
-        kH = self._lat.step(self.H) * keep
+        kH = self.H
         # До внешнего входа ‖kH + gD‖² = ‖kH‖² + room·s.
         # Не занятая током доля потерь остаётся потерей.
         dd, bb = D.abs().pow(2).sum(), (kH.conj() * D).real.sum()
@@ -1228,12 +1229,26 @@ class Core:
                     self.Z[h_idx[moved]] = z[moved]
                     self._restructure()
 
+    def _propagate(self):
+        """Прошлый фронт рассеивается на уже прожитом порядке до записи следующего."""
+        wave = self._lat.step(self.H)
+        if self._front is None:
+            return _KEEP * wave
+        _, _, u, level = self._front
+        bonds = self._ME_tot
+        # По Коши |ответ|² ≤ среднему |связь|², поскольку |hop| ≤ 1.
+        # На узел возвращается не больше того, что он потерял за зерно.
+        reply = self._read_hop(bonds, u.conj())
+        power = bonds.norm(dim=1).square() / self._lat.k
+        gain = level * (1 + level**2 * power).rsqrt()
+        return _KEEP * wave + (1 - _KEEP) * wave.abs() * gain * reply
+
     def _turn(self, waves, strength):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
         # В R уха ещё звучит старый фронт. Снимаем его до перехода к фазе.
         raw = sum(z for z, _, _ in self._incident)
-        fresh = raw if prev is None else raw - np.exp(-GRAIN_S / TAU_S) * prev[0]
+        fresh = raw if prev is None else raw - _KEEP * prev[0]
         now = fresh.sgn() * sum(a for _, a, _ in self._incident)
         z = (now + sum(a * x for x, a in waves[len(self._incident):])).sgn()
         u = self._lat.hop(z).conj()
@@ -1335,7 +1350,9 @@ class Core:
             ci = torch.as_tensor(sorted(inputs), dtype=torch.int64, device=dev)
             if ci.numel():
                 free[ci] = 0
-            Zs = self.Z[ci] if ci.numel() > 0 else self.Z[:0]
+            # У свёртки есть момент в истории, но нет второго внешнего тока.
+            # Вход и свободная подача используют одну проводимость.
+            Zs = self.Z[ci] * self._geo.drive[ci, None] if ci.numel() else self.Z[:0]
             starts = {s[0] for s in self._src if s[1] == self._k}
             if ci.numel() > 0:
                 new = torch.as_tensor([r in starts for r in ci.tolist()],
@@ -1353,14 +1370,14 @@ class Core:
             for s_ev in self._src:
                 if s_ev[2] == k_seg:
                     holds[s_ev[0]] = True
-            if not self._incident:
-                self._front = None
             for k in range(k_seg, k_next):
+                self.H.copy_(self._propagate())
+                if not self._incident:
+                    self._front = None
                 if self._pending is not None:
-                    keep = float(np.exp(-GRAIN_S / TAU_S))
-                    self._pending.mul_(keep)
+                    self._pending.mul_(_KEEP)
                     if self._absorbed is not None:
-                        self._absorbed.mul_(keep)
+                        self._absorbed.mul_(_KEEP)
                 if k == k_seg:
                     self._forecast = self._together(on, body)
                 if m > 0:
@@ -1368,8 +1385,6 @@ class Core:
                     lit.append(code)
                     holds[:m] &= self.x[:m] > 0.0
                 else:
-                    keep = float(np.exp(-GRAIN_S / TAU_S))
-                    self.H.copy_(self._lat.step(self.H) * keep)
                     lit.append(torch.zeros(0, dtype=torch.int8, device=dev))
             self._k = k_next
             if m > 0:

@@ -408,6 +408,46 @@ class StreamTests(TestCase):
         bc.live_to(GRAIN_S)
         torch.testing.assert_close(bc.ME, old)
 
+    def test_order_returns_in_the_field_without_rows_or_new_input(self):
+        from memory.core import TAU_S
+        torch, _ = torch_device()
+        keep = np.exp(-GRAIN_S / TAU_S)
+        bc = self.bc
+        a, b = [bc._z(p) for p in np.random.default_rng(17).uniform(0, 2*np.pi, (2, bc.n))]
+
+        def hear(bc, front):
+            bc.incident(front, 1.)
+            bc.live_to(bc.lived_to + GRAIN_S)
+
+        def response(bc):
+            bc.wake_at(0)
+            hear(bc, a)
+            old = bc.ME.clone()
+            free = bc._lat.step(bc.H)
+            bc.live_to(2 * GRAIN_S)
+            change = bc.H - keep * free
+            self.assertTrue(bool((bc.H.abs() <= free.abs() + 1e-6).all()))
+            # Без нового входа фронт проходит один раз и не пишет сам себя.
+            tail = bc._lat.step(bc.H) * keep
+            bc.live_to(3 * GRAIN_S)
+            torch.testing.assert_close(bc.H, tail)
+            torch.testing.assert_close(bc.ME, old)
+            return float((b.conj() @ change).real)
+
+        self.assertEqual(response(bc), 0.)
+        for x, y, sign in ((a, b, 1), (b, a, -1)):
+            bc = BeliefCore(self.bc.n, k_bonds=16)
+            for repeat in range(3):
+                bc.wake_at(0)
+                hear(bc, x)
+                hear(bc, keep*x + y)
+                if repeat == 0:
+                    first = sign * response(bc)
+                    self.assertGreater(first, 0.)
+            bc.wake_at(0, slept=28800)
+            self.assertGreater(sign * response(bc), first)
+            self.assertEqual(bc._m, 0)
+
     def test_familiarity_ignores_the_return_path_of_the_lattice(self):
         bc = BeliefCore(512, k_bonds=16)
         rng = np.random.default_rng(20261219)

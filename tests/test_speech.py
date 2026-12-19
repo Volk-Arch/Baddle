@@ -266,6 +266,20 @@ class SpeechTests(TestCase):
         bc.MC.zero_()
         self.assertNotIn(row, bc.now().provenance(key)[0])
 
+    def test_closing_heard_sound_does_not_play_it_into_silence(self):
+        from memory import echo
+        bc = self.bc
+        # Ухо отдаёт закончившийся отпечаток для записи. Звук уже прошёл.
+        phase = self.rng.uniform(0, 2*np.pi, bc.n)
+        word = bc._coherent(WORD, phase, 0)
+        echo.onset(bc, "radio", bc._r(word))
+        phrase = bc.wrap(1, stream="radio")
+        bc.wrap(2, stream="radio")
+        bc.wrap(3, stream="radio")
+        bc.live_to(GRAIN_S)
+        self.assertEqual(float(bc.H.norm()), 0.)
+        self.assertEqual(bc.now().members(phrase), [word])
+
     def test_three_phrases_share_one_live_wave_without_restarting_on_close(self):
         bc = BeliefCore(2048, k_bonds=32)
         rng = np.random.default_rng(124)
