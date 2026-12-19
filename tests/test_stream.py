@@ -134,8 +134,17 @@ class StreamTests(TestCase):
         rng = np.random.default_rng(310)
         x, y = (rng.normal(size=(2, 12, lat.n)) + 1j*rng.normal(size=(2, 12, lat.n))).astype('complex64')
         src, dst = lat.past.cpu().numpy(), lat.future.cpu().numpy()
-        edges = encounters(x, y, src, dst, lat.ticks)
-        weight = 1 / np.sqrt(np.bincount(src)[src] * np.bincount(dst)[dst])
+        # Раскрываем прямые переходы для независимого счёта на каждой паре.
+        cone = lat.layers
+        site = cone.site.cpu().numpy()
+        direct = np.zeros((cone.size, cone.size), dtype=bool)
+        direct[cone.src.cpu().numpy(), cone.dst.cpu().numpy()] = True
+        i, j = np.nonzero(direct[site[:, None], site])
+        share = np.bincount(site)
+        w = np.r_[np.ones(len(src)), 1 / (share[site[i]] * share[site[j]])]
+        src, dst = np.r_[src, i], np.r_[dst, j]
+        edges = encounters(x, y, src, dst, np.r_[lat.ticks, np.ones(len(i))])
+        weight = w / np.sqrt(np.bincount(src, w)[src] * np.bincount(dst, w)[dst])
         history = [torch.zeros_like(self.bc.H)] * lat.delays[-1]
         total = 0
         for a, b in zip(x, y):
@@ -152,15 +161,14 @@ class StreamTests(TestCase):
         np.testing.assert_allclose(ticks, [1, 5**.25])
         np.testing.assert_allclose(proper_ticks(3*p, [0,0], [1,3]), ticks)
         lat = self.bc._lat
-        read, dst, w, length = lat.delays
+        length = lat.delays[-1]
         self.assertGreater(length, 1)
         impulse = torch.ones_like(self.bc.H)
         zero = torch.zeros_like(impulse)
         ring = [impulse] + [zero] * (length-1)
         total = impulse.clone()
         for _ in range(self.bc.n):
-            incoming = torch.stack(ring).flatten()[read] * w
-            y = torch.zeros_like(zero).index_add_(0, dst, incoming)
+            y = lat.arrive(ring)
             ring = [y] + ring[:-1]
             total += y
             if not any(z.any() for z in ring):
@@ -243,6 +251,27 @@ class StreamTests(TestCase):
                 np.testing.assert_array_equal(wav, audio)
         _, silence = SoundStream(self.bc).listen(np.zeros(sr), final=True)
         self.assertFalse(any(z is not None for _, z, _ in silence))
+
+    def test_local_storage_preserves_full_cones_without_counting_meetings(self):
+        from memory.crystal import cut, later, meeting_trace, continuations
+        torch, dev = torch_device()
+        lat = self.bc._lat
+        p = cut(lat.n)[0][:, :4]
+        full = p[None, :, 0] - p[:, None, 0] > np.linalg.norm(p[None, :, 1:] - p[:, None, 1:], axis=2)
+        seeds = torch.eye(lat.n, dtype=torch.bool, device=dev)
+        actual = later(seeds, lat.layers)
+        np.testing.assert_array_equal(actual.cpu().numpy(), full)
+        torch.testing.assert_close(later(seeds, lat.layers, True), actual.T)
+        # Считываем две независимые ветви. Две копии одной проекции не различимы.
+        roots = (~actual.any(0) & actual.any(1)).nonzero().flatten()
+        a, b = roots[0], roots[-1]
+        trace = meeting_trace(seeds[a] | seeds[b], lat.layers)
+        self.assertEqual(trace.dtype, torch.bool)
+        torch.testing.assert_close(trace | later(trace, lat.layers), actual[a] & actual[b])
+        possible = continuations(seeds[a], trace, lat.layers)
+        equivalent = ((actual[roots] & actual[a]) == (actual[b] & actual[a])).all(1)
+        equivalent[0] = False
+        torch.testing.assert_close(possible[roots], equivalent)
 
     def test_a_split_history_does_not_meet_itself(self):
         from memory.crystal import confluence, later

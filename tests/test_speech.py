@@ -232,6 +232,25 @@ class SpeechTests(TestCase):
         self.assertTrue(bool((before != restored.belief_core.MA[0]).any()))
         self.assertEqual(restored.hippocampus.replay_speech(restored.belief_core, 28800), 0)
 
+    def test_sleep_moves_the_wave_and_clears_working_state(self):
+        from house.device import torch_device
+        torch, _ = torch_device()
+        b = self.bc
+        self.sentence("снег тихо падает")
+        b.MA.zero_()
+        b._MA_tot.zero_()
+        self.assertEqual(self.hc.replay_speech(b, 28800), 1)
+        written = b.MA[0].clone()
+        self.assertGreater(float(written.norm()), 0)
+        b.H.fill_(1)
+        b.wake_at(b.lived_to, slept=28800)
+        self.assertFalse(b.H.any())
+        self.assertFalse(self.hc.replay_speech(b, 28800))
+        self.assertLess(float(b.MA[0].norm()), .1 * float(written.norm()))
+        self.assertGreater(float(b._MA_tot.norm()), .95 * float(written.norm()))
+        torch.testing.assert_close(b._MA_tot, b._water(b.MA))
+        self.assertGreater(float(b.MA[-1].norm()), 0)
+
     def test_two_sources_do_not_share_words(self):
         for i in range(3):
             self.word(f"лево{i}", i * GRAIN_S, "radio")
@@ -374,8 +393,16 @@ class SpeechTests(TestCase):
         lat = b._lat
         matrix = torch.zeros((b.n, b.n), device=x.device)
         matrix[lat.future, lat.past] = 1
+        # Раскрываем все пары исходных событий, без сжатия по проекциям.
+        from memory.crystal import cut
+        p = cut(b.n)[0][:, :4]
+        dt = p[:, None, 0] - p[None, :, 0]
+        earlier = dt > np.linalg.norm(p[:, None, 1:] - p[None, :, 1:], axis=2)
+        direct = earlier & ~(earlier @ earlier)
+        copies = (p[:, None] == p[None, :]).all(2).sum(0)
+        matrix += torch.as_tensor(direct / np.outer(copies, copies), device=x.device)
         degree = matrix.sum(0)[None] * matrix.sum(1)[:, None]
-        a = (matrix / degree.clamp_min(1).sqrt()).to(x.dtype)
+        a = (matrix / degree.sqrt()).nan_to_num().to(x.dtype)
         propagated = lat.order(x)
         torch.testing.assert_close(propagated, x + a @ propagated)
         self.assertGreater(float((propagated - x - a @ x).norm()), 0.1)

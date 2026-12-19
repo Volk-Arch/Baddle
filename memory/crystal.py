@@ -109,70 +109,134 @@ def causal_layers(points, neighbors):
     return src, dst, depth[dst]
 
 
-def _past_max(values, layers):
-    """Максимум по строгому прошлому. Рёбра сгруппированы по глубине назначения."""
+def _covers(events):
+    """Прямые связи порядка 3+1. У совпадающих проекций одно строгое прошлое."""
+    p, site, copies = np.unique(events, axis=0, return_inverse=True, return_counts=True)
+    # Отбрасываем все вершины за уже найденным посредником, от ранних к поздним.
+    # Строки p упорядочены по времени. Работаем только с различными проекциями.
+    cone = p[None, :, 0] - p[:, None, 0] > distance.cdist(p[:, 1:], p[:, 1:])
+    direct = cone.copy()
+    for i, row in enumerate(cone):
+        direct[direct[:, i]] &= ~row
+    src, dst = np.nonzero(direct)
+    depth = np.zeros(len(p), dtype=int)
+    for i, j in zip(src, dst):
+        depth[j] = max(depth[j], depth[i] + 1)
+    return site, copies, src, dst, depth
+
+
+class _Cone:
+    """Сжатый порядок. Волны суммируются на проекциях, достижимость берёт максимум."""
+
+    def __init__(self, events):
+        from house.device import torch_device
+        torch, dev = torch_device()
+        site, copies, i, j, depth = _covers(events)
+        self.size = len(copies)
+        self.site, self.src, self.dst = (torch.as_tensor(v, device=dev, dtype=torch.long) for v in (site, i, j))
+        self.depth = int(depth.max(initial=0))
+        self.share = torch.as_tensor(1.0 / copies[site], device=dev, dtype=torch.float32)
+        self.height = torch.as_tensor(depth, device=dev)
+        rank = self.height[self.dst]
+        self.levels = tuple((self.src[rank == h], self.dst[rank == h]) for h in range(1, self.depth + 1))
+
+    def pool(self, x):
+        return x.new_zeros((*x.shape[:-1], self.size))
+
+    def step(self, x, adjoint=False):
+        i, j = (self.dst, self.src) if adjoint else (self.src, self.dst)
+        # Одна связь проекций делит единицу между всеми парами тонких копий.
+        u = self.pool(x).index_add_(-1, self.site, x * self.share)
+        return self.share * self.pool(x).index_add_(-1, j, u.index_select(-1, i)).index_select(-1, self.site)
+
+
+def _past_max(values, layers, reverse=False):
+    """Максимум по строгому прошлому или будущему, включая все тонкие копии соседей."""
+    cone = layers if isinstance(layers, _Cone) else None
+    if cone is not None:
+        values = cone.pool(values).scatter_reduce_(-1, cone.site.expand_as(values), values, 'amax')
+        layers = cone.levels
     reached = values.new_zeros(values.shape)
-    for i, j in layers:
+    for i, j in reversed(layers) if reverse else layers:
+        if reverse:
+            i, j = j, i
         incoming = values.index_select(-1, i).maximum(reached.index_select(-1, i))
         reached.scatter_reduce_(-1, j.expand_as(incoming), incoming, 'amax')
-    return reached
+    return reached.index_select(-1, cone.site) if cone is not None else reached
 
 
-def later(active, layers):
+def later(active, layers, reverse=False):
     """Строгое будущее булевой маски. Повторный путь ничего не добавляет."""
-    # На CUDA детерминированный максимум поддерживает byte, включая повторные индексы.
-    return _past_max(active.byte(), layers).bool()
+    return _past_max(active.byte(), layers, reverse).bool()
 
 
-def confluence(active, layers):
-    """Число начал в прошлом (включая точку) и прирост к максимуму по родителям.
-
-    Начала — минимальные точки занятой области. Прирост показывает, сколько
-    уровней счёта впервые достигнуто здесь.
-    """
+def _regions(active, layers):
+    """Конусы разных начал пачками. У ветвей одного начала общий конус."""
     from house.device import torch_device
     torch, _ = torch_device()
     if active.ndim != 1 or active.dtype != torch.bool:
         raise ValueError("Ожидается одна булева маска событий")
-    layers = tuple(layers)
     starts = (active & ~later(active, layers)).nonzero().flatten()
     sites = torch.arange(len(active), device=active.device)
-    count = torch.zeros_like(sites)
-    # Каждый конус учитывается один раз, без хранения матрицы достижимости.
     for batch in starts.split(32):
         seeds = sites == batch[:, None]
-        count += (seeds | later(seeds, layers)).sum(0)
+        yield seeds | later(seeds, layers)
+
+
+def confluence(active, layers):
+    """Число начал и прирост к максимуму по родителям только для измерения геометрии."""
+    count = sum(group.long().sum(0) for group in _regions(active, layers))
     return count, count - _past_max(count, layers)
 
 
+def _overlap(active, layers):
+    """Вне конусов, внутри одного или в общем будущем. Без счётчика встреч."""
+    reached = active.new_zeros(active.shape)
+    shared = reached.clone()
+    for group in _regions(active, layers):
+        for cone in group:
+            shared |= reached & cone
+            reached |= cone
+    return reached, shared
+
+
 def meeting_trace(active, layers):
-    """След одного среза. Храним высоту только там, где впервые сошлись несколько начал."""
-    count, gain = confluence(active, layers)
-    return (count - 1).masked_fill(gain == 0, 0)
+    """Граница общего будущего. Булева маска событий без самих источников."""
+    _, shared = _overlap(active, layers)
+    return shared & ~later(shared, layers)
+
+
+def _common_past(first, layers):
+    """Строгое общее прошлое фронта. Совпадающие проекции дают одно условие."""
+    cone = layers if isinstance(layers, _Cone) else None
+    ids = first.nonzero().flatten()
+    if cone is not None:
+        ids = cone.site[ids].unique()
+        layers = cone.levels
+    size = len(first) if cone is None else cone.size
+    common = first.new_full((size,), bool(len(ids)))
+    for i in ids.split(32):
+        points = first.new_zeros((len(i), size)).scatter_(1, i[:, None], True)
+        common &= later(points, layers, True).all(0)
+    return common if cone is None else common[cone.site]
 
 
 def continuations(cue, history, layers):
-    """Чем можно дополнить антицепь cue на одно начало? Строка истории — один след встреч."""
-    layers = tuple(layers)
-    back = tuple((j, i) for i, j in reversed(layers))
-    count, _ = confluence(cue, layers)
-    visible = count > 0
-    if history.ndim not in (1, 2) or history.shape[-1] != cue.numel():
-        raise ValueError("Для каждого следа нужна высота на каждом узле")
+    """Какая одиночная ветвь достроит границу встреч одного из прожитых срезов?"""
+    visible, shared = _overlap(cue, layers)
+    if history.dtype != cue.dtype or history.ndim not in (1, 2) or history.shape[-1] != cue.numel():
+        raise ValueError("Для каждого следа нужна булева граница встреч")
     traces = history.reshape(-1, cue.numel())
-    # В будущем подсказки одно дополнительное начало даёт 0 или 1 сверх её вклада.
-    # За его пределами одиночная ветвь не создаёт встреч.
-    missing = traces.maximum(_past_max(traces, layers)) - (count - 1).clamp_min(0)
-    needs = missing == 1
-    fits = ((missing == 0) | (needs & visible)).all(-1)
+    area = traces | later(traces, layers)
+    # Встречи подсказки должны сохраниться. Вне её конусов одиночная ветвь встреч не создаёт.
+    fits = ~((shared & ~area) | (area & ~visible)).any(-1)
     allowed = cue.new_zeros(cue.shape)
-    for need in needs[fits & needs.any(-1)]:
-        # Общее прошлое всех недостающих точек задают минимальные из них.
+    for target in area[fits]:
+        need = target & ~shared
         first = need & ~later(need, layers)
-        seen, _ = confluence(first, back)
-        # Уже объяснённые точки не должны получить ещё один вклад.
-        allowed |= (seen == first.sum()) & ~later(cue | (visible & ~need), back)
-    return allowed & ~visible
+        common = ~visible & ~later(cue | (visible & ~target), layers, True)
+        allowed |= common & _common_past(first, layers)
+    return allowed
 
 
 def proper_ticks(points, src, dst):
@@ -324,41 +388,65 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         src, dst, depth = causal_layers(events, i_nn)
         rank = depth.argsort(kind="stable")
         past, future = (torch.as_tensor(a[rank], device=dev, dtype=torch.long) for a in (src, dst))
-        sizes = np.bincount(depth)[1:].tolist()
         ticks = proper_ticks(events, src[rank], dst[rank])
-        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop, past, future, sizes, ticks)
-    h_idx_t, h_val_t, nbr, w_hop, past, future, sizes, ticks = geom
-    # На развилке энергия делится между выходами, на слиянии — между входами.
-    degree = torch.bincount(future)[future] * torch.bincount(past)[past]
-    weight = degree.float().rsqrt()
+        cone = _Cone(events)
+        # Локальный ход по 10D и прямые связи 3+1 нормируются совместно.
+        ones = torch.ones(n, dtype=torch.float32, device=dev)
+        send = (cone.step(ones, True) + torch.bincount(past, minlength=n)).rsqrt().nan_to_num(posinf=0.)
+        receive = (cone.step(ones) + torch.bincount(future, minlength=n)).rsqrt().nan_to_num(posinf=0.)
+        geom = _LATTICE_CACHE[geom_key] = (h_idx_t, h_val_t, nbr, w_hop, past, future, ticks, cone, send, receive)
+    h_idx_t, h_val_t, nbr, w_hop, past, future, ticks, cone, send, receive = geom
+    weight = send[past] * receive[future]
     delays, spectrum = delayed_edges(n, past, future, weight, ticks)
 
-    def arrive(history):
-        """Запаздывающий шаг A на тех же рёбрах, что и сумма путей."""
+    def direct(x):
+        return receive * cone.step(x * send)
+
+    def arrival(frames):
         read, write, w, _ = delays
-        signal = torch.stack(history, dim=-2).flatten(-2).index_select(-1, read)
-        return torch.zeros_like(history[0]).index_add_(-1, write, signal * w)
+        signal = frames.flatten(-2).index_select(-1, read)
+        return direct(frames[..., 0, :]).index_add_(-1, write, signal * w)
 
-    layers = tuple(zip(past.split(sizes), future.split(sizes)))
-
-    def layers_for(taps):
-        return tuple((i, j, w) for (i, j), w in zip(layers, taps.split(sizes)))
-
-    dc = layers_for(weight)
+    def arrive(history):
+        """У всех прямых связей задержка один такт. Длинные интервалы имеют свой ход."""
+        frames = torch.stack(history, dim=-2)
+        return cached(arrival, frames) if frames.ndim == 2 else arrival(frames)
 
     def front(wave):
-        """За один такт амплитуда проходит ровно одно причинное ребро A."""
-        return torch.zeros_like(wave).index_add_(-1, future, wave.index_select(-1, past) * weight)
+        return direct(wave).index_add_(-1, future, wave.index_select(-1, past) * weight)
+
+    # На развилках прихода и выхода проекции нужны два временных буфера.
+    # Чтение G проходит каждое ребро один раз. Дополнительного времени буферы не вносят.
+    nodes = torch.arange(n, device=dev)
+    out = n + cone.site
+    inc = out + cone.size
+    src = torch.cat((past, nodes, n + cone.src, inc))
+    dst = torch.cat((future, out, n + cone.size + cone.dst, nodes))
+    height = cone.height
+    levels = torch.cat((3 * height[cone.site], 3 * height + 1, 3 * height - 1))
+    rank = levels[dst].argsort(stable=True)
+    sizes = torch.unique_consecutive(levels[dst[rank]], return_counts=True)[1].tolist()
+    edges = tuple(zip(src[rank].split(sizes), dst[rank].split(sizes)))
+
+    def layers_for(rate):
+        local = spectrum(rate) if rate else weight
+        cover = weight.new_ones(cone.src.shape)
+        if rate:
+            cover = cover * phase(-rate)
+        taps = torch.cat((local, cone.share * send, cover, cone.share * receive))
+        return tuple((i, j, w) for (i, j), w in zip(edges, taps[rank].split(sizes)))
+
+    dc = layers_for(0.)
 
     def propagate_order(wave, adjoint=False, *, rate=0.0):
-        """G(ω)=(I−A(ω))⁻¹. В MP берётся интеграл по времени, ω=0."""
-        layers = layers_for(spectrum(rate)) if rate else dc
-        field = wave.clone()
-        for src, dst, weight in reversed(layers) if adjoint else layers:
+        """G(ω)=(I−A(ω))⁻¹. Обратный ход читает ту же схему в обратном порядке."""
+        layers = layers_for(rate) if rate else dc
+        field = torch.nn.functional.pad(wave, (0, 2 * cone.size))
+        for i, j, w in reversed(layers) if adjoint else layers:
             if adjoint:
-                src, dst, weight = dst, src, weight.conj()
-            field.index_add_(-1, dst, field.index_select(-1, src) * weight)
-        return field
+                i, j, w = j, i, w.conj()
+            field.index_add_(-1, j, field.index_select(-1, i) * w)
+        return field[..., :n]
 
     th = float(omega) * float(dt)
     cf = [complex(jv(0, th))] + [2.0 * ((-1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
@@ -384,24 +472,34 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     graphs = threading.local()
     use_graph = dev.type == "cuda" and os.environ.get("BADDLE_CUDA_GRAPHS", "1") != "0"
 
-    def step(x, backward: bool = False):
-        if not use_graph or x.dtype != torch.complex64 or torch.cuda.is_current_stream_capturing():
-            return propagate(x, backward)
+    def cached(fn, x, *args):
+        if (not use_graph or x.dtype != torch.complex64 or x.requires_grad
+                or torch.cuda.is_current_stream_capturing()):
+            return fn(x, *args)
         from house.device import capture, replay
-        key = (torch.cuda.current_stream().cuda_stream, backward)
+        key = (torch.cuda.current_stream().cuda_stream, fn, args, x.shape, torch.are_deterministic_algorithms_enabled())
         io = vars(graphs).get(key)
         if io is None:
             io = SimpleNamespace(graph=None, wave=x.clone())
-            capture(io, lambda buffers: propagate(buffers.wave, backward))
+            capture(io, lambda buffers: fn(buffers.wave, *args))
             vars(graphs)[key] = io
         io.wave.copy_(x)
         return replay(io).clone()
+
+    def step(x, backward: bool = False):
+        return cached(propagate, x, backward)
+
+    def order_response(wave, adjoint=False, *, rate=0.0):
+        # В MP повторяются одиночный вход и полная пачка excite. Не кэшируем произвольные формы.
+        if rate or wave.shape not in ((n,), (16, n)):
+            return propagate_order(wave, adjoint, rate=rate)
+        return cached(propagate_order, wave, adjoint)
 
     def hop(x):
         y = (x[nbr] * w_hop).sum(dim=1)
         return y / y.abs().clamp_min(1e-6)
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
-        n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=propagate_order,
-        delays=delays, arrive=arrive, ticks=ticks, layers=layers)
+        n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, step=step, hop=hop, past=past, future=future, front=front, order=order_response,
+        delays=delays, arrive=arrive, ticks=ticks, layers=cone)
     return hit
