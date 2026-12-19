@@ -213,8 +213,10 @@ class ViewTests(TestCase):
         k = bc.input(THING, self.new, bc.lived_to, bc.lived_to + GRAIN_S)
         bc.live_to(bc.lived_to + GRAIN_S)
         self.assertEqual(bc.now().name_of(k)[::2], (self.word, True))
-        bc._views.clear()
-        self.assertFalse(bc.now().name_of(k)[2])
+        self.assertNotIn(bc._r(self.key), bc._views)
+        bc.MK.zero_()
+        bc._refresh()
+        self.assertEqual(bc.now().name_of(k)[::2], (self.word, False))
 
     def test_two_familiar_turns_only_one_named(self):
         bc = self.bc
@@ -248,16 +250,40 @@ class ViewTests(TestCase):
     def test_replay_and_gap_are_not_continuous_motion(self):
         bc = self.bc
         r = bc._r(self.key)
-        duration, modes = bc._views[r]
         t = bc.lived_to + GRAIN_S
         bc.input(THING, self.other, t, t + GRAIN_S, key=self.key, replay=True)
         bc.live_to(t + GRAIN_S)
-        self.assertEqual(bc._views[r][0], duration)
-        self.assertIs(bc._views[r][1], modes)
+        self.assertNotIn(r, bc._views)
+        self.assertGreater(bc._motion_return(bc._cue(self.new)), .5)
         t = bc.lived_to + GRAIN_S
         bc.input(THING, self.new, t, t + GRAIN_S, key=self.key)
         bc.live_to(t + GRAIN_S)
         self.assertEqual(bc._views[r][0], GRAIN_S)
+
+    def test_local_exchange_remembers_order_and_spares_quadrature(self):
+        torch, _ = torch_device()
+        bc = self.bc
+        r = bc._r(self.key)
+        dt, modes = bc._views[r]
+
+        def encounter(phase):
+            bc._views[r] = dt, phase * modes
+            bc._fold_views([r])
+            return bc._MK_tot.clone()
+
+        bc.MK.zero_()
+        bc._refresh()
+        first = encounter(1)
+        self.assertGreater(bc._motion_return(bc._cue(self.new)), .5)
+        torch.testing.assert_close(encounter(1), first)
+        # Разная предыстория в разных узлах. Одна общая проекция её не вычтет.
+        bc.MK[0, ::2] = 1j * first[::2]
+        bc.MK[0, 1::2] = (2 + 1j) * first[1::2]
+        bc._refresh()
+        torch.testing.assert_close(encounter(1), (1 + 1j) * first)
+        torch.testing.assert_close(encounter(-1), (-1 + 1j) * first)
+        torch.testing.assert_close(encounter(1), (1 + 1j) * first)
+        torch.testing.assert_close(bc._water(bc.MK), bc._MK_tot)
 
     def test_motion_in_bonds_needs_no_rows_and_distinguishes_order(self):
         for indices, expected in ((range(9), True), (range(8, -1, -1), True), ([0, 8, 1, 7, 2, 6, 3, 5, 4], False)):

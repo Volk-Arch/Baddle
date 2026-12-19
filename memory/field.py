@@ -137,6 +137,7 @@ class BeliefCore(Core):
 
     def wake_at(self, t: float, slept: float = 0.0) -> None:
         if slept > 0.0:
+            self._fold_views(list(self._views))
             self._age(slept)
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
@@ -245,10 +246,14 @@ class BeliefCore(Core):
                 continue
             current = timewaves.imprint(trace, self._lat)
             if current is not None:
-                current.mul_(1 - self._gain(self._MK_tot.flatten(), current.flatten()))
                 delta = current if delta is None else delta + current
         if delta is not None:
-            self._deposit(self.MK[0], self._MK_tot, delta)
+            # На каждом узле вход замещает только сонаправленную часть старого тока.
+            power = delta.abs().square().sum(1, keepdim=True)
+            old = (delta.conj() * self._MK_tot).real.sum(1, keepdim=True)
+            delta.mul_(1 - old / power.clamp_min(1e-12))
+            self.MK[0].add_(delta)
+            self._MK_tot.add_(delta)
             self._mk_active = True
 
     def _release(self, rows) -> None:

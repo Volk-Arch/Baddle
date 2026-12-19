@@ -930,7 +930,7 @@ class Core:
             pop &= self.lvl[:m] == float(floor)
         c = self._cue(cue)
         r, e, familiar = self._identify(pop.nonzero().flatten(), c)
-        same = self._same_view(r, c) if r in self._views else familiar
+        same = self._same_view(r, c) if area == THING and r is not None else familiar
         if area == THING and not same and self._mk_active:
             score = self._motion_return(c)
             if r is None or score > HALF_SATURATED:
@@ -1205,8 +1205,6 @@ class Core:
     def _instar(self, on) -> None:
         torch, _dev = torch_device()
         ended = False
-        self._fold_views(r for r, start, _, z, dream, _ in on
-                         if start + 1 == self._k and not dream and z is not None and r in self._views)
         for r, _k0, k1, zin, dream, _stream in on:
             ended |= self._k >= k1
             if zin is None:
@@ -1315,6 +1313,10 @@ class Core:
             aging = (self._k // AGE_GRAINS + 1) * AGE_GRAINS
             k_next = min([b for b in world | {aging} if self._k < b < k_to], default=k_to)
             on = [s for s in self._src if s[1] <= self._k < s[2]]
+            if self._views:
+                # Только следующий фронт отличает смену взгляда от продолжения.
+                ongoing = {r for r, start, _, z, dream, _ in on if start < self._k and z is not None and not dream}
+                self._fold_views(self._views.keys() - ongoing)
             # Все входы меняют общие связи за одно зерно. Пакетируем только тишину.
             if on or self._incident or any(s[1] <= self._k < s[2] for s in self._aff):
                 k_next = self._k + 1

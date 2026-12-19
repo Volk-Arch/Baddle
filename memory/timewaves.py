@@ -76,13 +76,12 @@ def view_power(trace, wave, rate):
 
 
 def imprint(trace, lat):
-    """Проектор движения только на рёбрах кристалла. Фаза центра различает z и −z."""
+    """Каждая временная мода несёт свой ток от соседей к центру экспозиции."""
     import torch
     modes, weight, motion = _modes(trace, lat.omega)
     if motion <= weight.numel() ** -.5:
         return None
-    sample = modes * (weight * weight.numel())
-    gram = (sample @ modes.mH).real
-    dual = torch.linalg.pinv(gram, hermitian=True).to(modes.dtype) @ sample
-    local = (dual[:, :, None] * sample[:, lat.nbr].conj()).sum(0)
-    return local * (modes[0].sgn() * weight.numel())[:, None]
+    power = modes.abs().square().mean(1, keepdim=True)
+    source = modes / power.clamp_min(torch.finfo(power.dtype).eps)
+    local = (modes[:, :, None] * source[:, lat.nbr].conj()).sum(0)
+    return local * (modes[0].sgn() * weight * weight.numel())[:, None]

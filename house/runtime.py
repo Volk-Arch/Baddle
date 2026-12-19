@@ -165,10 +165,10 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             p0 = self.night.pressure(bc.now().mass())
             t = bc.lived_to
-            if span_s > 0:
-                bc._release(list(bc._views))
             speech = self.substrate.hippocampus.replay_speech(bc, span_s)
             bc.wake_at(t, span_s)
+            if span_s > 0:
+                bc._sweep()
             self.night.woke(bc.now().mass())
             self._pressure = 0.0
             return {"pressure": p0, "replayed": speech, "speech_replayed": speech}
