@@ -35,14 +35,6 @@ def grain_of(t: float) -> int:
     return int(np.floor(float(t) / GRAIN_S + 1e-6))
 
 
-def _independent(Zc) -> float:
-    """Число независимых кодов в строках `Zc` (m × n): (tr G)² / ‖G‖²_F через матрицу m × m."""
-    torch, _dev = torch_device()
-    G = Zc @ Zc.conj().T
-    tr = torch.diagonal(G).real.sum()
-    return float(tr * tr / (G.abs().pow(2).sum()).clamp_min(1e-30))
-
-
 class Core:
     """Волновые законы среды (`WaveCore`); состояние, записи и чтения — `memory/field.BeliefCore`."""
 
@@ -719,10 +711,11 @@ class Core:
                 self._ax_buf.zero_()
             ax = self._ax_buf
             if m > 0:
-                _u, inv = torch.unique(torch.stack([self.area[:m], self.lvl[:m].round().long()], 1),
-                                       dim=0, return_inverse=True)
+                groups, inv = torch.unique(torch.stack([self.area[:m], self.lvl[:m].round().long()], 1),
+                                           dim=0, return_inverse=True)
                 live = self.live[:m].to(self.x.dtype)
-                N = torch.zeros(int(inv.max()) + 1, dtype=live.dtype, device=live.device).index_add_(0, inv, live).clamp_min(1.0)
+                self._groups = len(groups), inv
+                N = live.new_zeros(len(groups)).index_add_(0, inv, live).clamp_min(1.0)
                 mu = torch.zeros((N.shape[0], self.n), dtype=self.Z.dtype, device=live.device).index_add_(
                     0, inv, self.Z[:m] * live[:, None].to(self.Z.dtype)) / N[:, None]
                 ax[:m] = (mu * stein(self.n / N, mu.abs().pow(2).sum(1).clamp_min(1e-12))[:, None])[inv] * live[:, None]
@@ -765,10 +758,26 @@ class Core:
             out[need] = c
         return out
 
-    def _overlap(self, z):
-        """Взаимное торможение прошедших шумовой порог сборок."""
-        g = ((z.conj() @ z.T).real / self.n).clamp_min(0)
-        return g.fill_diagonal_(0)
+    def _compete(self, z, drive, lam, steps, u=None, feedback=0., limit=1., tol=0.):
+        """Сумма поля без собственного вклада. Противофаза гасит общий отклик до отсечки."""
+        torch, _ = torch_device()
+        u = torch.zeros_like(drive) if u is None else u
+        a = torch.where(u > lam, u.clamp_max(limit), 0.)
+        if len(z) > 1:
+            basis = torch.view_as_real(z).flatten(1)
+            power = basis.square().sum(1)
+        for _ in range(steps):
+            other = 0.
+            if len(z) > 1:
+                wave = a @ basis
+                other = (basis @ wave - a * power).clamp_min(0) / self.n
+            du = .25 * (drive + feedback * a - other - u)
+            u = u + du
+            active = torch.where(u > lam, u.clamp_max(limit), 0.)
+            if tol and torch.maximum(du.abs(), (active - a).abs()).max() < tol:
+                return u, active
+            a = active
+        return u, a
 
     def _settle(self, rows, c, floor_bar: float = 0.0):
         """Подсказка `c` звучит популяции `rows` из покоя до неподвижной точки аттрактора (L3 / surfaced)."""
@@ -783,29 +792,14 @@ class Core:
         rows, Zc, b = rows[on], Zc[on], b[on]
         if rows.numel() == 0:
             return rows, b, b, b
-        G = self._overlap(Zc)
-        ctx_g = self._context(rows)
-        u = torch.zeros_like(b)
-        a = torch.zeros_like(b)
-        tol = self.x_min * GRAIN_S * 0.25
-        # Один волновой запрос MK по начальной подсказке вместо 600 синхронизаций в цикле!
-        ka_base = torch.zeros_like(b)
+        ka_base = 0.
         if self._mk_active:
             y_k = self._bond_read(self._MK_tot, c)
             raw_k = ((self.Z[rows].conj() @ y_k).real / self.n).clamp(min=0.0)
-            ka_base = (ctx_g * raw_k / (1.0 + raw_k)).clamp(max=0.28)
-        bh, Gh = b.double().cpu().numpy(), G.double().cpu().numpy()
-        kh = ka_base.double().cpu().numpy()
-        uh, ah = np.zeros_like(bh), np.zeros_like(bh)
-        for _ in range(int(round(TAU_S / GRAIN_S)) * _M_STEPS):
-            du = 0.25 * ((bh + kh * ah - Gh @ ah) - uh)
-            uh = uh + du
-            a1 = np.where(uh > lam, np.minimum(uh, 1.0), 0.0)
-            if max(np.abs(a1 - ah).max(), np.abs(du).max()) < tol:
-                ah = a1
-                break
-            ah = a1
-        return rows, b, torch.as_tensor(uh, dtype=b.dtype, device=b.device), torch.as_tensor(ah, dtype=b.dtype, device=b.device)
+            ka_base = (self._context(rows) * raw_k / (1.0 + raw_k)).clamp(max=0.28)
+        steps = int(round(TAU_S / GRAIN_S)) * _M_STEPS
+        u, a = self._compete(Zc, b, lam, steps, feedback=ka_base, tol=self.x_min * GRAIN_S * .25)
+        return rows, b, u, a
 
     def _presence(self, H):
         """ПРИСУТСТВИЕ (L2) — разреженное объяснение волны поля `H` сборками (быстрый LCA, 0 синаптических матриц M×M!)."""
@@ -824,7 +818,6 @@ class Core:
             return torch.zeros_like(self.x)
         bc, uc, Zsub = b[cand], u[cand], Zc[cand]
         fl = self.lvl[cand].round()
-        G = self._overlap(Zsub) * (fl[:, None] == fl[None, :])
         ac = torch.where(uc > lam, uc.clamp(max=1.0), torch.zeros_like(uc))
         if self._mk_active and bool((ac > 0.0).any()):
             ctx_g = self._context(cand)
@@ -835,9 +828,13 @@ class Core:
             bc_eff = bc + ka
         else:
             bc_eff = bc
-        for _ in range(_M_STEPS):
-            uc = uc + 0.25 * ((bc_eff - G @ ac) - uc)
-            ac = torch.where(uc > lam, uc.clamp(max=1.0), torch.zeros_like(uc))
+        levels = torch.unique(fl)
+        if len(levels) == 1:
+            uc, ac = self._compete(Zsub, bc_eff, lam, _M_STEPS, uc)
+        else:
+            for level in levels:
+                ix = (fl == level).nonzero().flatten()
+                uc[ix], ac[ix] = self._compete(Zsub[ix], bc_eff[ix], lam, _M_STEPS, uc[ix])
         self.u[:m].mul_(0.75 ** _M_STEPS)
         self.u[cand] = uc
         self.u[:m].mul_(live.to(self.u.dtype))
@@ -850,7 +847,7 @@ class Core:
         1) Порог от нормы `y` пропорционален √(2·ln N) · (‖y‖ / n√2) — экстремум Гумбеля для перекрёстного шума кристалла
            (когда в `y` нет истинного сигнала, все отклики ≤ этого экстремума → 0 ложных срабатываний!).
         2) Когда сигнал есть, порог также не ниже эмпирического разброса приманок `med + g·1.4826·MAD` и `floor_min`.
-        3) Выжившие сверх порога очищаются через LCA по перекрытию G. → (выжившие, веса)."""
+        3) Выжившие сверх порога конкурируют через общее поле. → (выжившие, веса)."""
         torch, dev = torch_device()
         if rows.numel() == 0:
             z = torch.zeros(0, dtype=torch.float32, device=dev)
@@ -873,17 +870,7 @@ class Core:
         rows, Zc, b = rows[on], Zc[on], b[on]
         if rows.numel() <= 1:
             return rows, b
-        z_norm2 = Zc.abs().pow(2).sum(dim=1) / self.n
-        u = torch.zeros_like(b)
-        a = torch.zeros_like(b)
-        for _ in range(40):
-            if bool((a > 0.0).any()):
-                W_exp = (a.to(Zc.dtype)[:, None] * Zc).sum(dim=0)
-                inh = ((Zc.conj() @ W_exp).real / self.n - a * z_norm2).clamp(min=0.0)
-            else:
-                inh = 0.0
-            u = u + 0.25 * ((b - inh) - u)
-            a = torch.where(u > lam, u, torch.zeros_like(u))
+        _, a = self._compete(Zc, b, lam, 40, limit=float("inf"))
         keep = a > 0.0
         return rows[keep], a[keep]
 
@@ -916,17 +903,8 @@ class Core:
         if n_pop < 3:
             return 0.0, bound
         Zc = self.Z[pop] - self._axes()[pop]
-        # Для больших словарей (> 128 сборок) вместо O(m^2 · n) матрицы Грама берём быструю случайную подвыборку
-        # 128 строк и масштабируем эффективную размерность (в 15× быстрее на 32K кристалле при 1000+ сборках!)
-        if n_pop > 128:
-            step = max(1, n_pop // 128)
-            sub = Zc[::step][:128]
-            k = _independent(sub) * (n_pop / float(sub.shape[0]))
-        else:
-            k = _independent(Zc)
-        if k < 2.0:
-            return 0.0, bound
-        g = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(k))))
+        # Верхняя оценка шума по всей популяции без выборки и попарной матрицы.
+        g = max(TWO_SIGMA, float(np.sqrt(2.0 * np.log(n_pop))))
         bound = g / float(np.sqrt(2.0 * self.n))
         b = (Zc.conj() @ c).real / self.n
         med = b.median()
@@ -1055,15 +1033,20 @@ class Core:
                     feed[rows] = focus * (feed[rows].sum() / focus.sum())
         return feed
 
-    def _clamp_wave(self, wave, Zs, Gi, level):
-        """Установить проекцию на совместный вход, оставив ортогональную часть."""
-        overlap = (Zs.conj() @ wave).real / self.n
-        correction = Gi @ (level - overlap)
-        if level == 0.0:  # Противофаза — расхождение, её вход не объясняет.
-            correction = correction.clamp_max(0.0)
-        return wave + Zs.T @ correction.to(self.Z.dtype)
+    def _clamp_wave(self, wave, z, level):
+        """Вход меняет H одним фронтом. При чтении прогноза снимаем слышимое эхо входа."""
+        for _ in range(_M_STEPS if level == 0. else 1):
+            error = level - (z.conj() @ wave).real / self.n
+            if level == 0.:
+                if error.min() >= -self._floor(wave):
+                    break
+                error = error.clamp_max(0.)  # Противофаза не подтверждает ожидание.
+            front = error.to(z.dtype) @ z
+            response = (z.conj() @ front).real / self.n
+            wave = wave + self._gain(error, response) * front
+        return wave
 
-    def _step_grain(self, k: int, ci, Zs, Gi, free, aff, new_alpha, expl, pressure: float):
+    def _step_grain(self, k: int, ci, Zs, free, aff, new_alpha, expl, pressure: float):
         """Один шаг зерна Δ = 30 мс на чистой 10D кристаллической волне (L4–L10, 0 матриц M×M!)."""
         torch, dev = torch_device()
         m = self._m
@@ -1107,7 +1090,7 @@ class Core:
         route = (self.pull[:m] > bar).to(torch.int8) * (1 + (2.0 * through <= J).to(torch.int8))
         H_new = kH + D * g + noise.to(self.H.dtype)
         if ci.numel() > 0:
-            H_new = self._clamp_wave(H_new, Zs, Gi, 1.0)
+            H_new = self._clamp_wave(H_new, Zs, 1.0)
         self.H.copy_(H_new)
         return self._after_grain(k, m, x0, ci, free, new_alpha, expl, moments, rec, route)
 
@@ -1370,11 +1353,8 @@ class Core:
             if ci.numel() > 0:
                 new = torch.as_tensor([self._surprise(int(r)) if int(r) in starts else 0.0 for r in ci.tolist()],
                                       dtype=torch.float32, device=dev) * self._heft(ci)
-                gram = (Zs.conj() @ Zs.T).real / self.n
-                Gi = (torch.where(gram > 0, gram.reciprocal(), 0.0) if ci.numel() == 1
-                      else torch.linalg.pinv(gram, hermitian=True))
             else:
-                new, Gi = torch.zeros(0, device=dev), None
+                new = torch.zeros(0, device=dev)
             aff = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
             body = {}
             for r, k0, k1, s_val in self._aff:
@@ -1401,7 +1381,7 @@ class Core:
                 if k == k_seg:
                     self._forecast = self._together(on, body)
                 if m > 0:
-                    code = self._step_grain(k, ci, Zs, Gi, free, aff, new, expl, pressure)
+                    code = self._step_grain(k, ci, Zs, free, aff, new, expl, pressure)
                     lit.append(code)
                     holds[:m] &= self.x[:m] > 0.0
                 else:
@@ -1411,7 +1391,7 @@ class Core:
             self._k = k_next
             if m > 0:
                 if self._forecast is not None and ci.numel():
-                    self._forecast = self._clamp_wave(self._forecast, Zs, Gi, 0.0)
+                    self._forecast = self._clamp_wave(self._forecast, Zs, 0.0)
                 if self._pending is not None:
                     views = [z for row, _, _, z, dream, _ in on
                              if z is not None and not dream and self._key_at[row].startswith(_AREAS[THING])]

@@ -49,6 +49,31 @@ class PresenceTests(TestCase):
         chosen, *_ = bc._settle(rows, bc._cue(bc.Z[:80].sum(0)))
         self.assertGreater(int((chosen < 80).sum()), 64)
 
+    def test_opposite_fronts_cancel_before_competition(self):
+        import torch
+        bc = self.bc
+        z = bc._z(self.phases[0])
+        basis = torch.stack([z, z, -z])
+        a = z.real.new_tensor([.5, .4, .4])
+        u, _ = bc._compete(basis, a, bc.x_min, 1, a)
+        # У первой сборки чужое поле в сумме равно нулю.
+        self.assertAlmostEqual(float(u[0]), .5, places=6)
+
+    def test_input_relaxes_without_inverting_a_singular_mixture(self):
+        import torch
+        bc = self.bc
+        z = torch.stack([bc._z(p) for p in self.phases])
+        quiet = z[0]*0
+        torch.testing.assert_close(bc._clamp_wave(quiet, torch.stack([z[0], -z[0]]), 1.), quiet)
+        torch.testing.assert_close(bc._clamp_wave(quiet, z[[0, 0]], 1.), z[0])
+        wave, error = quiet, 1.
+        for _ in range(5):
+            wave = bc._clamp_wave(wave, z, 1.)
+            left = float(((z.conj() @ wave).real / bc.n - 1).square().mean())
+            self.assertLess(left, error)
+            error = left
+        self.assertLess(error, bc.x_min**2)
+
     def test_self_echo_cannot_secure_a_new_view(self):
         for i in (0, 1):
             bc = BeliefCore(512, k_bonds=16)

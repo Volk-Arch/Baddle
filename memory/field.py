@@ -363,13 +363,14 @@ class BeliefCore(Core):
         return self.live[:m] & ((self.area[:m] == WORD) | (self.area[:m] == CHUNK))
 
     def _heft(self, rows):
-        torch, _dev = torch_device()
-        m = self._m
-        pop = (self.live[:m] & (self.span[:m] > 0)).to(self.span.dtype)
-        same = ((self.area[None, :m] == self.area[rows][:, None])
-                & (self.lvl[None, :m] == self.lvl[rows][:, None])).to(self.span.dtype) * pop[None, :]
-        mean = (same @ self.span[:m]) / same.sum(1).clamp_min(1.0)
-        return torch.where(mean > 0, self.span[rows] / mean.clamp_min(1e-12), torch.ones_like(mean))
+        self._axes()
+        size, ix = self._groups
+        span = self.span[:self._m]
+        pop = (self.live[:self._m] & (span > 0)).to(span.dtype)
+        count = span.new_zeros(size).index_add_(0, ix, pop)
+        totals = span.new_zeros(size).index_add_(0, ix, span * pop)
+        mean = (totals / count.clamp_min(1.))[ix[rows]]
+        return (span[rows] / mean.clamp_min(1e-12)).where(mean > 0, 1.)
 
     def _inside(self, area: int):
         """У ещё держащегося входа вес мысли — лишь остаток предсказания сверх мира."""
