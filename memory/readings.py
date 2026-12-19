@@ -203,7 +203,6 @@ class Now:
         # Две проекции на сборку. Поправка на число проб по хвосту нормального шума.
         scale = float(np.sqrt(TWO_SIGMA**2 + 2*np.log(2*m))) / (bc.n * np.sqrt(2.))
         score = (bc.Z[:m] @ seen.conj()).real / bc.n
-        mental = (bc.Z[:m] @ inner.conj()).real / bc.n
         # Соседний фрагмент может звучать похоже. Для слов нужен также временной отклик MC.
         if members is None:
             members = self.members(key)
@@ -242,8 +241,16 @@ class Now:
             reverse[r] = match
             background[r] = torch.hypot(noise, spread.norm() * back_scale)
         hits = separate(reverse, reverse > 0, background)
-        outer = {bc._key_at[i]: a for i, a in zip(hits.tolist(), (reverse[hits] / power).tolist())}
-        other = separate(mental, pop & ~phrase, inner.norm().clamp_min(bc.n**.5) * scale)
+        weights = reverse[hits] / power
+        outer = {bc._key_at[i]: a for i, a in zip(hits.tolist(), weights.tolist())}
+        # Даже чисто внешняя запись возвращает ток при обратном чтении.
+        # Вычитаем эхо узнанных образов, сохраняя шум исходного отклика.
+        noise = inner.norm() * scale
+        if hits.numel():
+            visible = weights.to(q.dtype) @ bc.Z[hits]
+            inner -= bc._scatter_bonds((q * visible.conj())[:, None] * u[bc._lat.nbr]) / bc._lat.k
+        mental = (bc.Z[:m] @ inner.conj()).real / bc.n
+        other = separate(mental, pop & ~phrase, noise)
         return outer, {bc._key_at[i]: a for i, a in zip(other.tolist(), mental[other].tolist())}
 
     def enclosing(self, key):

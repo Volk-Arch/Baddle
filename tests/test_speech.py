@@ -148,6 +148,23 @@ class SpeechTests(TestCase):
         bc._MK_tot.zero_()
         self.assertEqual(bc.now().provenance(key), ({}, {}))
 
+    def test_reverse_echo_of_an_observation_is_not_an_inferred_view(self):
+        bc = self.bc
+        for key in ("chunk:0", "вещь:вид", "вещь:эхо", "вещь:мысль"):
+            bc._alloc(key, self.rng.uniform(0, 2*np.pi, bc.n))
+        address = bc._row_phase(0)
+        bc._bond_write(bc._MK_tot, address, bc.Z[1])
+        bc._mk_active = True
+        # Контрольный детектор точно совпадает с обратным эхом внешней записи.
+        bc.Z[2] = bc._bond_read_back(bc._MK_tot, address).sgn()
+        outer, inner = bc.now().provenance("chunk:0", [])
+        self.assertEqual(set(outer), {"вещь:вид"})
+        self.assertFalse(inner)
+        bc._MK_tot.add_(address[:, None] * (.22 * bc.Z[3])[bc._lat.nbr].conj())
+        outer, inner = bc.now().provenance("chunk:0", [])
+        self.assertEqual(set(outer), {"вещь:вид"})
+        self.assertEqual(set(inner), {"вещь:мысль"})
+
     def test_same_words_recover_the_scene_matching_the_current_view(self):
         bc = BeliefCore(2048, k_bonds=32)
         hc = Hippocampus()

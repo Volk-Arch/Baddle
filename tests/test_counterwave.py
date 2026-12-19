@@ -72,13 +72,13 @@ class CounterwaveTests(TestCase):
         b = bc._alloc("слово:b", self.ph[1])
         bc.set_goal("слово:b")
         self.assertEqual(float(bc._wave_feed(bc.x.new_tensor([1., 0.]), 2).sum()), 0.)
-        bc._together([(b, 0, 1, None, True, None)], {}, 1)
+        bc._together([(b, 0, 1, None, True, None)], {})
         self.assertIsNotNone(bc.H_goal)
         bc._release([b])
         self.assertEqual(bc._alloc("слово:c", self.ph[2]), b)
-        bc._together([(b, 0, 1, None, False, None)], {}, 1)
+        bc._together([(b, 0, 1, None, False, None)], {})
         self.assertIsNotNone(bc.H_goal)
-        bc._together([(a, 0, 1, self.z[1], False, None)], {}, 1)
+        bc._together([(a, 0, 1, self.z[1], False, None)], {})
         self.assertIsNone(bc.H_goal)
 
     def test_feed_cancels_self_echo_before_sharing_current(self):

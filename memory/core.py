@@ -99,8 +99,10 @@ class Core:
 
     def _bond_read(self, M_layer, src_wave):
         """Чтение волны-отклика из кристаллических связей `M_layer (n, k)` по подсказке `src_wave (n,)`."""
-        u = self._lat.hop(src_wave)
-        return (M_layer * u[self._lat.nbr]).sum(dim=1) / float(self._lat.k)
+        return self._read_hop(M_layer, self._lat.hop(src_wave))
+
+    def _read_hop(self, bonds, u):
+        return (bonds * u[self._lat.nbr]).sum(dim=1) / self._lat.k
 
     def _bond_read_back(self, M_layer, dst_wave):
         """Обратное чтение причин из направленного слоя `M_layer (n, k)` без хранения `M^T`!
@@ -1067,7 +1069,7 @@ class Core:
             correction = correction.clamp_max(0.0)
         return wave + Zs.T @ correction.to(self.Z.dtype)
 
-    def _step_grain(self, k: int, ci, Zs, Gi, free, aff, new_alpha, is_first: bool, expl, pressure: float):
+    def _step_grain(self, k: int, ci, Zs, Gi, free, aff, new_alpha, expl, pressure: float):
         """Один шаг зерна Δ = 30 мс на чистой 10D кристаллической волне (L4–L10, 0 матриц M×M!)."""
         torch, dev = torch_device()
         m = self._m
@@ -1087,15 +1089,8 @@ class Core:
         homeo = torch.where(self.f[:m] > 0, fm / (fm + self.f[:m]).clamp_min(1e-12), torch.ones(m, device=dev))
         gate = free[:m] * (1.0 - x0) * (1.0 - self.dep[:m]) * homeo * awake / (1.0 + float(pressure))
         o = (self.Z[:m] @ self.H.conj()).real / self.n
-        # При активном внешнем вводе (ci.numel() > 0) и отсутствии зажиганий не дёргаем 2-й _wave_feed,
-        # а при чтении длинной речи обновляем feed_all на каждом 2-м зерне (кэш на 60 мс ≪ τ=1.5 с → ×2 ускорение на 32K!)
-        if self._feed_cache is None or self._feed_cache.shape[0] != m or (k % 2 == 0) or is_first:
-            feed_all = self._wave_feed(out, m)
-            self._feed_cache = feed_all
-        else:
-            feed_all = self._feed_cache
+        feed_all = self._wave_feed(out, m)
         feed_ign = self._wave_feed(out * self.ign[:m], m) if (ci.numel() == 0 and bool((self.ign[:m] > 0.0).any())) else torch.zeros(m, device=dev)
-        # Внутренняя речь меняется каждый такт, независимо от кэша подачи ME + MA.
         if self.H_play is not None:
             feed_all = feed_all + echo.play(self, free, keep)
         J = (feed_all + J0 * (aff[:m] - o.clamp(min=0.0) / self.x_min).clamp(min=0.0)) * gate
@@ -1120,10 +1115,10 @@ class Core:
         if ci.numel() > 0:
             H_new = self._clamp_wave(H_new, Zs, Gi, 1.0)
         self.H.copy_(H_new)
-        return self._after_grain(k, m, x0, ci, free, new_alpha, is_first, expl, moments, rec, route)
+        return self._after_grain(k, m, x0, ci, free, new_alpha, expl, moments, rec, route)
 
 
-    def _after_grain(self, k: int, m: int, x0, ci, free, new_alpha, is_first: bool, expl, moments: float, rec: float, route):
+    def _after_grain(self, k: int, m: int, x0, ci, free, new_alpha, expl, moments: float, rec: float, route):
         """L2 присутствие, L6 ресурс, L7 следы, L8 запись в кристалл ME/MA/MK, L10 зажигание."""
         torch, dev = torch_device()
         geo = self._geo
@@ -1164,12 +1159,12 @@ class Core:
 
         # L8: запись порядка «раньше» (ME[0]) и со-удержания (MA[0]) прямо в связи кристалла
         alpha = torch.zeros(m, dtype=torch.float32, device=dev)
-        if is_first and ci.numel() > 0:
+        if ci.numel() > 0:
             alpha[ci] = new_alpha * (1.0 - u0[ci].clamp(0.0, 1.0))
         ev = (alpha > 0.0).to(x.dtype)
         sounding = (1.0 - free[:m]) * geo.live
         # Само событие оставляет след в MK. В MA остаётся совместный опыт.
-        has_onset = is_first and ci.numel() > 0 and bool((alpha > 0.0).any())
+        has_onset = ci.numel() > 0 and bool((alpha > 0.0).any())
         if has_onset:
             a_idx = (alpha > 0.0).nonzero().flatten()
             self._mk_active = True
@@ -1224,7 +1219,7 @@ class Core:
             out[r] = (mask, lead, e, familiar)
         return out
 
-    def _instar(self, on, xs, seen: dict, start) -> None:
+    def _instar(self, on, seen: dict) -> None:
         torch, _dev = torch_device()
         ended = False
         for r, k0, k1, zin, dream, _stream in on:
@@ -1233,8 +1228,8 @@ class Core:
                 continue
             area = int(self.area[r])
             if area == THING and not dream:
-                trace = None if start == k0 else self._views.get(r)
-                self._views[r] = timewaves.observe(trace, zin, self._lat.omega, (self._k - start) * GRAIN_S)
+                trace = None if self._k == k0 + 1 else self._views.get(r)
+                self._views[r] = timewaves.observe(trace, zin, self._lat.omega, GRAIN_S)
             rows = [r]
             if area != WORD:
                 _, lead, e, familiar = seen[r]
@@ -1244,9 +1239,9 @@ class Core:
                     if lead not in self._spectral:
                         rows.append(lead)
                         if dream or (area != THING and not familiar):
-                            self.tag[lead].mul_(xs[lead] <= 0)
+                            self.tag[lead].mul_(self.x[lead] <= 0)
             self._changed.update(rows)
-            w = xs[rows] * (GRAIN_S / TAU_S)
+            w = self.x[rows] * (GRAIN_S / TAU_S)
             self.lex[rows] += w[:, None] * zin
             self.wt[rows] += w
         # Только затронутые входами строки. Интервалы разных органов могут пересекаться.
@@ -1278,7 +1273,7 @@ class Core:
             turn = v[self._lat.nbr] * z[:, None] - u[self._lat.nbr] * old[:, None]
             self._deposit(self.ME[0], self._ME_tot, turn * (a * b * GRAIN_S / TAU_S))
 
-    def _together(self, on, body, grains):
+    def _together(self, on, body):
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
         held = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
@@ -1295,7 +1290,8 @@ class Core:
         total = sum(a * z for z, a in waves)
         strength = sum(a for _, a in waves)
         # Все входы видят одни и те же H и MA до прихода фронта.
-        prior = [self._bond_read(self._MA_tot, z) for z, _ in waves]
+        sources = [self._lat.hop(z) for z, _ in waves]
+        prior = [self._read_hop(self._MA_tot, u) for u in sources]
         predictions = [a * self._residual(z, y) for (z, a), y in zip(waves, prior)]
         if self._incident:
             # Все фронты зерна видят одну MA. От непрерывного входа остаётся одна волна ожидания.
@@ -1317,22 +1313,24 @@ class Core:
         forecast = prediction * (released.sqrt() / total.norm().clamp_min(1e-12))
         # Все встречные токи зерна видят одну подвижность быстрого слоя.
         delta = None
-        for (z, a), y in zip(waves, prior):
+        for (z, a), y, u in zip(waves, prior, sources):
             rest = strength - a
             if not external or rest <= 0:
                 continue
-            step = -np.expm1(-grains * GRAIN_S * a * rest / (strength * TAU_S))
+            step = -np.expm1(-GRAIN_S * a * rest / (strength * TAU_S))
             error = (total - a * z) / rest - y
-            current = self._lat.hop(z)[self._lat.nbr].conj() * (error * step)[:, None]
+            current = u[self._lat.nbr].conj() * (error * step)[:, None]
             delta = current if delta is None else delta + current
         if delta is not None:
             self._deposit(self.MA[0], self._MA_tot, delta)
             # Восстанавливает ли остальной вход эту сборку сверх собственного эха и фона?
             for row, z in held.items():
+                if not self.tag[row]:
+                    continue
                 rest = self._cue(total - z)
                 reply = self._bond_read(self._MA_tot, rest)
                 support = (z.conj() @ self._residual(rest, reply)).real / self.n
-                self.tag[row].mul_(support <= self._floor(reply))
+                self.tag[row] = support <= self._floor(reply)
         return forecast
 
     # ── жизнь зёрнами ──
@@ -1351,7 +1349,8 @@ class Core:
             aging = (self._k // AGE_GRAINS + 1) * AGE_GRAINS
             k_next = min([b for b in world | {aging} if self._k < b < k_to], default=k_to)
             on = [s for s in self._src if s[1] <= self._k < s[2]]
-            if self._incident:
+            # Все входы меняют общие связи за одно зерно. Пакетируем только тишину.
+            if on or self._incident or any(s[1] <= self._k < s[2] for s in self._aff):
                 k_next = self._k + 1
             free = self.live.float()
             inputs = set()
@@ -1393,24 +1392,22 @@ class Core:
             expl = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
             for mask_r, _lead, _e, _familiar in seen.values():
                 expl[:m] = torch.maximum(expl[:m], mask_r.to(expl.dtype))
-            xs = torch.zeros(m, dtype=torch.float32, device=dev)
             k_seg, lit = self._k, []
             for s_ev in self._src:
                 if s_ev[2] == k_seg:
                     holds[s_ev[0]] = True
-            if self._pending is not None:
-                keep = float(np.exp(-(k_next - k_seg) * GRAIN_S / TAU_S))
-                self._pending.mul_(keep)
-                if self._absorbed is not None:
-                    self._absorbed.mul_(keep)
-            if self._incident:
-                self._forecast = self._together(on, body, 1)
-            else:
+            if not self._incident:
                 self._front = None
-            for k in range(self._k, k_next):
+            for k in range(k_seg, k_next):
+                if self._pending is not None:
+                    keep = float(np.exp(-GRAIN_S / TAU_S))
+                    self._pending.mul_(keep)
+                    if self._absorbed is not None:
+                        self._absorbed.mul_(keep)
+                if k == k_seg:
+                    self._forecast = self._together(on, body)
                 if m > 0:
-                    code = self._step_grain(k, ci, Zs, Gi, free, aff, new, k == k_seg, expl, pressure)
-                    xs.add_(self.x[:m])
+                    code = self._step_grain(k, ci, Zs, Gi, free, aff, new, expl, pressure)
                     lit.append(code)
                     holds[:m] &= self.x[:m] > 0.0
                 else:
@@ -1419,8 +1416,6 @@ class Core:
                     lit.append(torch.zeros(0, dtype=torch.int8, device=dev))
             self._k = k_next
             if m > 0:
-                if not self._incident:
-                    self._forecast = self._together(on, body, k_next - k_seg)
                 if self._forecast is not None and ci.numel():
                     self._forecast = self._clamp_wave(self._forecast, Zs, Gi, 0.0)
                 if self._pending is not None:
@@ -1435,11 +1430,11 @@ class Core:
                         reply = V.T @ overlap.to(V.dtype)
                         cancelled = self._gain(rest, reply) * reply
                         self._absorbed = cancelled if self._absorbed is None else self._absorbed + cancelled
-                self._instar(on, xs, seen, k_seg)
+                self._instar(on, seen)
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
                         for i, row in enumerate(codes)]
-            echo.observe(self, on, body, k_next - k_seg, xs, free)
+            echo.observe(self, on, body, free)
             self._incident.clear()
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]

@@ -59,7 +59,7 @@ class BeliefCore(Core):
         self.episodes: list[ViewEpisode] = []
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
         self._ax_buf, self._zc_buf = None, None
-        self._feed_cache = self._forecast = self._pending = self._absorbed = None
+        self._forecast = self._pending = self._absorbed = None
         self._front = None
         self._rp_cache: dict = {}
         self.Z = None
@@ -299,7 +299,7 @@ class BeliefCore(Core):
         self._restructure()
 
     def _restructure(self) -> None:
-        self._stale, self._ax, self._Zc, self._feed_cache = True, None, None, None
+        self._stale, self._ax, self._Zc = True, None, None
 
     def _recruit(self, kind: str, phases) -> str:
         key = f"{kind}#{self._born}"

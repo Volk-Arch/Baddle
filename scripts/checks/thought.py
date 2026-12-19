@@ -479,7 +479,15 @@ def _core_benches(rng) -> list:
         b4.live_to(30.0)
         mine = set(sent) | {k for k in b4._key_at if k and k.startswith("chunk:")}
         if seeded:
-            b4.H.copy_(1e-2 * b4.Z[sorted(b4._row[k] for k in mine)].sum(0))   # волна кольца ниже слышимости
+            # Согласованные части складываются. Ограничиваем норму всей волны.
+            seed = b4.Z[sorted(b4._row[k] for k in mine)].sum(0)
+            b4.H.copy_(b4._cue(seed) * b4.x_min)
+            def peak(wave):
+                return float(((b4._Zc @ wave.conj()).real / b4.n - b4.f[:b4._m]).max())
+            weak = peak(b4.H)
+            bars.append(Bar("среда D посев ниже порога",
+                            f"пик {weak:.5f} · порог {b4.x_min:.5f} · прежние 0.01 на часть {peak(.01*seed):.5f}",
+                            "пик < порога", weak < b4.x_min))
         else:
             b4.H.mul_(0.0)
         held = []

@@ -190,6 +190,28 @@ class StreamTests(TestCase):
             self.fail("Конус не закончился")
         torch.testing.assert_close(total, lat.order(wave))
 
+    def test_same_world_in_one_call_and_irregular_calls(self):
+        from memory.field import WORD
+        torch, _ = torch_device()
+        view, sound, name, feel = np.random.default_rng(503).uniform(0, 2*np.pi, (4, 512))
+
+        def live(cuts):
+            bc = BeliefCore(512, k_bonds=16)
+            bc.input(THING, view, 0, 10*GRAIN_S)
+            bc.input(WORD, name, 0, 8*GRAIN_S)
+            bc.feel("тело:0", feel, 2*GRAIN_S, 9*GRAIN_S, 6.)
+            bc._bond_write_both(bc.MA[0], bc._MA_tot, bc._z(sound), bc._z(view))
+            bc.incident(bc._z(sound), 1.)
+            events = [event for t in cuts for event in bc.live_to(t*GRAIN_S)]
+            return bc, events
+
+        whole, events = live([39])
+        for cuts in (range(1, 40), [1, 5, 7, 13, 30, 39]):
+            split, other = live(cuts)
+            self.assertEqual(other, events)
+            for attr in ("H", "x", "Z", "lex", "trace", "_pending", "_absorbed", "ME", "MA", "MK"):
+                torch.testing.assert_close(getattr(split, attr), getattr(whole, attr), atol=0, rtol=0, msg=attr)
+
     def test_packets_prefix_and_silence(self):
         torch, _ = torch_device()
         for rate in (16000, 22050, 44100):

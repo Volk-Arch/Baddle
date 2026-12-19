@@ -34,8 +34,8 @@ def onset(bc, stream, row, floor=1, start=None):
     bc.tag[row] = 0
 
 
-def observe(bc, on, body, grains, xs, free):
-    """Два встречных тока за один интервал фразы. Внешний вход и достроенное полем."""
+def observe(bc, on, body, free):
+    """Два встречных тока за одно зерно фразы. Внешний вход и достроенное полем."""
     from memory.core import _AREAS, PLACE, THING, WORD
     streams = {s for _, _, s in bc._incident if s is not None}
     streams.update(s for r, _, _, z, _, s in on if z is not None and bc._key_at[r].startswith(_AREAS[WORD]))
@@ -53,7 +53,7 @@ def observe(bc, on, body, grains, xs, free):
             senses.append(z)
     # Прогноз до записи встречи, после вычитания предъявленного. Учитываем лишь ожившие сборки.
     if bc._forecast is not None:
-        activity = xs * free[:bc._m]
+        activity = bc.x[:bc._m] * free[:bc._m]
         if body:
             activity[list(body)] = 0  # афферентный вход тела идёт отдельно от зажатых строк
         rows = activity.nonzero().flatten()
@@ -61,15 +61,15 @@ def observe(bc, on, body, grains, xs, free):
             torch, _ = torch_device()
             # Как в L2, общий фон популяции не свидетельствует о конкретной мысли.
             z = bc.Z[rows] - bc._axes()[rows]
-            w = torch.minimum(xs[rows] / grains, bc._projection(bc._forecast, z))
+            w = torch.minimum(bc.x[rows], bc._projection(bc._forecast, z))
             inside.append(w.to(z.dtype) @ z)
     for stream in streams:
         span, outer, inner = bc._scene.get(stream, (0, None, None))
         if senses:
-            outer = sum(senses) * grains + (0 if outer is None else outer)
+            outer = sum(senses) + (0 if outer is None else outer)
         if inside:
-            inner = sum(inside) * grains + (0 if inner is None else inner)
-        bc._scene[stream] = span + grains, outer, inner
+            inner = sum(inside) + (0 if inner is None else inner)
+        bc._scene[stream] = span + 1, outer, inner
 
 
 def close(bc, stream, floor):
