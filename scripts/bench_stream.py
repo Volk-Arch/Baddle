@@ -104,6 +104,169 @@ def contact_sites(n, width=1):
     return distances.argsort(axis=1)[:, :width].copy()
 
 
+# Порядок строк docs/brain-map.ru.md. Соседство для размещения, направления опущены.
+PORTS = ("thalamus", "visual", "auditory", "somatic", "vestibular", "smell/taste",
+         "insula/ACC", "hypothalamus", "amygdala", "medial-temporal", "control",
+         "default", "language", "basal", "cerebellum", "motor/stem")
+NEAR = ((1, 2, 3, 4, 5, 10, 13, 14, 15), (8, 9, 10, 12), (8, 9, 12), (10, 14, 15),
+        (14, 15), (6, 8), (7, 8, 10), (8, 15), (9, 15), (10, 11), (11, 12, 13, 15),
+        (), (15,), (15,), (15,), ())
+
+
+def atlas(lat, spacing, width=1, *, anchor=0):
+    """Вписать схему в граф U. Держим расстояния только от уже занятых центров."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from memory.crystal import cut
+    m = len(PORTS)
+    if width < 1 or width * m > lat.n or spacing <= 0:
+        raise ValueError("Контакты должны помещаться в кристалл, шаг положителен")
+    links = np.zeros((m, m))
+    for i, row in enumerate(NEAR):
+        links[i, list(row)] = 1
+    target = spacing * dijkstra(links, directed=False, unweighted=True)
+    i, j = np.nonzero(lat.weights.cpu().numpy())
+    graph = csr_matrix((np.ones(len(i)), (i, lat.neighbors.cpu().numpy()[i, j])), shape=(lat.n, lat.n))
+    points = cut(lat.n)[0]
+    used = np.zeros(lat.n, bool)
+    sites = np.empty((m, width), dtype=int)
+    dist = np.zeros((m, lat.n))
+    placed = []
+    for _ in PORTS:
+        # Сначала узел с наибольшим числом уже размещённых соседей.
+        degree = (links + links.T)[:, placed].sum(1)
+        degree[placed] = -1
+        p = degree.argmax()
+        error = ((dist[placed] - target[placed, p, None])**2).sum(0)
+        error[used] = np.inf
+        center = error.argmin() if placed else anchor
+        if not np.isfinite(error[center]):
+            raise ValueError("Недостаточно доступных узлов в связной компоненте")
+        sites[p, 0] = center
+        used[center] = True
+        dist[p] = dijkstra(graph, indices=center, unweighted=True)
+        placed.append(p)
+    for p, center in enumerate(sites[:, 0]):
+        r = np.linalg.norm(points - points[center], axis=1)
+        r[used] = np.inf
+        sites[p, 1:] = r.argsort(kind="stable")[:width-1]
+        used[sites[p]] = True
+    return sites, dist[:, sites[:, 0]]
+
+
+def ring(lat, sites, ticks=100, area=None):
+    """По одному единичному импульсу на центр. Строка — источник, столбец — приёмник."""
+    torch, dev = torch_device()
+    centers = torch.as_tensor(sites[:, 0], device=dev)
+    h = torch.zeros((len(sites), lat.n), dtype=torch.complex64, device=dev)
+    h[torch.arange(len(sites), device=dev), centers] = 1
+    received = 0
+    for _ in range(ticks):
+        h = lat.step(h, area=area)
+        received = received + h[:, centers].abs().square()
+    amplitude = h.abs()
+    return (received / ticks).cpu().numpy(), (amplitude @ amplitude.T).cpu().numpy()
+
+
+def order_probe(lat, sites, seeds, *, pause=0, random_phase=False):
+    """После каждого порядка импульсов гасим поле и прозваниваем только оставшуюся геометрию."""
+    from memory.crystal import Resonator
+    scores = []
+    for seed in seeds:
+        rng = np.random.default_rng(seed)
+        seq = rng.permutation(len(sites))
+        medium = Resonator(lat, sites)
+        pulse = medium.field.new_zeros(sites.shape)
+        for i in seq:
+            pulse[i, 0] = complex(np.exp(2j*np.pi*rng.random())) if random_phase else 1
+            medium.step(pulse)
+            pulse[i, 0] = 0
+        for _ in range(pause):
+            medium.step()
+        power, _ = ring(lat, sites, area=medium.area)
+        p = power[np.ix_(seq, seq)]
+        np.fill_diagonal(p, 0)
+        scores.append([*((p.diagonal(-k) > p.diagonal(k)).mean() for k in (1, 2, 8)),
+                       (p[1:].argmax(1) == np.arange(len(p)-1)).mean()])
+    return np.mean(scores, axis=0)
+
+
+def replay_pairs(lat, sites, signals, pause=32):
+    """Одни входы, два сочетания. После сброса поля для чтения остаётся только геометрия."""
+    from memory.crystal import Resonator
+    torch, dev = torch_device()
+    x = signals[..., :sites.shape[1]]
+    x = x / x.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
+    if len(x) % 2:
+        raise ValueError("Для попарной перестановки нужно чётное число эпизодов")
+    same = torch.arange(len(x), device=dev)
+    swap = same ^ 1
+    view, sound, body = x.unbind(2)
+    contacts = torch.as_tensor(sites, device=dev)
+
+    def read(p, cues, area=None):
+        # Во всех четырёх историях одни и те же пробы с H=0.
+        h = x.new_zeros(len(x), lat.n)
+        out = []
+        for t in range(x.shape[1] + pause):
+            h = lat.step(h, area=area)
+            if t < x.shape[1]:
+                h[:, contacts[p]] += cues[:, t]
+            out.append(h[:, contacts[2]])
+        return torch.stack(out, 1).flatten(1)
+
+    def live(eyes, ears):
+        medium = Resonator(lat, sites)
+        drive = x.new_zeros((len(x), x.shape[1], *sites.shape))
+        drive[:, :, 1], drive[:, :, 2], drive[:, :, 4] = view[eyes], sound[ears], body
+        for episode in drive:
+            for frame in episode:
+                medium.step(frame)
+            for _ in range(pause):
+                medium.step()
+        return read(1, view, medium.area)
+
+    audio = read(2, sound)
+    # Смешанная разность устраняет сдвиги, зависящие только от одного потока.
+    delta = ((live(same, same) - live(same, swap)) - (live(swap, same) - live(swap, swap))) / 2
+    match = (delta * (audio - audio[swap]).conj()).real.sum(1)
+    return float(delta.norm()/len(x)**.5), int((match > 0).sum())
+
+
+def scan_atlas(folder, trials):
+    from memory.crystal import cut, lattice
+    lat = lattice(2048, 32)
+    seeds = range(32, 32 + trials)
+    points = cut(lat.n)[0]
+    local = np.linalg.norm(points - points[0], axis=1).argsort(kind="stable")[:len(PORTS), None]
+    print(f"Nearest sites without map | predecessor strongest: "
+          f"{order_probe(lat, local, seeds)[-1]:.1%}", flush=True)
+    signals = None
+    if all((folder / path).is_file() for stem, image in FILES for path in (image, stem + ".wav")):
+        signals = contact_signals(BeliefCore(n_units=lat.n, k_bonds=32), folder)
+    else:
+        print("No local image/WAV set. Running impulse tests only.")
+    for gap in (.5, 1., 1.5, 2.):
+        sites, d = atlas(lat, gap, 8)
+        power, overlap = ring(lat, sites)
+        pairs = np.triu_indices(len(PORTS), 1)
+        print(f"spacing {gap:g} | mean hops {d[pairs].mean():.2f} | "
+              f"median transfer {np.median(power[pairs]):.3g} | "
+              f"median overlap {np.median(overlap[pairs]):.1%}", flush=True)
+        one, two, eight, best = order_probe(lat, sites, seeds)
+        print(f"  backward > forward at lags 1/2/8: {one:.1%}/{two:.1%}/{eight:.1%} | "
+              f"predecessor strongest of 15: {best:.1%}", flush=True)
+        if signals is not None:
+            rms, hits = replay_pairs(lat, sites, signals)
+            print(f"  joint effect {rms:.3g} | audio preference {hits}/{len(signals)}", flush=True)
+        if gap == 1.:
+            np.fill_diagonal(power, 0)
+            for i, name in enumerate(PORTS):
+                j = power[:, i].argmax()
+                print(f"  {name:16} <- {PORTS[j]:16} hops {d[i,j]:.0f}  "
+                      f"power {power[j,i]:.3g}  share {power[j,i]/power[:, i].sum():.1%}")
+
+
 def contact_flow(lat, signals, sites, silence):
     """Шаг U для всех входов. Ось источника оставлена для измерения вкладов по линейности."""
     torch, _ = torch_device()
@@ -389,8 +552,14 @@ def main():
     parser.add_argument("--folder", type=Path, default=ROOT / "scratchpad")
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--gaze", action="store_true")
+    parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
+                        help="16 контактов кристалла, N порядков импульсов на каждое расстояние")
     args = parser.parse_args()
     host_threads()
+    if args.atlas is not None:
+        if args.atlas < 1:
+            parser.error("Нужен хотя бы один порядок импульсов")
+        return scan_atlas(args.folder, args.atlas)
     if args.gaze:
         return gaze(args.folder, args.download)
     torch, _ = torch_device()

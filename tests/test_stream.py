@@ -345,6 +345,63 @@ class StreamTests(TestCase):
         torch.testing.assert_close(count, area[i].long())
         torch.testing.assert_close(gain, sparks[i].long())
 
+    def test_contact_order_changes_reciprocity_without_adding_energy(self):
+        from memory.crystal import Resonator
+        from scripts.bench_stream import atlas, ring
+        lat = self.bc._lat
+        sites, _ = atlas(lat, .5, 2)
+        medium = Resonator(lat, sites)
+        self.assertEqual(len(np.unique(sites)), sites.size)
+        pulse = medium.field.new_zeros(sites.shape)
+        pulse[0, 0] = 1
+        self.assertTrue(medium.step(pulse).equal(pulse))
+        self.assertFalse(medium.area.any())
+        for frame in range(1, len(sites)):
+            pulse.zero_()
+            pulse[frame, 0] = 1
+            medium.step(pulse)
+        self.assertFalse(medium.area[lat.weights == 0].any())
+        frozen = medium.area.clone()
+        h = medium.field
+        medium.step(write=False)
+        self.assertTrue(medium.area.equal(frozen))
+        self.assertAlmostEqual(float(h.norm()), float(medium.field.norm()), places=5)
+        recovered = lat.step(medium.field, backward=True, area=frozen)
+        self.assertLess(float((recovered - h).norm()), 1e-5)
+        medium.field.zero_()
+        self.assertFalse(medium.step().any())
+        power, _ = ring(lat, sites, 20, frozen)
+        reverse, _ = ring(lat, sites, 20, -frozen)
+        bare, _ = ring(lat, sites, 20)
+        np.testing.assert_allclose(power, reverse.T, atol=1e-6)
+        np.testing.assert_allclose(bare, bare.T, atol=1e-6)
+        self.assertGreater(np.max(abs(power - power.T)), 1e-5)
+        self.assertFalse(Resonator(lat, sites).area.any())
+
+    def test_atlas_spacing_and_independent_stream_control(self):
+        from scripts.bench_stream import atlas, order_probe, ring, replay_pairs
+        lat = self.bc._lat
+        near, a = atlas(lat, .5, 2)
+        far, b = atlas(lat, 2., 2)
+        self.assertLess(a.mean(), b.mean())
+        p, overlap = ring(lat, near, 20)
+        q, separate = ring(lat, far, 20)
+        pairs = np.triu_indices(len(near), 1)
+        self.assertGreater(np.median(p[pairs]), np.median(q[pairs]))
+        self.assertGreater(np.median(overlap[pairs]), np.median(separate[pairs]))
+        # При одинаковых видах перестановка видов ничего не меняет.
+        signals = self.bc.H.new_ones((2, 3, 3, 2))
+        signals[1, :, 1] = 1j
+        self.assertEqual(replay_pairs(lat, near, signals, pause=3), (0., 0))
+        signals[1, :, 0] = -1
+        self.assertGreater(replay_pairs(lat, near, signals, pause=3)[0], 0)
+        # Порядок имён не меняет физику прозвонки.
+        perm = np.random.default_rng(42).permutation(len(near))
+        swapped, _ = ring(lat, near[perm], 20)
+        np.testing.assert_allclose(swapped, p[np.ix_(perm, perm)], atol=1e-6)
+        rates = order_probe(lat, near, [32], pause=3, random_phase=True)
+        self.assertTrue(((0 <= rates) & (rates <= 1)).all())
+
     def test_contact_spreads_before_a_local_trace_can_form(self):
         from scripts.bench_stream import contact_flow, contact_sites, field_turn
         torch, dev = torch_device()

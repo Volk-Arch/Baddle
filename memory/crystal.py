@@ -462,8 +462,8 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     cf = [complex(jv(0, th))] + [2.0 * ((-1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
     cb = [c.conjugate() for c in cf]
 
-    def _spmv(x):
-        return (x[..., h_idx_t] * h_val_t).sum(dim=-1)
+    def _spmv(x, weights=h_val_t):
+        return (x[..., h_idx_t] * weights).sum(dim=-1)
 
     def velocity(x):
         """Касательная к свободной волне в текущем поле, без шага во времени."""
@@ -473,14 +473,14 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         """Норма начальной скорости единичного импульса в каждом узле."""
         return abs(omega) * torch.linalg.vector_norm(h_val_t, dim=-1)
 
-    def propagate(x, backward: bool):
+    def propagate(x, backward: bool, weights=h_val_t):
         cs = cb if backward else cf
         t0 = x
         out = cs[0] * t0
-        t1 = _spmv(x)
+        t1 = _spmv(x, weights)
         out = out + cs[1] * t1
         for m in range(2, order + 1):
-            t2 = 2.0 * _spmv(t1) - t0
+            t2 = 2.0 * _spmv(t1, weights) - t0
             out = out + cs[m] * t2
             t0, t1 = t1, t2
         return out
@@ -504,7 +504,10 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         io.wave.copy_(x)
         return replay(io).clone()
 
-    def step(x, backward: bool = False):
+    def step(x, backward: bool = False, *, area=None):
+        if area is not None:
+            # A_ji = −A_ij. Сопряжённые фазы сохраняют эрмитовость и модуль рёбер.
+            return propagate(x, backward, h_val_t * (1 + 1j * area) * (1 + area.square()).rsqrt())
         return cached(propagate, x, backward)
 
     def order_response(wave, adjoint=False, *, rate=0.0):
@@ -522,5 +525,33 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
         n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, reverse=reverse, step=step, gather=gather, hop=hop, past=past, future=future, front=front, order=order_response,
-        velocity=velocity, local_rate=local_rate, delays=delays, arrive=arrive, ticks=ticks, layers=cone)
+        neighbors=h_idx_t, weights=h_val_t, velocity=velocity, local_rate=local_rate,
+        delays=delays, arrive=arrive, ticks=ticks, layers=cone)
     return hit
+
+
+class Resonator:
+    """Одно поле. Контактам можно одновременно передавать и снимать комплексные амплитуды."""
+
+    def __init__(self, lat, sites):
+        from house.device import torch_device
+        torch, _ = torch_device()
+        self.lat = lat
+        self.sites = torch.as_tensor(sites, device=lat.weights.device, dtype=torch.long)
+        self.field = lat.weights.new_zeros(lat.n, dtype=torch.complex64)
+        self.area = torch.zeros_like(lat.weights)
+
+    def step(self, drive=None, *, write=True):
+        """Такт по прежней геометрии. Поворот поля меняет только следующий такт."""
+        old = self.field
+        h = self.lat.step(old, area=self.area)
+        if drive is not None:
+            if drive.shape != self.sites.shape:
+                raise ValueError("Одна амплитуда на каждую точку контакта")
+            h.index_add_(0, self.sites.flatten(), drive.flatten())
+        if write:
+            j = self.lat.neighbors
+            turn = (h[:, None] * old[j].conj() - old[:, None] * h[j].conj()).real
+            self.area.add_(turn.masked_fill(self.lat.weights == 0, 0))
+        self.field = h
+        return h[self.sites]
