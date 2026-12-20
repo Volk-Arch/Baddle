@@ -192,6 +192,103 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_recurring_order_equals_explicit_past_and_retarded_inverse(self):
+        from scripts.bench_stream import arrival_order, order_predictions
+        rng = np.random.default_rng(208)
+        # Две несравнимые ветви и их общий приёмник. Есть совпадения и повторы.
+        src, dst = np.array([0, 0, 1, 2]), np.array([1, 2, 3, 3])
+        times = rng.integers(-2, 3, (6, 4))[rng.integers(0, 6, 31)]
+        stars, signs = arrival_order(times, src, dst)
+        actual = np.stack(list(order_predictions(stars, signs)))[:, -1]
+        # Явно строим множества всех повторённых отрезков по каждому месту.
+        past, histories = set(), []
+        g = np.zeros((len(times), len(times)))
+        for t in range(len(times)):
+            intervals = {(v, tuple(map(tuple, signs[s:t+1, dst == v])))
+                         for v in set(dst) for s in range(t+1)}
+            h = intervals & past
+            for s, old in enumerate(histories):
+                if old:
+                    g[t, s] = len(h & old) / len(old)
+            histories.append(h)
+            past.update(intervals)
+        y = np.roll(signs, -1, axis=0)
+        y[-1] = 0
+        residual = np.linalg.solve(np.eye(len(times)) + g, y)
+        np.testing.assert_allclose(actual, y-residual, atol=1e-12)
+        self.assertGreater(np.linalg.norm(actual), 1.)
+
+    def test_order_ignores_clock_scale_and_future_outcomes(self):
+        from scripts.bench_stream import arrival_order, order_predictions
+        src, dst = np.array([0, 1]), np.array([2, 2])
+        t = np.tile([[0, 1, 0], [2, 0, 1], [1, 0, 2]], (6, 1))
+        stars, signs = arrival_order(t, src, dst)
+        shifted, same = arrival_order(t**3 + 10*np.arange(len(t))[:, None], src, dst)
+        np.testing.assert_array_equal(stars, shifted)
+        np.testing.assert_array_equal(signs, same)
+        a = np.stack(list(order_predictions(stars, signs, freeze=9)))
+        other = signs.copy()
+        other[9:] *= -1
+        b = np.stack(list(order_predictions(stars, other, freeze=9)))
+        np.testing.assert_array_equal(a, b)
+        # Одинаковая история по всем часам предсказывает только последний вход.
+        blind = np.stack(list(order_predictions(np.zeros_like(stars), signs)))
+        np.testing.assert_allclose(blind[2:, -1], signs[2:])
+
+    def test_next_wave_matches_explicit_histories_and_minimum_correction(self):
+        from scripts.bench_stream import next_wave
+        torch, dev = torch_device()
+        lat = BeliefCore(512, k_bonds=16)._lat
+        rng = np.random.default_rng(683)
+        frames = torch.as_tensor(np.exp(1j*rng.normal(size=(10, 2, lat.n))),
+                                 dtype=torch.complex64, device=dev)
+        frames[5, 0] = 0
+        result = torch.stack(list(next_wave(lat, frames, depth=3)))
+        # Независимая проверка одной истории. Составляем ключ сразу по трём
+        # кадрам и суммируем отклики всех прошлых поправок, без матрицы весов.
+        for b in range(2):
+            z = frames[:, b]
+            u = lat.hop(z)
+            keys, updates = [], []
+            for t, current in enumerate(u):
+                zero = torch.zeros_like(current)
+                pair = current*u[t-1].conj() if t else zero
+                triple = pair*u[t-2] if t >= 2 else zero
+                key = torch.stack([current, pair, triple], 1)[lat.nbr].flatten(1)
+                expected, mean = zero, zero
+                for i, (past, error) in enumerate(zip(keys, updates)):
+                    energy = past.abs().square().sum(1)
+                    weight = (past.conj()*key).sum(1) / energy.masked_fill(energy == 0, 1)
+                    expected = expected + weight*error
+                    mean = mean + (t-i)/t * weight*error
+                torch.testing.assert_close(result[t, b, -2], expected)
+                torch.testing.assert_close(result[t, b, -1], mean)
+                keys.append(key)
+                if t+1 < len(z):
+                    updates.append(z[t+1]-expected)
+
+    def test_unseen_outcomes_are_invisible_and_depth_limits_the_key(self):
+        from scripts.bench_stream import next_scores, next_wave, next_world, order_scores
+        torch, dev = torch_device()
+        lat = BeliefCore(512, k_bonds=16)._lat
+        rng = np.random.default_rng(202)
+        x = torch.as_tensor(np.exp(1j*rng.uniform(0, 2*np.pi, (30, lat.n))),
+                            dtype=torch.complex64, device=dev)
+        world = next_world(x[:8], x[8:16, None], 402, 'novel', x[16:], count=12)
+        seq, targets, labels = world
+        other = seq.clone()
+        other[12:, -1] = x[0]
+        scores = next_scores(lat, [world, (other, targets, labels)], freeze=12)
+        np.testing.assert_allclose(scores[0, :, :, :2], scores[1, :, :, :2], atol=1e-6)
+        np.testing.assert_array_equal(order_scores(lat.layers, world, freeze=12),
+                                      order_scores(lat.layers, (other, targets, labels), freeze=12))
+        frames = x[:, None].repeat(1, 2, 1)
+        frames[20, 1] = x[0]
+        out = torch.stack(list(next_wave(lat, frames, depth=4, freeze=20)))
+        torch.testing.assert_close(out[:20, 0], out[:20, 1])
+        self.assertGreater(float((out[23, 0, -2] - out[23, 1, -2]).norm()), 0.)
+        torch.testing.assert_close(out[24:, 0], out[24:, 1])
+
     def test_history_delay_matches_two_finite_lossless_turns(self):
         from body.anatomy import Anatomy
         from memory.crystal import CrystalBody

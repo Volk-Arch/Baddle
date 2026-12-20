@@ -628,6 +628,256 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
               f"| nearest audio {int((labels[direct] == expected).sum())}/{len(novel)}", flush=True)
 
 
+def next_wave(lat, frames, *, depth=4, freeze=None):
+    """Поток [независимые опыты, узлы]. После каждого входа отдаём прогноз следующего.
+    Два контроля, каждый порядок отдельно, все порядки вместе, средняя память.
+    """
+    torch, _ = torch_device()
+    if depth < 1:
+        raise ValueError("Нужен хотя бы текущий фронт")
+    for t, wave in enumerate(frames):
+        if not t:
+            batch, n = wave.shape
+            history = wave.new_zeros(batch, depth, n)
+            separate = wave.new_zeros(batch, depth+2, n, lat.k)
+            joint = torch.zeros_like(separate[:, 2:])
+            mean = torch.zeros_like(joint)
+            last = torch.zeros_like(wave)
+        elif freeze is None or t < freeze:
+            # Минимальная поправка вдоль прошлого прихода. Событие t меняет
+            # прогноз t+1, а прогноз самого t уже вышел на предыдущем шаге.
+            power = key.abs().square().sum(-1, keepdim=True)
+            error = wave[:, None] - controls
+            separate += key.conj() * error[..., None] / power.masked_fill(power == 0, 1)
+            total = power[:, 2:].sum(1, keepdim=True)
+            joint += key[:, 2:].conj() * (wave-full)[:, None, :, None] / total.masked_fill(total == 0, 1)
+            mean += (joint-mean) / t
+
+        front = lat.hop(wave)
+        add, together = history[:, 0] + front, lat.hop(last + wave)
+        # Более длинная история получается встречей с предыдущей, без списка событий.
+        history = torch.cat([front[:, None], front[:, None] * history[:, :-1].conj()], 1)
+        key = torch.cat([add[:, None], together[:, None], history], 1)[..., lat.nbr]
+        last = wave.clone()
+        controls = (separate * key).sum(-1)
+        full = (joint * key[:, 2:]).sum((1, 3))
+        average = (mean * key[:, 2:]).sum((1, 3))
+        yield torch.cat([controls, full[:, None], average[:, None]], 1)
+
+
+def next_world(views, sounds, seed, kind, novel=None, count=96):
+    """Мир знает границы сцен и два возможных исхода. Прогноз получает только волны."""
+    torch, _ = torch_device()
+    rng = np.random.default_rng(seed)
+    i, j = rng.integers(0, 2, (2, count))
+    v = views[rng.permutation(len(views))]
+    s = sounds[rng.permutation(len(sounds))]
+    first, sound = v[i], s[j]
+    middle = [sound.sum(1).sgn()]
+    answer = i ^ j
+    if kind == 'sound':
+        answer = j
+    elif kind == 'view':
+        answer = i
+    elif kind == 'repeat':
+        middle, answer = [first], i
+    elif kind == 'order':
+        a = rng.integers(0, 3, count)
+        first, middle, answer = v[a], [v[(a+2*i-1) % 3]], i
+    elif kind == 'random':
+        answer = rng.integers(0, 2, count)
+    elif kind == 'noise':
+        answer ^= rng.random(count) < .125
+    elif kind == 'change':
+        answer ^= np.arange(count) >= count//2
+    elif kind.startswith('gap'):
+        middle = [v[4].expand_as(first)] * int(kind[3:]) + middle
+    elif kind == 'stream':
+        middle = list(sound.unbind(1))
+    elif kind in ('familiar', 'novel'):
+        # После обучения каждая запись звучит по разу в каждом контексте.
+        # Между пробами нет ни записи связей, ни предъявления правильного исхода.
+        code = sounds.sum(1).sgn()
+        train = code[j + 2*rng.integers(len(code)//2, size=count)]
+        test = code if kind == 'familiar' else novel
+        context = np.repeat([0, 1], len(test))
+        answer = np.r_[answer, context ^ (np.arange(len(context)) % 2)]
+        first = torch.cat([first, v[context]])
+        middle = [torch.cat([train, test, test])]
+    elif kind != 'pair':
+        raise ValueError(kind)
+    answer ^= seed % 2
+    targets = v[-2:]
+    stream = torch.stack([first, *middle, targets[answer]], 1)
+    return stream, targets, torch.as_tensor(answer, device=v.device)
+
+
+def next_scores(lat, worlds, *, depth=4, freeze=None, hide=True):
+    torch, _ = torch_device()
+    stream, targets, answer = [torch.stack(items) for items in zip(*worlds)]
+    stride = stream.shape[2]
+    actual = stream[:, :, -1].clone()
+    if freeze is not None and hide:
+        stream[:, freeze:, -1] = 0
+    frames = stream.flatten(1, 2).unbind(1)
+    forecasts = next_wave(lat, frames, depth=depth, freeze=None if freeze is None else freeze*stride)
+    forecast = torch.stack([p for i, p in enumerate(forecasts) if i % stride == stride-2], 1)
+    # Только при оценке переводим волну в координату на отрезке двух исходов.
+    delta = targets[:, 1] - targets[:, 0]
+    dist = delta.abs().square().sum(1)[:, None, None]
+    prob = ((forecast-targets[:, None, None, 0])*delta[:, None, None].conj()).real.sum(-1)/dist
+    prob = prob.clamp(0, 1)
+    truth = answer[:, :, None]
+    hit = ((prob > .5) == truth).float()
+    hit[prob == .5] = .5
+    mse = (forecast-actual[:, :, None]).abs().square().mean(-1)
+    return torch.stack([hit, (prob-truth).square(), mse], -1).cpu().numpy()
+
+
+def arrival_order(times, src, dst):
+    """У каждого приёмника сравниваем приходы с местным. Равенство — третий исход."""
+    turns = np.sign(times[:, src] - times[:, dst]).astype(np.int8)
+    # Упаковываем без потерь. В дальнейшем нужна лишь проверка равенства
+    # двух порядков на тех же самых входящих рёбрах.
+    stars = []
+    for end in np.unique(dst):
+        row = np.ascontiguousarray(turns[:, dst == end])
+        stars.append(row.view(f'S{row.shape[1]}').ravel())
+    return np.column_stack(stars), turns
+
+
+def order_predictions(stars, signals, freeze=None):
+    """Прогноз после события t. Три выбора истории — один срез, все хвосты, уже встреченные."""
+    steps, places = stars.shape
+    limit = steps if freeze is None else freeze
+    if not places or len(signals) != steps or not 1 <= limit <= steps:
+        raise ValueError('Нужна общая непустая история приходов и исходов')
+    shared = np.zeros((limit, places), np.int32)
+    seen = np.zeros_like(shared)
+    sizes = np.zeros(limit)
+    errors = np.zeros((limit, 3, signals.shape[1]))
+    prediction = np.zeros(errors.shape[1:])
+    for t in range(steps):
+        if 0 < t < limit:
+            errors[t-1] = signals[t] - prediction
+        n = min(t, limit-1)
+        if n:
+            same = stars[:n] == stars[t]
+            shared[1:n] = shared[:n-1] + 1
+            shared[0] = 1
+            shared[:n] *= same
+            if t < limit:
+                seen[t] = shared[:n].max(0)
+                sizes[t] = seen[t].sum()
+            # Если хвост встречался до s и совпал в t, он уже встречался до t.
+            # Для пересечения достаточно ограничить длину со стороны s.
+            overlap = np.minimum(shared[:n], seen[:n]).sum(1)
+            response = np.stack([same.mean(1), shared[:n].mean(1)/np.arange(1, n+1),
+                                 overlap/np.maximum(1, sizes[:n])], 1)
+            prediction = np.einsum('sk,skd->kd', response, errors[:n])
+        yield prediction
+
+
+def order_scores(cone, world, *, freeze=None, jitter=0., seed=0):
+    src, dst, sites = [x.cpu().numpy() for x in (cone.src, cone.dst, cone.site)]
+    # Допущение на границе. Чем больше вещественная компонента, тем раньше приход.
+    # Совпавшие проекции получают среднее, так же как в _Cone.step.
+    def encode(x, reference=False):
+        pooled = np.zeros((cone.size, len(x)), dtype=float)
+        np.add.at(pooled, sites, x.real.T)
+        times = -pooled.T / np.bincount(sites)
+        if jitter and not reference:
+            times += jitter * np.random.default_rng(seed).standard_normal(times.shape) * np.any(x, axis=1)[:, None]
+        return arrival_order(times, src, dst)
+
+    return _score_order(world, encode, freeze)
+
+
+def _score_order(world, encode, freeze):
+    seq, targets, truth = [x.cpu().numpy() for x in world]
+    _, stride, width = seq.shape
+    frames = seq.reshape(-1, width).copy()
+    limit = None if freeze is None else freeze*stride
+    if limit is not None:
+        frames[limit+stride-1::stride] = 0
+    gen = order_predictions(*encode(frames), freeze=limit)
+    pred = np.stack([p for t, p in enumerate(gen) if t % stride == stride-2])
+    _, alternatives = encode(targets, True)
+    a, b = alternatives.astype(float)
+    dist = np.sum((b-a)**2)
+    prob = np.clip((pred-a) @ (b-a) / dist, 0, 1) if dist else np.full(pred.shape[:2], .5)
+    hit = np.where(prob == .5, .5, (prob > .5) == truth[:, None])
+    mse = ((pred-alternatives[truth, None])**2).mean(-1)
+    return np.stack([hit, (prob-truth[:, None])**2, mse], -1)
+
+
+def peak_orders(folder, seeds):
+    """Вместо кодов 10D только отношение строгого прошлого на пиках полос уха."""
+    from scipy.spatial.distance import cdist
+    from body.anatomy import Anatomy
+    from hearing.stream import Cochlea
+    from house.laws import BODY_HZ
+    from memory.crystal import CrystalBody
+    torch, _ = torch_device()
+    body = CrystalBody(5)
+    xyz = body.xyz[Anatomy(body).inputs['ear']]
+    peaks = []
+    for stem in [name for name, _ in FILES] + CHECK:
+        sr, x = wavfile.read(folder / (stem+'.wav'))
+        peaks.append([np.argmax(abs(w))*BODY_HZ/sr for w in Cochlea(sr).bands(x / 32768.)])
+    t = np.asarray(peaks)
+    past = t[:, :, None] - t[:, None, :] > cdist(xyz, xyz)
+    bank = torch.as_tensor(past.reshape(len(t), -1), dtype=torch.float32)
+
+    def encode(x, _reference=False):
+        rows = np.ascontiguousarray(x, dtype=np.int8)
+        return rows.view(f'S{len(xyz)}'), rows
+
+    n = len(FILES)
+    for kind in ('pair', 'order', 'gap3', 'random', 'familiar', 'novel'):
+        freeze = 48 if kind in ('familiar', 'novel') else None
+        worlds = (next_world(bank[n:2*n], bank[:n, None], s, kind, bank[2*n:], freeze or 96) for s in seeds)
+        stats = np.stack([_score_order(w, encode, freeze)[48:] for w in worlds]).mean((0, 1))
+        print('peaks', kind, ' '.join(f'{p:.3f}/{b:.3f}/{e:.3f}' for p, b, e in stats), flush=True)
+
+
+def next_check(folder, seeds):
+    torch, _ = torch_device()
+    core = BeliefCore(512, k_bonds=16)
+    data = contact_signals(core, folder)
+    views, sounds = data[:, 0, 0], data[:, :, 1]
+    novel = torch.stack([torch.stack([z for _, _, z in sound_frames(core, folder / (stem+'.wav'))]).sum(0).sgn()
+                         for stem in CHECK])
+    nearest = (novel @ sounds.sum(1).sgn().mH).real.argmax(1).cpu().numpy()
+    print('nearest sound', (nearest % 2 == np.arange(len(novel)) % 2).sum(), '/', len(novel))
+    print('accuracy/Brier/wave MSE | add together current phase chain3 chain4 joint average')
+    kinds = ('sound', 'view', 'pair', 'order', 'repeat', 'gap1', 'gap2', 'gap3',
+             'noise', 'random', 'change', 'familiar', 'novel')
+    cases = [(k, 4) for k in kinds] + [('stream', d) for d in (4, 16, 17, 24, 32)]
+    for name, depth in cases + [('frozen', 32), ('hidden', 32)]:
+        kind = 'stream' if name in ('frozen', 'hidden') else name
+        freeze = 48 if name in ('familiar', 'novel', 'frozen', 'hidden') else None
+        rows, ordinal = [], []
+        for start in range(0, len(seeds), 8):
+            count = 48 if kind in ('familiar', 'novel') else 96
+            worlds = [next_world(views, sounds, s, kind, novel, count) for s in seeds[start:start+8]]
+            rows.append(next_scores(core._lat, worlds, depth=depth, freeze=freeze, hide=name != 'frozen'))
+            if depth == 4 or name == 'hidden':
+                ordinal.extend(order_scores(core._lat.layers, w, freeze=freeze) for w in worlds)
+        scores = np.concatenate(rows)[:, 48:]
+        stats = scores.mean((0, 1))
+        if depth != 4:
+            stats = stats[-2:]
+        print(name, depth, ' '.join(f'{p:.3f}/{b:.3f}/{e:.3f}' for p, b, e in stats), flush=True)
+        if ordinal:
+            stats = np.stack(ordinal)[:, 48:].mean((0, 1))
+            print('  order | now all recurring', ' '.join(f'{p:.3f}/{b:.3f}/{e:.3f}' for p, b, e in stats),
+                  flush=True)
+        if kind == 'novel':
+            print('joint by recording', scores[:, :, -2, 0].reshape(-1, len(novel)).mean(0).round(3))
+    peak_orders(folder, seeds)
+
+
 def history_response(ear, eye, *, start=0, interval=110, lag=0, pause=350, duration=125):
     """Две перестановки, две пробы и пять производных на одном порядке 3+1.
     Строки результата — всё тело с выходами и только выходы. Столбцы —
@@ -1521,6 +1771,8 @@ def main():
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--next", nargs="+", type=int, metavar="SEED",
+                       help="Прогноз следующей волны по истории на локальных связях WaveCore")
     study.add_argument("--history", nargs="+", type=int, metavar="SEED",
                        help="Перестановка пар уха и глаза и чувствительность переноса к истории")
     study.add_argument("--mirror", nargs="+", type=int, metavar="SEED",
@@ -1531,6 +1783,8 @@ def main():
                        help="Пропущенный центр и связь вида со звуком на разных проекциях порядка")
     args = parser.parse_args()
     host_threads()
+    if args.next:
+        return next_check(args.folder, args.next)
     if args.history:
         return history_check(args.folder, args.history)
     if args.order:
