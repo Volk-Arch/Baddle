@@ -628,6 +628,45 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
               f"| nearest audio {int((labels[direct] == expected).sum())}/{len(novel)}", flush=True)
 
 
+def body_atlas(extent=4, start=0, duration=64, pulse=(1.,)):
+    """Независимые пробы из покоя. Внутренних меток и обратной подачи нет."""
+    from body import wire
+    from memory.crystal import CrystalBody
+    if not (np.isfinite(start) and start >= 0 and np.isfinite(duration) and duration > 0):
+        raise ValueError("Нужны конечные начало и длительность наблюдения")
+    body = CrystalBody(extent)
+    p = wire(body)
+    inputs = [p.ear, p.eye, p.skin, p.balance, p.heart]
+    outputs = [p.voice, p.motor, p.gaze]
+    edges = np.array([(i, j) for i, legs in enumerate(body._incoming) for _, j, _, _ in legs if i < j])
+    n = len(body.xyz)
+    incoming, outgoing = np.zeros((len(inputs), n)), np.zeros((len(outputs), n))
+    pulse, end = tuple(pulse), start + duration
+    for site in range(n):
+        body = CrystalBody(extent)
+        for k, sink in enumerate(outputs):
+            def collect(t, wave, row=k, col=site):
+                outgoing[row, col] += abs(wave)**2
+            body.outlet(sink, collect)
+        while body._head[0] < start:
+            next(body)
+        body.connect(site, pulse)
+        last = np.full(n, start, dtype=float)
+        # Изнутри считаем уход через выходы, от органов — ещё и интеграл
+        # местной мощности по неравным промежуткам между событиями.
+        row = incoming[inputs.index(site)] if site in inputs else None
+        while body._head[0] < end:
+            t, i = body._head
+            if row is not None:
+                row[i] += (t - last[i]) * abs(body.read(i))**2
+                last[i] = t
+            next(body)
+        if row is not None:
+            row += (end - last) * abs(body.read())**2
+    return SimpleNamespace(xyz=body.xyz, edges=edges, inputs=inputs, outputs=outputs,
+                           incoming=incoming, outgoing=outgoing)
+
+
 def regions(lat, sites, energy):
     """Только наблюдение. Каждая точка вне контактов поднимается к локальному максимуму."""
     power = energy.sum(0).copy()

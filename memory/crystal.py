@@ -112,6 +112,7 @@ class CrystalBody:
         self.xyz.setflags(write=False)
         self._field = np.zeros(len(p), complex)
         self._sources = {}
+        self._outlets = {}
         self._events = self._order(radius, (star[:, 1:] ** 2).sum(1))
         self._head = next(self._events)
         self._incoming = [[] for _ in p]
@@ -142,6 +143,17 @@ class CrystalBody:
             raise IndexError(site)
         self._sources[site] = iter(samples)
 
+    def outlet(self, site, receive):
+        """Внешний канал без встречной волны. Приёмник получает (t, амплитуду)."""
+        if not isinstance(site, (int, np.integer)) or not 0 <= site < len(self.xyz):
+            raise IndexError(site)
+        if receive is None:
+            self._outlets.pop(site, None)
+        elif callable(receive):
+            self._outlets[site] = receive
+        else:
+            raise TypeError("Нужен приёмник (t, амплитуда) или None")
+
     def read(self, sites=slice(None)):
         """Снимок местного поля без продвижения истории."""
         return self._field[sites].copy()
@@ -171,10 +183,13 @@ class CrystalBody:
         arrived = [leg for leg in self._incoming[i] if leg[0] < t]
         self._incoming[i] = [leg for leg in self._incoming[i] if leg[0] >= t]
         # Местное продолжение и пришедшие волны равноправны. Отражение о среднее.
-        twice = 2 * (local + sum(leg[3] for leg in arrived)) / (1 + len(arrived))
+        receive = self._outlets.get(i)
+        twice = 2 * (local + sum(leg[3] for leg in arrived)) / (1 + len(arrived) + (receive is not None))
         self._field[i] = twice - local
         for _, j, length, wave in arrived:
             self._incoming[j].append((t + length, i, length, twice - wave))
+        if receive is not None:
+            receive(t, twice)
         return t, i, self._field[i]
 
 

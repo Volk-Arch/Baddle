@@ -9,6 +9,40 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_body_atlas_preserves_mirror_symmetry_without_routing(self):
+        from scripts.bench_stream import body_atlas
+        a = body_atlas(extent=2, duration=16)
+        np.testing.assert_allclose(a.incoming[0].sum(), a.incoming[1].sum())
+        np.testing.assert_allclose(a.outgoing[:, a.inputs[:3]],
+                                   a.outgoing[:, a.inputs[:3]].T, atol=1e-13)
+        self.assertTrue((a.outgoing.sum(1) > 0).all())
+        self.assertLessEqual(a.outgoing.sum(0).max(), 1 + 1e-12)
+
+    def test_external_channel_carries_away_exactly_the_missing_energy(self):
+        from itertools import islice
+        from body import wire
+        from memory.crystal import CrystalBody
+
+        body = CrystalBody()
+        received = [[], [], []]
+
+        def sink(index):
+            return lambda t, value: received[index].append((t, value))
+
+        p = wire(body, ear=[1j], voice=sink(0), motor=sink(1), gaze=sink(2))
+        for _ in islice(body.listen(p.ear, p.voice), 64):
+            pass
+        for channel in received:
+            self.assertTrue(any(value != 0 for _, value in channel))
+            self.assertTrue(all(a[0] < b[0] for a, b in zip(channel, channel[1:])))
+        emitted = sum(abs(value)**2 for channel in received for _, value in channel)
+        moving = sum(abs(w)**2 for legs in body._incoming for *_, w in legs)
+        self.assertAlmostEqual(emitted + moving + np.sum(abs(body.read())**2), 1)
+        body.outlet(p.voice, None)
+        count = len(received[0])
+        next(body.listen(p.ear, p.voice))
+        self.assertEqual(len(received[0]), count)
+
     def test_work_at_one_contact_accounts_for_the_whole_body(self):
         from itertools import islice
         from body import wire

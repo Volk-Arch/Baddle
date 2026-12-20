@@ -3,7 +3,8 @@
 from types import SimpleNamespace
 
 
-def wire(crystal, *, ear=None, eye=None, skin=None, balance=None, heart=None):
+def wire(crystal, *, ear=None, eye=None, skin=None, balance=None, heart=None,
+         voice=None, motor=None, gaze=None):
     """Один контакт на сигнал. Имена органов остаются снаружи кристалла."""
     r = abs(crystal.xyz).max()
     site = crystal.contact
@@ -16,4 +17,7 @@ def wire(crystal, *, ear=None, eye=None, skin=None, balance=None, heart=None):
                       (ports.balance, balance), (ports.heart, heart)):
         if signal is not None:
             crystal.connect(i, signal)
+    for i, receive in ((ports.voice, voice), (ports.motor, motor), (ports.gaze, gaze)):
+        if receive is not None:
+            crystal.outlet(i, receive)
     return ports
