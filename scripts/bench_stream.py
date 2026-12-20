@@ -314,13 +314,18 @@ def phases(frames):
         yield frame.sgn()
 
 
+def quadrants(z):
+    """Положение каждой квадратуры относительно покоя."""
+    return z.real.sign() + 1j * z.imag.sign()
+
+
 def changes(frames):
     """Контроль из прежнего опыта. Знаки приращений двух квадратур."""
     previous = 0
     for frame in frames:
         delta = frame - previous
         previous = frame
-        yield delta.real.sign() + 1j * delta.imag.sign()
+        yield quadrants(delta)
 
 
 class OrderEcho:
@@ -358,9 +363,10 @@ class OrderEcho:
             self.w.zero_()
             self.depth = 0
 
-    def walk(self, h, reverse=False):
+    def walk(self, h, reverse=False, transfer=None):
         i, j = (self.j, self.i) if reverse else (self.i, self.j)
-        return h.new_zeros(h.shape).index_add_(-1, j, h.index_select(-1, i) * self.w)
+        w = self.w if transfer is None else transfer
+        return h.new_zeros(h.shape).index_add_(-1, j, h.index_select(-1, i) * (w.conj() if reverse else w))
 
     def fields(self, frames):
         h = None
@@ -375,24 +381,57 @@ class OrderEcho:
             yield old, h
 
     def record(self, frames):
-        """Ток совместных отклонений от среднего на двух концах ребра."""
+        """В открытом ходе читается только ток."""
+        return self.overlap(self.fields(frames)).imag.contiguous()
+
+    def overlap(self, pairs):
+        """Перекрытие разностей по всем парам тактов a < b. Мнимая часть даёт ток."""
         torch, _ = torch_device()
         mean = 0
         ticks = 0
-        for ticks, (old, h) in enumerate(self.fields(frames), 1):
+        for ticks, (old, h) in enumerate(pairs, 1):
             if ticks == 1:
                 energy = self.w.new_zeros(2, *h.shape)
-                flux = self.w.new_zeros(len(h), len(self.i))
-            # Ковариация за один проход (Уэлфорд). У всех рёбер общие часы.
+                overlap = h.new_zeros(len(h), len(self.i))
+            # Сумма Δy·conj(Δx) по парам равна T × сумме центрированных произведений.
+            # Множитель T сокращается. Считаем за один проход, без списка пар.
             delta = torch.stack((old, h)) - mean
             mean = mean + delta / ticks
             weight = (ticks - 1) / ticks
             energy += weight * delta.abs().square()
-            flux += weight * (delta[1, :, self.j] * delta[0, :, self.i].conj()).imag
+            overlap += weight * delta[1, :, self.j] * delta[0, :, self.i].conj()
         if not ticks:
             raise ValueError("Нужен хотя бы один кадр входа")
         scale = (energy[0, :, self.i] * energy[1, :, self.j]).sqrt()
-        return flux / scale.masked_fill(scale == 0, 1)
+        return overlap / scale.masked_fill(scale == 0, 1)
+
+    def circulate(self, frames, overlap=None):
+        """Внешняя волна входит на отправлении. После её прекращения ход обратим."""
+        # P и Q вкладывают отправления и приходы в пространство (ребро, пара тактов).
+        # B = Q†P. Вместо двух отражений полного поля достаточно его проекций u, v.
+        transfer = None if overlap is None else self.w * overlap
+        u = v = None
+        for frame in frames:
+            if frame is not None:
+                x = frame.new_zeros(*frame.shape[:-2], self.size)
+                x.index_add_(-1, self.ports.flatten(), frame.flatten(-2))
+                y = self.walk(x, transfer=transfer)
+                u, v = (x, y) if u is None else (u + x, v + y)
+            if u is None:
+                continue
+            yield u, v
+            u = 2 * self.walk(v, reverse=True, transfer=transfer) - u
+            v = 2 * self.walk(u, transfer=transfer) - v
+
+    def closed(self, overlap, probe):
+        """Один импульс. Пробу видим на контактах после каждого полного оборота."""
+        from itertools import chain, repeat
+        # Общие пробы либо свой набор проб у каждой истории, как в echo.
+        probe = probe.expand(len(overlap), *probe.shape[-3:])
+        turns = self.circulate(chain((probe,), repeat(None)), overlap[:, None])
+        next(turns)  # В момент подачи оборота ещё не было.
+        for u, _ in turns:
+            yield u[..., self.ports]
 
     def read(self, trace, frames):
         """G† iJ G. Ответ за t готов к t + depth + 1, без разворота записи."""
@@ -694,13 +733,15 @@ def surround_check(core, folder, seeds):
                 train = triplets[:, show].repeat_interleave(round(.18/GRAIN_S), 1)
                 trace = channel.record(channel.finite(train))
 
-                def hits(a, b, memory):
-                    probe = torch.stack((a, torch.zeros_like(a), b), 2)
-                    reply = channel.echo(memory, probe.unsqueeze(2))[:, :, 0, 1]
-                    scores = (reply @ center.conj().T).real
+                def wins(scores):
                     target = scores.gather(2, ids[..., None]).squeeze(2)
                     other = scores.scatter(2, ids[..., None], -torch.inf).amax(2)
                     return int((target > other).sum())
+
+                def hits(a, b, memory):
+                    probe = torch.stack((a, torch.zeros_like(a), b), 2)
+                    reply = channel.echo(memory, probe.unsqueeze(2))[:, :, 0, 1]
+                    return wins((reply @ center.conj().T).real)
 
                 found = [hits(z[left], z[right], trace) for z in eye]
                 a, b = eye[1, left], eye[1, right]
@@ -708,6 +749,27 @@ def surround_check(core, folder, seeds):
                 print(f"surround {seed} {dim}+1 ×{width} | 0/.15/.4 {found} of {ids.numel()} "
                       f"| merged {hits(both, both, trace)} other {hits(a, b, trace.roll(1, 0))}",
                       flush=True)
+
+                def returns(memory, cue, targets):
+                    # Измеритель суммирует энергию во всех оборотах, без выбора пика.
+                    field = channel.closed(memory, cue)
+                    counts = []
+                    for _ in range(2):
+                        power = 0
+                        for _ in range(32):
+                            power = power + (next(field)[:, :, 1] @ targets.conj().T).abs().square()
+                        counts.append(wins(power))
+                    return counts
+
+                cue = torch.stack((a, torch.zeros_like(a), b), 2)
+                overlap = channel.overlap(channel.circulate(train.unbind(1)))
+                rest = channel.overlap(channel.circulate(quadrants(train).unbind(1)))
+                delta = channel.overlap(channel.circulate(changes(train.unbind(1))))
+                signs, templates = quadrants(cue), quadrants(center)
+                print(f"  closed 1–32/33–64 | phase {returns(overlap, cue, center)} "
+                      f"sign {returns(rest, signs, templates)} delta {returns(delta, signs, templates)} "
+                      f"other {returns(overlap.roll(1, 0), cue, center)} "
+                      f"bare {returns(torch.ones_like(overlap), cue, center)}", flush=True)
 
 
 def order_check(core, x, seeds):

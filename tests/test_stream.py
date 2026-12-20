@@ -17,16 +17,70 @@ class OrderTests(TestCase):
         departure = torch.cat((frames.new_zeros(1), frames[:-1, 0]))
         arrival = frames[:, 1]
         x, y = departure - departure.mean(), arrival - arrival.mean()
-        expected = (x.conj() * y).imag.sum() / (x.norm() * y.norm())
-        self.assertGreater(float(expected.abs()), .1)
+        expected = (x.conj() * y).sum() / (x.norm() * y.norm())
+        self.assertGreater(float(expected.imag.abs()), .1)
         # Постоянный отклик на приёмнике не меняет связь.
         for offset in (0, 7-3j):
             signals = frames.clone()
             signals[:, 1] += offset
-            trace = field.record(signals[:, None, :, None])
+            trace = field.overlap(field.fields(signals[:, None, :, None]))
             torch.testing.assert_close(trace.squeeze(), expected)
         frames[:, 1] = 1j
         self.assertFalse(field.record(frames[:, None, :, None]).any())
+
+    def test_closed_return_matches_reflections_on_all_ordered_intervals(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        # У входов один общий потомок и один частный. Степени различаются.
+        field = OrderEcho(np.array([[0, 0], [0, 2], [2, -1], [2, 1]], float),
+                          np.array([[0], [1]]))
+        frames = torch.tensor([[1, 1j], [2j, 3j], [-1, 2], [1j, 4j]], device=dev)[:, None, :, None]
+        stream = [*frames, None]
+        old, new = zip(*field.circulate(stream))
+        a, b = torch.triu_indices(len(stream), len(stream), 1, device=dev)
+
+        def embedding(path, ends):
+            h = torch.cat(path)
+            delta = (h[b] - h[a]).conj()
+            legs = torch.nn.functional.one_hot(ends, field.size)
+            modes = (legs * delta[:, None]).flatten(0, 1)
+            return modes / modes.norm(dim=0).clamp_min(1e-12)
+
+        # Явное поле на (пара тактов, ребро) без вычисления ковариации.
+        p, q = embedding(old, field.i), embedding(new, field.j)
+        trace = field.overlap(field.circulate(stream))
+        torch.testing.assert_close((q.mH @ p)[field.j, field.i], trace[0] * field.w)
+        cue = frames.new_tensor([[[[1j], [0]]]])
+        wave = p[:, field.ports.flatten()] @ cue.flatten()
+        closed = field.closed(trace, cue)
+        power = wave.norm()
+        for _ in range(64):
+            wave = 2 * q @ (q.mH @ wave) - wave
+            wave = 2 * p @ (p.mH @ wave) - wave
+            torch.testing.assert_close(wave.norm(), power, atol=5e-5, rtol=0)
+            actual = next(closed)[0, 0]
+            torch.testing.assert_close(actual, (p.mH @ wave)[field.ports], atol=5e-5, rtol=0)
+
+    def test_return_during_perception_separates_histories_with_same_transitions(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        field = OrderEcho(np.array([[0, 0], [0, 2], [2, -1], [2, 1]], float),
+                          np.array([[0], [1]]))
+        a, b, c = torch.tensor([[1, 1j], [2j, -1], [-1j, 1]], device=dev)[:, None, :, None]
+        first = [a, b, a, c, a]
+        second = [a, c, a, b, a]
+        x, y = (torch.stack(seq).repeat_interleave(6, 0) for seq in (first, second))
+        torch.testing.assert_close(field.overlap(field.fields(x)), field.overlap(field.fields(y)))
+        left, right = (field.overlap(field.circulate(s)) for s in (x, y))
+        self.assertGreater(float((left-right).norm()), 1e-3)
+        # Для обеих историй один внешний импульс. Их отклики должны разойтись.
+        trace = torch.cat((left, right))
+        response = field.closed(trace, a)
+        first = next(response)
+        self.assertEqual(first.shape, (2, 1, 2, 1))
+        self.assertGreater(float((first[0] - first[1]).norm()), 1e-3)
+        quiet = field.closed(trace, torch.zeros_like(a))
+        self.assertFalse(any(next(quiet).any() for _ in range(8)))
 
     def test_whole_recording_does_not_seek_to_the_loudest_sample(self):
         from unittest.mock import patch
