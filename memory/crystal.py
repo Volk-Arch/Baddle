@@ -113,6 +113,7 @@ class CrystalBody:
         self._field = np.zeros(len(p), complex)
         self._sources = {}
         self._events = self._order(radius, (star[:, 1:] ** 2).sum(1))
+        self._head = next(self._events)
         self._incoming = [[] for _ in p]
         # Пространственные каналы идут вдоль осей до соседнего места в теле.
         # На начальном срезе в каждом направлении приходит покой.
@@ -145,11 +146,21 @@ class CrystalBody:
         """Снимок местного поля без продвижения истории."""
         return self._field[sites].copy()
 
+    def listen(self, contact, sites):
+        """Продолжать историю. На каждом событии контакта читать весь одновременный срез."""
+        if not isinstance(contact, (int, np.integer)) or not 0 <= contact < len(self.xyz):
+            raise IndexError(contact)
+        for t, i, _ in self:
+            if i == contact:
+                while self._head[0] == t:
+                    next(self)
+                yield self.read(sites)
+
     def __iter__(self):
         return self
 
     def __next__(self):
-        t, i = next(self._events)
+        (t, i), self._head = self._head, next(self._events)
         # Строго внутри будущего конуса. Пролетающие мимо события волну не меняют.
         local = self._field[i]
         if i in self._sources:

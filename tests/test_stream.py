@@ -9,6 +9,35 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_contacts_share_the_full_slice_without_feeding_the_outputs_back(self):
+        from itertools import groupby, islice
+        from body import wire
+        from memory.crystal import CrystalBody
+        a, b = CrystalBody(), CrystalBody()
+        inputs = dict(ear=[1j, 2], eye=[-1], skin=[2j, 1], balance=[3], heart=[1, 0, 1])
+        ports = wire(a, **inputs)
+        wire(b, **inputs)
+        self.assertEqual(len(set(vars(ports).values())), 8)
+        shots = list(islice(a.listen(ports.ear, slice(None)), 32))
+        # Собираем те же срезы из одиночных событий, включая соседей после уха.
+        field = np.zeros(len(b.xyz), complex)
+        index = 0
+        for _, events in groupby(b, lambda event: event[0]):
+            layer = {site: wave for _, site, wave in events}
+            field[list(layer)] = list(layer.values())
+            if ports.ear in layer:
+                np.testing.assert_array_equal(shots[index], field)
+                index += 1
+                if index == len(shots):
+                    break
+        for name in inputs:
+            self.assertNotEqual(shots[0][getattr(ports, name)], 0)
+        for site in (ports.voice, ports.motor, ports.gaze):
+            self.assertEqual(shots[0][site], 0)
+            self.assertTrue(any(row[site] != 0 for row in shots))
+        with self.assertRaises(IndexError):
+            next(a.listen(-1, ports.voice))
+
     def test_body_enumerates_the_same_crystal_without_a_frame_clock(self):
         from memory.crystal import CrystalBody, crystal
         body = CrystalBody(extent=2., radius=1.5)
