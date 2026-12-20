@@ -9,6 +9,33 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_body_enumerates_the_same_crystal_without_a_frame_clock(self):
+        from memory.crystal import CrystalBody, crystal
+        body = CrystalBody(extent=2., radius=1.5)
+        expected = crystal([(0., 6.)] + [(-2., 2.)] * 3, 1.5)
+        actual = []
+        for t, site, _ in body:
+            if t > 6.:
+                break
+            actual.append([t, *body.xyz[site]])
+        np.testing.assert_allclose(actual, expected)
+
+    def test_body_contacts_are_local_and_reading_is_passive(self):
+        from memory.crystal import CrystalBody
+        body = CrystalBody()
+        ear = body.contact(-2, 0, 0)
+        mouth = body.contact(2, 0, 0)
+        body.connect(ear, iter([1j]))
+        distance = np.linalg.norm(body.xyz[ear] - body.xyz[mouth])
+        for t, site, wave in body:
+            if t > distance:
+                break
+            self.assertEqual(body.read(mouth), 0j)
+            if site == ear and t == 0:
+                self.assertNotEqual(wave, 0j)
+                body.read()[:] = 0
+                self.assertEqual(body.read(ear), wave)
+
     def test_direction_matches_retarded_minus_advanced_on_each_prefix(self):
         from scripts.bench_stream import OrderEcho
         torch, dev = torch_device()

@@ -1,5 +1,7 @@
 """Золотой 10D квазикристалл Z[τ]¹⁰ (4 толстых + 6 тонких осей) — единая физическая среда памяти (`memory/core`, `memory/field`).
 
+CrystalBody — самостоятельное тело на четырёх осях пространства-времени с круглым окном тени.
+
 Формула мира (cut-and-project над полем Q(τ), τ = (1 + √5)/2, τ′ = −1/τ):
     координаты события — числа a + bτ; тень — a + bτ′; событие есть ⟺ |тень| ≤ r.
 
@@ -13,6 +15,8 @@ from __future__ import annotations
 import math
 import os
 import threading
+from heapq import heappop, heappush
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -80,6 +84,87 @@ def crystal(box, r: float, shift=None, shadow=False):
         P, S, W = P[keep], S[keep], W[keep]
     order = P[:, 0].argsort(kind="stable")
     return (P[order], S[order]) if shadow else P[order]
+
+
+def _future(radius):
+    """Луч t ≥ 0 того же сечения. b — целая координата решётки, а не номер кадра."""
+    width = radius / _SI
+    pending = []
+    for b in count(math.ceil(-width / _S5)):
+        for a in range(math.ceil(-width - b * _TAU_), math.floor(width - b * _TAU_) + 1):
+            t = a + b * TAU
+            if t >= 0:
+                heappush(pending, (t, a + b * _TAU_))
+        # t = b√5 + t′. Следующие полосы уже не могут дать более раннее событие.
+        while pending and pending[0][0] < (b + 1) * _S5 - width:
+            t, star = heappop(pending)
+            yield _ST * t, _SI * star
+
+
+class CrystalBody:
+    """Конечное тело в 3+1. Из итератора выходят (время, место, местное поле)."""
+
+    def __init__(self, extent=2., radius=1.5):
+        if not (math.isfinite(extent) and math.isfinite(radius) and extent > 0 and radius > 0):
+            raise ValueError("Нужны положительные конечные размеры тела и окна")
+        p, star = crystal([(0., 0.)] + [(-extent, extent)] * 3, radius, shadow=True)
+        self.xyz = p[:, 1:]
+        self.xyz.setflags(write=False)
+        self._field = np.zeros(len(p), complex)
+        self._sources = {}
+        self._events = self._order(radius, (star[:, 1:] ** 2).sum(1))
+        self._incoming = [[] for _ in p]
+        # Пространственные каналы идут вдоль осей до соседнего места в теле.
+        # На начальном срезе в каждом направлении приходит покой.
+        for axis in range(3):
+            lines = np.roll(self.xyz, -axis, axis=1)
+            ids = np.lexsort(lines.T)
+            same = (lines[ids[1:], 1:] == lines[ids[:-1], 1:]).all(1)
+            for i, j in zip(ids[:-1][same], ids[1:][same]):
+                length = abs(lines[i, 0] - lines[j, 0])
+                self._incoming[i].append((-math.inf, j, length, 0j))
+                self._incoming[j].append((-math.inf, i, length, 0j))
+
+    @staticmethod
+    def _order(radius, spatial):
+        for t, star in _future(radius):
+            for i in np.flatnonzero(spatial + star * star <= radius * radius):
+                yield t, i
+
+    def contact(self, x, y, z):
+        """Место тела, ближайшее к заданной точке."""
+        return int(np.argmin(np.linalg.norm(self.xyz - (x, y, z), axis=1)))
+
+    def connect(self, site, samples):
+        """Один отсчёт на событие самого контакта. Исчерпанный источник замолкает."""
+        if not isinstance(site, (int, np.integer)) or not 0 <= site < len(self.xyz):
+            raise IndexError(site)
+        self._sources[site] = iter(samples)
+
+    def read(self, sites=slice(None)):
+        """Снимок местного поля без продвижения истории."""
+        return self._field[sites].copy()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        t, i = next(self._events)
+        # Строго внутри будущего конуса. Пролетающие мимо события волну не меняют.
+        local = self._field[i]
+        if i in self._sources:
+            try:
+                local += next(self._sources[i])
+            except StopIteration:
+                del self._sources[i]
+        arrived = [leg for leg in self._incoming[i] if leg[0] < t]
+        self._incoming[i] = [leg for leg in self._incoming[i] if leg[0] >= t]
+        # Местное продолжение и пришедшие волны равноправны. Отражение о среднее.
+        twice = 2 * (local + sum(leg[3] for leg in arrived)) / (1 + len(arrived))
+        self._field[i] = twice - local
+        for _, j, length, wave in arrived:
+            self._incoming[j].append((t + length, i, length, twice - wave))
+        return t, i, self._field[i]
 
 
 def cut(n: int):
