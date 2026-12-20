@@ -17,6 +17,9 @@ class AnatomyTests(TestCase):
 
     def test_contacts_preserve_neighbours_and_do_not_overlap(self):
         a, xyz = self.organs, self.body.xyz
+        self.assertEqual(self.body.shadow.shape, xyz.shape)
+        self.assertFalse(self.body.shadow.flags.writeable)
+        np.testing.assert_allclose((self.body.shadow**2).sum(1), self.body._spatial)
         sites = np.concatenate(list(a.inputs.values()) + list(a.outputs.values()))
         self.assertEqual(len(np.unique(sites)), len(sites))
         ear = a.inputs['ear']
@@ -192,6 +195,71 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_causal_mass_counts_strict_past_and_composes_across_a_gap(self):
+        from scripts.bench_stream import causal_mass, order_parts, window_overlap
+        x = np.array([0., 1., 2.5])
+        d = abs(x[:, None]-x)
+        e = np.arange(15).reshape(5, 3) % 4
+        exact = sum(np.outer(a, b) * (t-s > d)
+                    for t, a in enumerate(e) for s, b in enumerate(e))
+        np.testing.assert_equal(causal_mass(e, d), exact)
+        np.testing.assert_equal(causal_mass(e[::-1], d), exact.T)
+        a, b = e[:2], e[2:]
+        joined = np.vstack([a, np.zeros((3, 3)), b])
+        cross = np.outer(b.sum(0), a.sum(0))
+        np.testing.assert_equal(causal_mass(joined, d), causal_mass(a, d)+causal_mass(b, d)+cross)
+        together, turn = order_parts(np.stack([exact, exact.T, 0*exact]))
+        np.testing.assert_allclose((together+turn)*together, 2*np.stack([exact, exact.T, 0*exact]))
+        np.testing.assert_equal(together[0], together[1])
+        np.testing.assert_equal(turn[0], -turn[1])
+        np.testing.assert_equal(turn[2], 0.)
+        overlap = window_overlap(x[:, None], 1.)
+        np.testing.assert_equal(overlap[0], [1., .3125, 0.])
+
+    def test_equal_pair_counts_can_hide_different_interior_events(self):
+        from scripts.bench_stream import causal_mass, energy_path
+        x = np.eye(2)[[0, 0, 1, 1, 0, 0]]
+        y = np.eye(2)[[0, 1, 0, 0, 1, 0]]
+        d = np.zeros((2, 2))
+        np.testing.assert_equal(causal_mass(x, d), causal_mass(y, d))
+        np.testing.assert_allclose(energy_path(x, 6, 'energy'), x/np.sqrt(6))
+        self.assertFalse(np.allclose(energy_path(x, 6), energy_path(y, 6)))
+        split = np.vstack([x[:2], np.zeros((8, 2)), x[2:]])
+        np.testing.assert_allclose(energy_path(7*split, 6), energy_path(x, 6))
+        self.assertFalse(np.allclose(energy_path(split, 6, 'clock'), energy_path(x, 6, 'clock')))
+        np.testing.assert_equal(energy_path(0*x, 3), np.zeros((3, 2)))
+        # Каждая полоса проходит половину общей шкалы даже при разнице в 16 раз.
+        e = np.array([[16., 0., 0.], [0., 1., 0.]])
+        np.testing.assert_allclose(energy_path(e, 2)**2, e/17)
+        np.testing.assert_allclose(energy_path(np.repeat(e/2, 2, axis=0), 2)**2, e/17)
+
+    def test_continuation_matches_sequential_projection_of_retinal_error(self):
+        from scripts.bench_stream import continuation
+        from house.laws import unit_rows
+        rng = np.random.default_rng(55)
+        v, a, y, q, b = (unit_rows(rng.normal(size=shape)) for shape in
+                         [(11, 3), (11, 4), (11, 5), (2, 3), (6, 4)])
+        w = np.zeros((12, 5))
+        history = []
+        for view, sound, target in zip(v, a, y):
+            key = np.kron(view, sound)
+            w += np.outer(key, target-key @ w)
+            history.append([[np.kron(i, j) @ w for j in b] for i in q])
+        expected = np.stack([history[-1], np.mean(history, axis=0)])
+        np.testing.assert_allclose(continuation(v, a, y, q, b), expected, atol=1e-12)
+
+    def test_held_out_labels_only_score_their_own_fold(self):
+        from scripts.bench_stream import transfer_trials
+        folds = np.repeat([0, 1, 2], 2)
+        labels = np.arange(6) % 2
+        audio = np.eye(2)[labels]
+        def run(truth):
+            return transfer_trials(np.eye(4), audio, truth, folds, range(3))[:2, :, 0]
+        self.assertTrue((run(labels) > .9).all())
+        np.testing.assert_allclose(run(labels) + run(labels ^ (folds == 0)), 1.)
+        np.testing.assert_allclose(transfer_trials(np.eye(4), np.ones((6, 1)), labels,
+                                                   folds, range(3))[:, :, 0].mean(0), .5)
+
     def test_recurring_order_equals_explicit_past_and_retarded_inverse(self):
         from scripts.bench_stream import arrival_order, order_predictions
         rng = np.random.default_rng(208)

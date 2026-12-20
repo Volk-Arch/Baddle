@@ -841,6 +841,217 @@ def peak_orders(folder, seeds):
         print('peaks', kind, ' '.join(f'{p:.3f}/{b:.3f}/{e:.3f}' for p, b, e in stats), flush=True)
 
 
+def causal_mass(energy, distance):
+    """Масса пар событий s→t в строгом конусе, по двум контактам. Время в отсчётах."""
+    past = np.vstack([np.zeros(energy.shape[1]), energy.cumsum(0)])
+    lag = np.floor(distance).astype(int)
+    mass = np.zeros_like(distance, dtype=float)
+    for d in np.unique(lag):
+        if d < len(energy):
+            pairs = energy[d:].T @ past[:len(energy)-d]
+            mass[lag == d] = pairs[lag == d]
+    return mass
+
+
+def order_parts(mass):
+    """Сумма и разность направлений. Амплитуда пары делится пропорционально её вкладам."""
+    back = mass.swapaxes(-2, -1)
+    together = np.sqrt(mass + back)
+    turn = np.divide(mass-back, together, out=np.zeros_like(together), where=together > 0)
+    return together, turn
+
+
+def energy_path(energy, steps, measure='bands'):
+    """Спектр вдоль истории. Каждая непустая полоса проходит путь от 0 до 1."""
+    path = np.vstack([np.zeros(energy.shape[1]), energy.cumsum(0)])
+    total = path[-1].sum()
+    if total == 0:
+        return np.zeros((steps, energy.shape[1]))
+    if measure == 'bands':
+        coordinate = path @ np.divide(1., path[-1], out=np.zeros_like(path[-1]), where=path[-1] > 0)
+    elif measure == 'energy':
+        coordinate = path.sum(1)
+    elif measure == 'clock':
+        coordinate = np.arange(len(path))
+    else:
+        raise ValueError(measure)
+    cuts = np.linspace(0, coordinate[-1], steps+1)
+    sampled = np.stack([np.interp(cuts, coordinate, band) for band in path.T], axis=1)
+    return np.sqrt(np.diff(sampled, axis=0).clip(0) / total)
+
+
+def window_overlap(points, radius):
+    """Доля пересечения пространственных шаров одинакового радиуса."""
+    from scipy.spatial.distance import cdist
+    x = cdist(points, points) / (2*radius)
+    return np.maximum(1-x, 0)**2 * (1+x/2)
+
+
+def continuation(context, sound, target, probes, queries):
+    """Из (вид, звук) прогнозируем следующую сетчатку. Все входные векторы единичные.
+    Произведение перекрытий равно перекрытию тензорных произведений двух приходов.
+    """
+    from scipy.linalg import solve_triangular
+    gram = (context @ context.T) * (sound @ sound.T)
+    errors = solve_triangular(gram, target, lower=True, unit_diagonal=True)
+    # Обычный отклик и среднее состояний после каждого показа.
+    count = len(errors)
+    weight = np.arange(count, 0, -1)[:, None] / count
+    return np.einsum('pi,qi,kij->kpqj', probes @ context.T, queries @ sound.T,
+                     np.stack([errors, errors*weight]), optimize=True)
+
+
+def transfer_trials(views, audio, labels, folds, seeds, *, shuffled=False, groups=None):
+    """У каждой записи своя тестовая группа. В обоих контекстах память заморожена."""
+    scores = np.empty((len(seeds), len(labels), 2, 3))
+    if groups is None:
+        groups = np.zeros_like(labels)
+    for f in np.unique(folds):
+        test = folds == f
+        train = [[np.flatnonzero(~test & (labels == c) & (groups == g)) for c in (0, 1)]
+                 for g in np.unique(groups)]
+        for row, seed in enumerate(seeds):
+            rng = np.random.default_rng(seed)
+            i, j = rng.integers(0, 2, (2, 48))
+            # В смешанном опыте чередуем одиночные записи и пары. Группу видит только мир.
+            ids = np.empty_like(j)
+            for g, (left, right) in enumerate(train):
+                slots = slice(g, None, len(train))
+                size = len(j[slots])
+                ids[slots] = np.where(j[slots], rng.choice(right, size), rng.choice(left, size))
+            v = views[rng.permutation(len(views))]
+            targets = v[-2:]
+            outcome = i ^ j ^ (seed % 2)
+            if shuffled:
+                rng.shuffle(outcome)
+            pred = continuation(v[i], audio[ids], targets[outcome], v[:2], audio[test])
+            y = np.arange(2)[:, None] ^ labels[test] ^ (seed % 2)
+            delta = targets[1]-targets[0]
+            p = np.clip((pred-targets[0]) @ delta / (delta @ delta), 0, 1)
+            hit = np.where(p == .5, .5, (p > .5) == y)
+            mse = ((pred-targets[y])**2).sum(-1)
+            scores[row, test] = np.stack([hit, (p-y)**2, mse], -1).mean(1).transpose(1, 0, 2)
+    return scores.mean(0)
+
+
+def transfer_check(folder, seeds):
+    from scipy.optimize import brentq
+    from scipy.spatial.distance import cdist
+    from body.anatomy import Anatomy
+    from hearing.stream import Cochlea
+    from house.laws import BODY_HZ, unit_rows
+    from memory.crystal import CrystalBody
+    from scripts.render import look as fixate
+    from vision.optics import frames
+
+    measures = ('bands', 'energy', 'clock')
+
+    def unit(x):
+        return unit_rows(np.asarray(x).reshape(len(x), -1))
+
+    paths = [folder/(s+'.wav') for s in [name for name, _ in FILES] + CHECK]
+    paths += sorted((folder/'esc-fresh').glob('[1-4]-*-[05].wav'))
+    if len({p.stem.split('-')[1] for p in paths}) != len(paths):
+        raise ValueError("Нужна одна запись на исходный файл ESC-50")
+    labels = np.array([int(p.stem.endswith('-5')) for p in paths])
+    folds = np.array([int(p.stem[0]) for p in paths])
+    body = CrystalBody(5)
+    organs = Anatomy(body)
+    ear = organs.inputs['ear']
+    xyz, shadow = body.xyz[ear], body.shadow[ear]
+    distance = cdist(xyz, xyz)
+    pictures = []
+    for _, name in FILES:
+        image = cv2.imread(str(folder/name))
+        if image is None:
+            raise FileNotFoundError(folder/name)
+        frame = image[:, :, ::-1].copy()
+        v = organs.retina(fixate(default_eye(), frames(frame), (0., 0.)))
+        pictures.append(np.r_[v.real, v.imag])
+    views = unit(pictures)
+    peaks, raw, directed, scrambled, flat = [], [], [], [], []
+    for path in paths:
+        sr, pcm = wavfile.read(path)
+        if pcm.ndim != 1 or pcm.dtype != np.int16 or not pcm.any():
+            raise ValueError(f"Нужен непустой моно PCM16 в {path}")
+        bands = np.abs(np.stack(list(Cochlea(sr).bands(pcm/32768.)), 1))
+        if bands.shape[1] != len(ear):
+            raise ValueError(f"Не все контакты уха доступны при {sr} Гц в {path}")
+        t = np.argmax(bands, 0)*BODY_HZ/sr
+        peaks.append(t[:, None]-t[None, :] > distance)
+        edges = np.rint(np.arange(round(len(pcm)*BODY_HZ/sr))*sr/BODY_HZ).astype(int)
+        energy = np.add.reduceat(bands**2, edges, axis=0)
+        raw.append(energy)
+        energy = energy / energy.sum()
+        directed.append(causal_mass(energy, distance))
+        flat.append(causal_mass(energy, np.zeros_like(distance)))
+        scrambled.append(causal_mass(np.random.default_rng(277).permutation(energy), distance))
+    a, m = np.array([e.sum(0)/e.sum() for e in raw]), np.array(directed)
+    together, turn = order_parts(m)
+    cues = dict(peak=peaks, spectrum=np.sqrt(a), pairs=np.sqrt(a[:, :, None]*a[:, None, :]),
+                together=together, turn=turn, joint=together+turn, flat=sum(order_parts(np.stack(flat))),
+                shuffled=sum(order_parts(np.stack(scrambled))))
+    for name in measures:
+        cues[name] = [energy_path(e, 32, name) for e in raw]
+    # Сглаживание меняет только чтение. Конус всегда измерен в координатах тела.
+    r = body._radius
+    strength = np.linalg.norm(window_overlap(xyz, r))
+    match = brentq(lambda rad: np.linalg.norm(window_overlap(shadow, rad)) - strength, r/100, r)
+    random = np.random.default_rng(277).permutation(shadow)
+    for name, points, radius in [('space', xyz, r), ('shadow', shadow, r), ('permuted', random, r),
+                                 ('matched', shadow, match), ('permuted matched', random, match)]:
+        overlap = window_overlap(points, radius)
+        eig, basis = np.linalg.eigh(overlap)
+        root = (basis*np.sqrt(eig.clip(0))) @ basis.T
+        cues[name] = root @ cues['joint'] @ root
+
+    def report(name, stats, truth):
+        both = np.mean([stats[truth == c].mean(0) for c in (0, 1)], 0)
+        print(name, ' '.join(f'{p:.3f}/{b:.3f}/{e:.3f}' for p, b, e in both), flush=True)
+
+    print(f'{len(paths)} recordings | fast, average | balanced accuracy / Brier / squared image error')
+    for name, cue in [*cues.items(), ('wrong outcomes', cues['joint'])]:
+        report(name, transfer_trials(views, unit(cue), labels, folds, seeds, shuffled=name == 'wrong outcomes'), labels)
+
+    # Между записями больше диаметра уха. Каждый отсчёт второй слышит всю первую.
+    # В обоих порядках те же записи и та же группа. Ни один источник не пересекает границу проверки.
+    i, j = np.nonzero((labels[:, None] == 0) & (labels[None, :] == 1) & (folds[:, None] == folds[None, :]))
+
+    def sequence(word):
+        past, mass = np.zeros_like(a[i]), np.zeros_like(m[i])
+        for letter in word:
+            k = i if letter == 'A' else j
+            mass += m[k] + a[k, :, None]*past[:, None, :]
+            past += a[k]
+        return mass
+
+    order, split = np.repeat([0, 1], len(i)), np.tile(folds[i], 2)
+    for words in [('AB', 'BA'), ('AABA', 'ABAA'), ('AABBAA', 'ABAABA')]:
+        print(len(i), 'pairs', *words)
+        left, right = map(sequence, words)
+        same, arrow = order_parts(np.concatenate([left, right]))
+        # Одинаковые записи в разном порядке. Для пути без выравнивания
+        # сначала соединяем исходные энергии, затем один раз строим координату.
+        trials = dict(together=same, turn=arrow, joint=same+arrow, equal=[])
+        trials.update({name: [] for name in measures})
+        for word in words:
+            for dog, cat in zip(i, j):
+                parts = [raw[dog if letter == 'A' else cat] for letter in word]
+                trials['equal'].append(energy_path(np.vstack([p/p.sum() for p in parts]), 32, 'energy'))
+                joined = np.vstack(parts)
+                for name in measures:
+                    trials[name].append(energy_path(joined, 32, name))
+        for name, cue in trials.items():
+            report(name, transfer_trials(views, unit(cue), order, split, seeds), order)
+        if words[0] == 'AB':
+            for name in ('joint', 'bands'):
+                combined = unit(np.concatenate([cues[name], trials[name]]))
+                mixed = transfer_trials(views, combined, np.r_[labels, order], np.r_[folds, split], seeds,
+                                        groups=np.arange(len(combined)) >= len(labels))
+                report(name+' mixed class', mixed[:len(labels)], labels)
+                report(name+' mixed order', mixed[len(labels):], order)
+
+
 def next_check(folder, seeds):
     torch, _ = torch_device()
     core = BeliefCore(512, k_bonds=16)
@@ -1771,6 +1982,8 @@ def main():
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--transfer", nargs="+", type=int, metavar="SEED",
+                       help="Перенос прогноза на другие записи ESC-50 по группам источников")
     study.add_argument("--next", nargs="+", type=int, metavar="SEED",
                        help="Прогноз следующей волны по истории на локальных связях WaveCore")
     study.add_argument("--history", nargs="+", type=int, metavar="SEED",
@@ -1783,6 +1996,8 @@ def main():
                        help="Пропущенный центр и связь вида со звуком на разных проекциях порядка")
     args = parser.parse_args()
     host_threads()
+    if args.transfer:
+        return transfer_check(args.folder, args.transfer)
     if args.next:
         return next_check(args.folder, args.next)
     if args.history:

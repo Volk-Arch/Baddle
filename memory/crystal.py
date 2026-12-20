@@ -110,6 +110,8 @@ class CrystalBody:
         p, star = crystal([(0., 0.)] + [(-extent, extent)] * 3, radius, shadow=True)
         self.xyz = p[:, 1:]
         self.xyz.setflags(write=False)
+        self.shadow = star[:, 1:]
+        self.shadow.setflags(write=False)
         shape = () if probes is None else (probes,)
         self._field = np.zeros((len(p), *shape), complex)
         self._pending = np.zeros_like(self._field)
@@ -117,7 +119,7 @@ class CrystalBody:
         self._outlets = {}
         self._open = np.zeros(len(p), bool)
         self._radius = radius
-        self._spatial = (star[:, 1:] ** 2).sum(1)
+        self._spatial = (self.shadow ** 2).sum(1)
         self._order(0.)
         ends = []
         # Пространственные каналы идут вдоль осей до соседнего места в теле.
