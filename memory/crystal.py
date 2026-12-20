@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 import os
 import threading
+from bisect import bisect_left
 from heapq import heappop, heappush
 from itertools import count
 from pathlib import Path
@@ -151,6 +152,40 @@ class CrystalBody:
     def contact(self, x, y, z):
         """Место тела, ближайшее к заданной точке."""
         return int(np.argmin(np.linalg.norm(self.xyz - (x, y, z), axis=1)))
+
+    def proper_clock(self, site, span=1):
+        """Пассивные часы неподвижного узла с начала кристалла. Пары (t, τ)
+        через span местных шагов. Ромб ограничен телом. Поле не продвигается."""
+        if not isinstance(site, (int, np.integer)) or not 0 <= site < len(self.xyz):
+            raise IndexError(site)
+        if not isinstance(span, (int, np.integer)) or span < 1:
+            raise ValueError(span)
+        dist = np.linalg.norm(self.xyz - self.xyz[site], axis=1)
+        order = dist.argsort()
+        radii, shadows = dist[order].tolist(), self._spatial[order].tolist()
+        # Объём четырёхмерного окна тени / объём ячейки (√5)⁴.
+        r2 = self._radius**2
+        rho = math.pi**2 * r2**2 / 50
+        tau, layers = 0., []
+        events = _future(self._radius)
+        start = next(t for t, star in events if self._spatial[site] + star*star <= r2)
+        yield start, tau
+        remaining = span
+        for t, star in events:
+            if self._spatial[site] + star*star <= r2:
+                remaining -= 1
+            if remaining:
+                layers.append((t, star*star))
+                continue
+            # На срезе s открытый ромб — шар радиуса min(s−a, b−s).
+            n = 0
+            for s, w in layers:
+                k = bisect_left(radii, min(s-start, t-s))
+                n += sum(v+w <= r2 for v in shadows[:k])
+            tau += (24 * (n + .5) / (math.pi * rho))**.25
+            yield t, tau
+            start, remaining = t, span
+            layers.clear()
 
     def connect(self, site, samples):
         """Итератор отсчётов или сигнал от времени события. Конец источника — покой."""

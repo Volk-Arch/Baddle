@@ -160,6 +160,34 @@ class AnatomyTests(TestCase):
         a.advance(.8)
         self.assertAlmostEqual(a.body.energy()['trapped'], balance['trapped'])
 
+    def test_opposite_waves_on_identical_routes_cannot_reach_the_outputs(self):
+        from memory.crystal import CrystalBody
+        from body.anatomy import Anatomy
+        body = CrystalBody(5, probes=3)
+        ports = Anatomy(body)
+        heard = []
+        for site in np.concatenate(list(ports.outputs.values())):
+            body.outlet(site, lambda t, z: heard.append(z.copy()))
+        ear = ports.inputs['ear'][0]
+        body.push(ear, [1., 1., 0.])
+        body.advance(128.)
+        heard.clear()
+        # Вторая копия теряет только разность лучей с одинаковым будущим.
+        a, b = np.split(body.flight, 2)
+        x, y = np.split(body._dst, 2)
+        t, u = np.split(body._due, 2)
+        same = (x == y) & (t == u)
+        self.assertGreater(np.linalg.norm(a[same, 1]-b[same, 1]), .1)
+        a[same, 1] = b[same, 1] = (a[same, 1]+b[same, 1])/2
+        body.push(ports.inputs['eye'][0], [1., 1., 0.])
+        body.advance(400.)
+        body.push(ear, [0., 0., 1.])
+        body.advance(800.)
+        first, second, late = np.array(heard).T
+        self.assertGreater(abs(late).max(), 0.)
+        np.testing.assert_allclose(first, second, rtol=0, atol=1e-14)
+        np.testing.assert_equal(a[same, 2], b[same, 2])
+
     def test_overlapping_voice_windows_keep_carrier_phase(self):
         from body.anatomy import BodyStream
         a = BodyStream()
@@ -195,6 +223,28 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_clock_counts_open_diamonds_without_moving_the_body(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody, crystal, proper_ticks
+        for r in (1.3, 1.5):
+            body = CrystalBody(2, radius=r)
+            body.advance(3.)
+            before = body.time, body.snapshot()
+            events = crystal([(0., 24.)] + [(-2., 2.)]*3, r)
+            rho = np.pi**2 * r**4 / 50
+            for site in (body.contact(0, 0, 0), body.contact(2, 1, 1)):
+                visits = np.flatnonzero((events[:, 1:] == body.xyz[site]).all(1))
+                for span in (1, 4):
+                    ids = visits[::span]
+                    self.assertGreater(len(ids), 1)
+                    t, tau = np.array(list(islice(body.proper_clock(site, span), len(ids)))).T
+                    np.testing.assert_equal(t, events[ids, 0])
+                    ticks = proper_ticks(events, ids[:-1], ids[1:])
+                    np.testing.assert_allclose(np.diff(tau), ticks * (12/(np.pi*rho))**.25)
+            self.assertEqual(before, (body.time, body.snapshot()))
+            self.assertRaises(ValueError, next, body.proper_clock(0, 0))
+            self.assertRaises(IndexError, next, body.proper_clock(-1))
+
     def test_causal_mass_counts_strict_past_and_composes_across_a_gap(self):
         from scripts.bench_stream import causal_mass, order_parts, window_overlap
         x = np.array([0., 1., 2.5])
@@ -247,6 +297,15 @@ class OrderTests(TestCase):
             history.append([[np.kron(i, j) @ w for j in b] for i in q])
         expected = np.stack([history[-1], np.mean(history, axis=0)])
         np.testing.assert_allclose(continuation(v, a, y, q, b), expected, atol=1e-12)
+        # Явная сумма по цепочкам до любой длины, включая одиночную сцену.
+        past = np.tril((v @ v.T) * (a @ a.T), -1)
+        links = (q @ v.T)[:, None, :] * (b @ a.T)[None, :, :]
+        forecast = np.zeros_like(expected[0])
+        for _ in range(len(y)):
+            forecast += links @ y
+            links = -links @ past
+        np.testing.assert_equal(links, 0.)
+        np.testing.assert_allclose(forecast, expected[0], atol=1e-12)
 
     def test_held_out_labels_only_score_their_own_fold(self):
         from scripts.bench_stream import transfer_trials
