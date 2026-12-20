@@ -82,9 +82,14 @@ class RadioFeed:
             self._thread.join(timeout=3.0)
 
     def _play(self, seg):
-        res = self.rt.hear_stream(self._stream, seg)
+        # Стенка просыпается реже, чем приходят пакеты. Держим в очереди
+        # текущий и следующий миг дома, без ожидания конца каждого пакета.
+        owned = self.rt._clock_owned()
+        res = self.rt.hear_stream(self._stream, seg, live_out=not owned)
         self.chunks_fed += 1
         self.events_heard += int(res["events"])
+        if owned:
+            self.rt.hear_out(res["end"] - 2*self.rt.MOMENT_S)
 
     def _run(self) -> None:
         try:
@@ -114,7 +119,7 @@ class RadioFeed:
                 t0 = time.perf_counter()
                 seg = pcm[i: i + step]
                 self._play(seg)
-                if self.realtime:
+                if self.realtime and not self.rt._clock_owned():
                     rem = (seg.size / float(sr)) - (time.perf_counter() - t0)
                     if rem > 0.0:
                         self._stop.wait(rem)

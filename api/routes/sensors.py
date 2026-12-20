@@ -102,6 +102,34 @@ def api_voice_wave_audio():
     return Response(wav_bytes(sr_out, wave), mimetype="audio/wav")
 
 
+@bp.route("/api/voice/body", methods=["POST"])
+def api_body_voice():
+    """Последняя секунда, ушедшая из кристалла через голосовые контакты."""
+    rt = get_runtime()
+    with rt._core:
+        sr, wave = rt.surface.voice()
+    return Response(wav_bytes(sr, wave, min(.65, float(abs(wave).max()))),
+                    mimetype="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+@bp.route("/api/mind/body")
+def api_mind_body():
+    """Снимок без единого шага среды. Координаты нужны только при первом чтении."""
+    import numpy as np
+    from house.laws import BODY_HZ
+    rt = get_runtime()
+    with rt._core:
+        a = rt.surface
+        field = np.abs(a.body.read())
+        value = dict(seconds=a.until / BODY_HZ, energy=a.body.energy(),
+                     amplitude=np.rint(255 * field / (field.max() or 1.)).astype(int).tolist(),
+                     outputs={k: a.window(k, energy=True).sum(0).tolist() for k in a.outputs})
+        if request.args.get("layout"):
+            value.update(xyz=a.body.xyz.round(6).tolist(),
+                         contacts={k: v.tolist() for k, v in {**a.inputs, **a.outputs}.items()})
+    return jsonify(value), {"Cache-Control": "no-store"}
+
+
 @bp.route("/api/audio/feed", methods=["POST"])
 def api_audio_feed():
     """Единый сырой слуховой вход: принимает WAV-файл (raw body или multipart 'file') и прогоняет
@@ -117,13 +145,18 @@ def api_audio_feed():
         sr_in, x = _wavfile.read(_io.BytesIO(raw))
     except Exception as e:
         return jsonify({"ok": False, "error": f"bad wav: {e}"}), 400
-    x = _np.asarray(x, dtype=_np.float32)
-    if x.dtype != _np.float32 or float(_np.max(_np.abs(x))) > 1.5:
-        x = x / 32768.0
+    if not x.size or not _np.isfinite(x).all():
+        return jsonify({"ok": False, "error": "invalid audio samples or sample rate"}), 400
+    if x.dtype.kind in 'iu':
+        scale = 2.**(_np.iinfo(x.dtype).bits - 1)
+        x = (x.astype(_np.float64) - (scale if x.dtype.kind == 'u' else 0.)) / scale
     if x.ndim > 1:
         x = x.mean(axis=1)
     source = str(request.args.get("source", "microphone"))
-    res = rt.hear_audio(x, sr=int(sr_in), source=source)
+    try:
+        res = rt.hear_audio(x, sr=int(sr_in), source=source)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
     return jsonify({"ok": True, "events": res["events"], "episodes": len(res["episodes"]), "source": source})
 
 

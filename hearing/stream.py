@@ -7,7 +7,7 @@ from scipy.signal import sosfilt
 from hearing.cochlea import CHANNELS, FRAME_S, SR, _erb_centre_freqs
 from hearing.ear import KNEE
 from house.device import torch_device
-from house.laws import cancellation_gain
+from house.laws import BODY_HZ, cancellation_gain
 from memory.core import GRAIN_S, TAU_S
 
 
@@ -29,11 +29,23 @@ class Cochlea:
         self.filters = [np.tile([(1-abs(q))**2, 0, 0, 1, -2*q, q*q], (2, 1)) for q in p]
         self.state = np.zeros((len(f), 2, 2), dtype=complex)
 
-    def bands(self, pcm):
+    def bands(self, pcm, pickup=None, offset=0):
+        """Волна на каждой полосе. На медленных контактах снимаем комплексную
+        огибающую в системе самой несущей, по всем отсчётам без пропусков."""
         x = np.asarray(pcm, dtype=float).reshape(-1)
+        if pickup is not None:
+            edges = np.rint((offset + np.arange(len(pickup)+1)) * self.sr / BODY_HZ).astype(int)
+            phase = -2j*np.pi * (edges[0] + np.arange(len(x))) / self.sr
+            edges -= edges[0]
+            edges = edges.clip(0, len(x))
+            edges[-1] = len(x)
         for i, filt in enumerate(self.filters):
             if x.size:
                 y, self.state[i] = sosfilt(filt, x, zi=self.state[i])
+                if pickup is not None:
+                    demod = y * np.exp(self.hz[i]*phase)
+                    integrals = np.cumsum(np.r_[0j, demod])
+                    pickup[:, i] = np.diff(integrals[edges]) / np.maximum(1, np.diff(edges))
                 yield y
             else:
                 yield np.empty(0, complex)
@@ -68,7 +80,7 @@ class SoundStream:
         self.history = [j + past] + self.history[:-1]
         return j * past.conj()
 
-    def feed(self, pcm):
+    def feed(self, pcm, *, pickup=None):
         """Моно PCM → (след, сила входа) в конце каждого полного зерна мира. Незавершённое остаётся в ухе."""
         torch, _ = torch_device()
         x = np.concatenate((self.pending, np.asarray(pcm, dtype=float).reshape(-1)))
@@ -82,7 +94,8 @@ class SoundStream:
             return out
         env = np.empty((len(edges)-1, len(self.cochlea.hz)))
         coherence = np.empty_like(env)
-        for i, y in enumerate(self.cochlea.bands(x[:edges[-1]])):
+        offset_ticks = round(self.frames * FRAME_S * BODY_HZ)
+        for i, y in enumerate(self.cochlea.bands(x[:edges[-1]], pickup, offset_ticks)):
             env[:, i] = np.add.reduceat(np.abs(y), edges[:-1]) / np.diff(edges)
             # Насколько волна согласна со своей копией зерно назад при любом общем сдвиге фазы.
             delayed = np.concatenate((self.lag[i], y))
@@ -127,7 +140,8 @@ class SoundStream:
             x = np.pad(x, (0, edges[n] - len(x)))
         self.tail = x[edges[n]:].copy()
         previous = self.trace
-        grains = self.feed(x[:edges[n]])
+        self.contacts = np.zeros((n * round(GRAIN_S * BODY_HZ), len(self.cochlea.hz)), np.complex64)
+        grains = self.feed(x[:edges[n]], pickup=self.contacts)
         marks = []
 
         def seal(at):

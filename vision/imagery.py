@@ -61,13 +61,16 @@ class VisualCortex:
         return z * (float(np.sqrt(self.n)) / nrm)
 
     def imprint(self, key: str, wave, frame: np.ndarray, cx_norm: float = 0.5, cy_norm: float = 0.5, full_frame: bool = False) -> None:
-        if key in self._seen_keys or frame is None:
+        if frame is None:
             return
         rgb = _resize_rgb(frame, self.sz) if full_frame else _crop_fovea_rgb(frame, cx_norm, cy_norm)
         torch, dev = torch_device()
-        z = self._to_wave(wave)
+        z = self._to_wave(wave)[self._vis_idx]
         v_flat = torch.as_tensor(rgb.reshape(-1), dtype=torch.float32, device=dev)
-        self.M_vis.add_(v_flat[:, None] * z[self._vis_idx].conj()[None, :] / float(self.n_vis))
+        # Адрес движется вместе с непрерывным взглядом. Записываем только
+        # остаток от уже восстановленного образа, включая его мнимую часть.
+        error = v_flat - self.M_vis @ z
+        self.M_vis.add_(torch.outer(error / torch.vdot(z, z).real.clamp_min(1e-12), z.conj()))
         self._seen_keys.add(key)
         self._has_vis = True
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-from house.laws import MOMENT_S
+from house.laws import BODY_HZ, MOMENT_S
 from house.substrate import Substrate
 from speech.language import LLMConfig, LLMGateway
 
@@ -90,6 +90,8 @@ class Runtime(PersistenceMixin):
         сессия записи держит его целиком, рот зовётся вне его."""
         import threading
         self._core = threading.RLock()
+        from body.anatomy import BodyStream
+        self.surface = BodyStream()
         from body.acts import Acts
         from body.path import Cone
         from body.self_motion import Body, Head
@@ -125,6 +127,7 @@ class Runtime(PersistenceMixin):
         t0 = self.heart.beat(bc, self.acts.tone)
         self.at(self.heart.t_next, self._heartbeat)
         self.heart.systole(bc, t0)
+        self.surface.body.push(self.surface.inputs['heart'], 1.)
 
     # ── двери чувств: тело и свет ──
 
@@ -139,6 +142,8 @@ class Runtime(PersistenceMixin):
                              "(`Runtime.see`)")
         self._fed_at = self._clock                      # дверь кормится — дом бодрствует (Moruzzi & Magoun 1949)
         lived_moment(self, law, dt, bool(touch))
+        with self._core:
+            self.surface.sense(law, touch)
         self.body.sense(law, dt)
         self.law = law
         return motor_moment(self, law, dt)
@@ -184,6 +189,7 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             while True:
                 t = min(self._night_at, self._due[0][0] if self._due else float("inf"), self._clock)
+                self.surface.advance(t)
                 for settled in self.thought.moment(bc.live_to(t, self._pressure)):
                     self._settled(settled)
                 if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
@@ -219,10 +225,13 @@ class Runtime(PersistenceMixin):
         пока прозвучит; никто или держатель ушёл — прожить самому."""
         import time as _time
         end = self.talk.end() if until is None else float(until)
-        while self._clock < end - 1e-9:
-            if not self._clock_owned():
-                self.live(end - self._clock)
-                return
+        while True:
+            with self._core:
+                if self._clock >= end - 1e-9:
+                    return
+                if not self._clock_owned():
+                    self.live(end - self._clock)
+                    return
             _time.sleep(0.02)
 
     def _clock_owned(self) -> bool:
@@ -236,21 +245,33 @@ class Runtime(PersistenceMixin):
         import time as _time
         if self._clock_thread is not None and self._clock_thread.is_alive():
             return
-        self._clock_stop = threading.Event()
+        stop = self._clock_stop = threading.Event()
 
         def _loop() -> None:
             last = _time.monotonic()
-            while not self._clock_stop.is_set():
+            while not stop.is_set():
                 now = _time.monotonic()
                 run = self.drive_run
-                wait = self.MOMENT_S                    # мир держит часы — стенка лишь смотрит, не кончился ли он
-                if run is None or not run.is_alive():
-                    try:
-                        wait = self.live(now - last)
-                    except Exception:
-                        swallowed()
-                last = now
-                self._clock_stop.wait(max(0.0, wait))
+                if run is not None and run.is_alive():
+                    last = now
+                    stop.wait(self.MOMENT_S)
+                    continue
+                try:
+                    # При отставании отдаём замок приёмнику после каждого
+                    # события мира. Время расчёта входит в прошедшее время.
+                    with self._core:
+                        boundary = min(self._night_at, self._due[0][0]) if self._due else self._night_at
+                        dt = min(now - last, max(0., boundary - self._clock))
+                        wait = self.live(dt)
+                    last = min(now, last + dt)
+                    if last < now:
+                        _time.sleep(0)
+                    else:
+                        stop.wait(max(0., wait - (_time.monotonic() - last)))
+                except Exception:
+                    swallowed()
+                    last = now
+                    stop.wait(self.MOMENT_S)
         self._clock_thread = threading.Thread(target=_loop, daemon=True, name="baddle-wall-clock")
         self._clock_thread.start()
 
@@ -322,21 +343,24 @@ class Runtime(PersistenceMixin):
         `target`: ключ сборки (`chunk:#...` / `слово:#...`), список ключей или None (берёт текущее держимое).
         → (ipa_text, sr, wav_float32)."""
         import numpy as _np
-        from memory.core import CHUNK, WORD
+        from memory.core import WORD
         from speech import mouth as piper_voice
         with self._core:
             bc = self.substrate.belief_core
             now = bc.now()
             keys: list[str] = []
+
+            def unfold(k):
+                # MC всегда спускается на один этаж. Повтор слова или фразы значим.
+                if k in bc and bc._r(k) in bc._spectral:
+                    for member in now.members(k):
+                        unfold(member)
+                else:
+                    keys.append(k)
+
             if isinstance(target, (str, list, tuple)):
                 for item in ([target] if isinstance(target, str) else target):
-                    k = str(item)
-                    if k in bc and bc._r(k) in bc._spectral:
-                        keys.extend(now.members(k))
-                    elif k.startswith("chunk:"):
-                        keys.extend(now.concrete(k))
-                    else:
-                        keys.append(k)
+                    unfold(str(item))
             else:
                 for k, _x in now.held():
                     ks = str(k)
@@ -353,7 +377,7 @@ class Runtime(PersistenceMixin):
                     continue
                 seen.add(k)
                 r = bc._row[k]
-                if int(bc.area[r]) not in (WORD, CHUNK):
+                if int(bc.area[r]) != WORD:
                     continue
                 ipa = self.cortex.decode_phonemes(bc.Z[r])
                 if ipa:
@@ -383,39 +407,23 @@ class Runtime(PersistenceMixin):
                 w = wave
             return self.cortex.decode_audio(w, n_iter=n_iter)
 
+    def _visual_wave(self, wave):
+        """V1 записана в фазах Z. Читаем в том же базисе с текущими амплитудами x."""
+        bc = self.substrate.belief_core
+        if wave is None:
+            m = bc._m
+            return bc.x[:m].to(bc.Z.dtype) @ bc.Z[:m]
+        return bc.Z[bc._row[wave]] if isinstance(wave, str) and wave in bc else wave
+
     def imagine_wave(self, wave=None) -> "np.ndarray":
-        """Внутренний визуальный образ V1 (`VisualCortex`): проецирует живую 10D волну `bc.H`
-        (или активные сборки `вещь:*`/`место:*`) обратно в RGB-картинку `(32, 32, 3)`."""
+        """Внутренний визуальный образ V1 из активных сборок или заданной волны."""
         with self._core:
-            bc = self.substrate.belief_core
-            if wave is None:
-                # Берём живую волну H(t), усиленную активными зрительными сборками (если есть)
-                h_nrm = float(bc.H.abs().sum().item())
-                if h_nrm > 1e-4:
-                    w = bc.H.clone()
-                else:
-                    m = bc._m
-                    w = (bc.x[:m].to(bc.Z.dtype)[:, None] * bc.Z[:m]).sum(dim=0) if m > 0 else bc.H.clone()
-            elif isinstance(wave, str) and wave in bc:
-                w = bc.Z[bc._row[wave]].clone()
-            else:
-                w = wave
-            return self.imagery.imagine(w)
+            return self.imagery.imagine(self._visual_wave(wave))
 
     def imagine_jpeg(self, wave=None, out_size: int = 192) -> bytes:
         """Внутренний визуальный образ из 10D волны → JPEG для веб-интерфейса."""
         with self._core:
-            bc = self.substrate.belief_core
-            if wave is None:
-                h_nrm = float(bc.H.abs().sum().item())
-                w = bc.H.clone() if h_nrm > 1e-4 else (
-                    (bc.x[: bc._m].to(bc.Z.dtype)[:, None] * bc.Z[: bc._m]).sum(dim=0) if bc._m > 0 else bc.H.clone()
-                )
-            elif isinstance(wave, str) and wave in bc:
-                w = bc.Z[bc._row[wave]].clone()
-            else:
-                w = wave
-            return self.imagery.imagine_jpeg(w, out_size=out_size)
+            return self.imagery.imagine_jpeg(self._visual_wave(wave), out_size=out_size)
 
     def crystal_jpeg(self, size: int = 240) -> bytes:
         """Живая 2D-проекция 10D квазикристалла Z[τ]¹⁰ (H, H_play, H_echo) → JPEG."""
@@ -467,8 +475,14 @@ class Runtime(PersistenceMixin):
                 echo.onset(bc, source, r, start=bc._k - round(len(wav)/(SR*GRAIN_S)))
                 self.cortex.imprint(key, phase, wav=wav)
 
+            def arrive(z, a, contacts):
+                self.surface.sound(contacts)
+                bc.incident(z, a, stream=source)
+
+            width = round(BODY_HZ * GRAIN_S)
             for i, (wave, strength) in enumerate(grains):
-                self.at((k + i) * GRAIN_S, lambda z=wave, a=strength: bc.incident(z, a, stream=source))
+                rows = stream.contacts[i*width:(i+1)*width]
+                self.at((k + i) * GRAIN_S, lambda z=wave, a=strength, r=rows: arrive(z, a, r))
             for i, wave, wav in marks:
                 if not grains and end <= self._clock:
                     store(wave, wav)

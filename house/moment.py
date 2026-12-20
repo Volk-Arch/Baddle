@@ -52,6 +52,7 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     pulls = rt.acts.moment(m, law, own["when"], float(dt), gaze)       # что сделал акт → тяги звеньев, что назвал закон
     with rt._core:
         template = rt.thing.template if rt.thing.minded() else None    # мысль вещи не держит — поле не смещено
+        m["return_gaze"] = rt.surface.look(m["sight"], float(dt))
     rt.gaze.next(m, rt.place.mismatch(m["head"], want), template, rt.path.reading, going,
                  rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)    # что держит мысль — шаблоном вида кандидатов
     return {"paired": bool(m["paired"]), "pulls": pulls}

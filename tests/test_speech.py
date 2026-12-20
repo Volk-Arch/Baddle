@@ -553,6 +553,7 @@ class SpeechTests(TestCase):
         rt.ear.read.return_value = [["пёс"]]
         rt.ear.code.return_value = self.rng.normal(size=32)
         rt.ear.sound_time.return_value = 0.36
+        rt.ear.contour.return_value = ()
         rt.ear.pop_sensory.return_value = (None, "")
         bc = self.bc
         bc._use_labels = False
@@ -579,6 +580,103 @@ class SpeechTests(TestCase):
         self.assertIsNone(bc.now().name_for(a)[0])
         bc._MA_tot.zero_()
         self.assertIsNone(bc.now().name_for(b)[0])
+
+    def test_radio_stays_contiguous_when_house_wakes_less_often_than_packets(self):
+        from hearing.cochlea import SR
+        from hearing.stream import SoundStream
+        from house.runtime import Runtime
+        from world.radio import RadioFeed
+        with mock.patch.object(Substrate, "fresh", return_value=self.state):
+            rt = Runtime(auto_load=False)
+        radio = RadioFeed(rt, 'local')
+        radio._stream = SoundStream(self.bc, SR)
+        stamps = []
+
+        def wake(until):
+            while rt._clock < until - 1e-9:
+                rt.live(rt.MOMENT_S)
+
+        with mock.patch.object(rt, '_clock_owned', return_value=True), \
+                mock.patch.object(rt, 'hear_out', side_effect=wake), \
+                mock.patch.object(rt.surface, 'sound', side_effect=lambda _: stamps.append(rt.surface.until)):
+            for packet in np.split(np.sin(.24 * np.arange(round(.96 * SR))), 8):
+                radio._play(packet)
+            wake(rt.talk.end())
+        self.assertEqual(len(stamps), 32)
+        np.testing.assert_allclose(np.diff(stamps), GRAIN_S * 1000)
+
+    def test_surface_in_runtime_api_and_after_load(self):
+        from io import BytesIO
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from scipy.io import wavfile
+        from api.app import app
+        from house.runtime import Runtime
+        with mock.patch.object(Substrate, "fresh", return_value=self.state):
+            rt = Runtime(auto_load=False)
+        with mock.patch('api._core._runtime', rt):
+            client = app.test_client()
+            wav = BytesIO()
+            wavfile.write(wav, 8000, np.sin(.36 * np.arange(1200)).astype(np.float32))
+            response = client.post('/api/audio/feed', data=wav.getvalue())
+            self.assertEqual(response.status_code, 200)
+            self.assertGreater(rt.surface.until, 0)
+            before = rt.surface.snapshot()
+            physical = client.get('/api/mind/body?layout=1').get_json()
+            self.assertEqual(len(physical['amplitude']), len(physical['xyz']))
+            self.assertEqual(set(physical['outputs']), {'voice', 'motor', 'gaze'})
+            self.assertTrue(all(sum(v) > 0 for v in physical['outputs'].values()))
+            voice = client.post('/api/voice/body')
+            self.assertEqual(voice.mimetype, 'audio/wav')
+            sr, x = wavfile.read(BytesIO(voice.data))
+            self.assertEqual(sr, len(x))
+            self.assertTrue(x.any())
+            self.assertEqual(rt.surface.snapshot(), before)
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'body.baddle'
+            saved = rt.save(path)
+            self.assertTrue(saved['ok'], saved)
+            rt.live(.100)
+            expected = rt.surface.snapshot()
+            loaded = rt.load(path)
+            self.assertTrue(loaded['ok'], loaded)
+            self.assertEqual(rt.surface.snapshot(), before)
+            rt.live(.100)
+            self.assertEqual(rt.surface.snapshot(), expected)
+
+    def test_repeated_word_keeps_its_cochlear_contour_after_reload(self):
+        from speech import mouth
+        t = np.arange(4410) / 22050
+        wav = np.sin(2*np.pi*440*t)
+        with mock.patch.object(mouth, 'available', return_value=True), \
+                mock.patch.object(mouth, 'voice_signature', return_value=('test',)), \
+                mock.patch.object(mouth, 'say_words_with_ipa', return_value=({'тон': wav}, {})):
+            ear = Ear()
+            ear.read('тон тон')
+            ear.pop_sensory('тон')
+        other = Ear()
+        other.load(ear.to_dict())
+        self.assertTrue(other.contour('тон').any())
+        np.testing.assert_equal(ear.contour('тон'), other.contour('тон'))
+
+    def test_nested_phoneme_playback_preserves_repeated_words(self):
+        from house.runtime import Runtime
+        with mock.patch.object(Substrate, 'fresh', return_value=self.state):
+            rt = Runtime(auto_load=False)
+        self.sentence('да да', 'book')
+        paragraph = self.bc.wrap(2, stream='book')
+        with mock.patch.object(rt.cortex, 'decode_phonemes', return_value='da'), \
+                mock.patch('speech.mouth.synthesize_ipa', return_value=(22050, np.ones(1))):
+            self.assertEqual(rt.speak_wave_phonemes(paragraph)[0], 'da da')
+
+    def test_moving_visual_address_learns_only_residual(self):
+        from vision.imagery import VisualCortex
+        v = VisualCortex(n=128)
+        image = np.full((32, 32, 3), [20, 100, 227], np.uint8)
+        for phase in (np.ones(128, complex), np.tile([1j, -1j], 64)):
+            v.imprint('same', phase, image, full_frame=True)
+            v.imprint('same', phase, image, full_frame=True)
+            np.testing.assert_allclose(v.imagine(phase), image, atol=1)
 
     def test_replay_adds_only_the_part_absent_from_the_cue(self):
         from house.device import torch_device

@@ -176,6 +176,37 @@ class CrystalBody:
         """Встречные импульсы складываются до первого события контакта."""
         np.add.at(self._pending, sites, wave)
 
+    def energy(self):
+        """При совпавших маршрутах разность двух лучей больше не слышна узлам."""
+        x, y = np.split(self.flight, 2)
+        a, b = np.split(self._dst, 2)
+        ta, tb = np.split(self._due, 2)
+        same = (a == b) & (ta == tb)
+        trapped = float(np.sum(np.abs(x[same]-y[same])**2) / 2)
+        return dict(local=float(np.sum(np.abs(self._field)**2)),
+                    moving=max(0., float(np.sum(np.abs(self.flight)**2)) - trapped), trapped=trapped)
+
+    def snapshot(self):
+        """Точно сохраняем срез, включая сторону и время следующего прихода каждого луча."""
+        import base64
+        ends = np.concatenate(self.edges.T)
+        arrays = dict(local=self._field, pending=self._pending, flight=self.flight,
+                      due=self._due, flipped=self._dst != ends)
+        return {key: base64.b64encode(x.tobytes()).decode('ascii') for key, x in arrays.items()}
+
+    def restore(self, data, until):
+        """Поднять новый экземпляр на границе между полными срезами."""
+        import base64
+        flipped = np.zeros_like(self._dst, dtype=bool)
+        for key, x in dict(local=self._field, pending=self._pending, flight=self.flight,
+                           due=self._due, flipped=flipped).items():
+            x[:] = np.frombuffer(base64.b64decode(data[key], validate=True), x.dtype).reshape(x.shape)
+            if not np.all(np.isfinite(x) | ((key == 'due') & np.isneginf(x.real))):
+                raise ValueError(f"Неконечные значения в теле ({key})")
+        self._dst[:], self._src[:] = np.concatenate(self.edges.T), np.concatenate(self.edges.T[::-1])
+        self._dst[flipped], self._src[flipped] = self._src[flipped], self._dst[flipped]
+        self._order(until)
+
     def listen(self, contact, sites):
         """Продолжать историю. На каждом событии контакта читать весь одновременный срез."""
         if not isinstance(contact, (int, np.integer)) or not 0 <= contact < len(self.xyz):

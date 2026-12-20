@@ -106,6 +106,67 @@ class AnatomyTests(TestCase):
         x = np.sin(np.arange(32))
         np.testing.assert_equal(run([x]), run([x[:3], [], x[3:19], x[19:]]))
 
+    def test_high_tone_survives_in_its_own_carrier_frame(self):
+        from hearing.stream import Cochlea
+        from house.laws import BODY_HZ
+        for sr in (8000, 22050, 48000):
+            ear = Cochlea(sr)
+            t = np.arange(sr//10) / sr
+            drive = np.empty((BODY_HZ//10, len(ear.hz)), complex)
+            list(ear.bands(np.sin(2*np.pi*ear.hz[-1]*t), drive))
+            steady = abs(drive[len(drive)//2:].mean(0))
+            self.assertEqual(steady.argmax(), len(ear.hz)-1)
+            self.assertGreater(steady[-1], .45)
+
+    def test_open_body_accounts_for_every_emission_even_within_one_ms(self):
+        from body.anatomy import BodyStream
+        a = BodyStream()
+        a.body.push(a.inputs['ear'][0], 1j)
+        a.advance(.400)
+        emitted = sum(a.window(k, energy=True).sum() for k in a.outputs)
+        balance = a.body.energy()
+        self.assertAlmostEqual(sum(balance.values()) + emitted, 1.)
+        self.assertGreater(balance['trapped'], 0.)
+        self.assertGreater(abs(a.movement(.1)).max(), 0.)
+        before = a.body.snapshot()
+        self.assertGreater(abs(a.voice()[1]).max(), 0.)
+        self.assertEqual(before, a.body.snapshot())
+        a.advance(.8)
+        self.assertAlmostEqual(a.body.energy()['trapped'], balance['trapped'])
+
+    def test_overlapping_voice_windows_keep_carrier_phase(self):
+        from body.anatomy import BodyStream
+        a = BodyStream()
+        a.advance(.2)
+        a.body.push(a.inputs['ear'][4], 1j)
+        a.advance(.6)
+        sr, first = a.voice()
+        a.advance(.8)
+        _, second = a.voice()
+        trim = sr // 20
+        self.assertGreater(np.linalg.norm(first), 0)
+        np.testing.assert_allclose(first[sr//5 + trim:-trim], second[trim:-sr//5-trim], atol=1e-7)
+
+    def test_delayed_signals_cancel_at_the_boundary_without_replaying_any_future(self):
+        from body.anatomy import BodyStream
+        a = BodyStream()
+        x = np.ones((32, 24), complex)
+        a.sound(x)
+        a.sound(-x)
+        a.advance(.050)
+        self.assertEqual(sum(a.body.energy().values()), 0)
+        a.sense(dict(g_lat=1., g_lon=-1., gravity=10.), True)
+        a.advance(.0713)
+        a.body.push(a.inputs['heart'], 1.)
+        b = BodyStream.from_snapshot(a.snapshot())
+        for t in (.073, .100, .250):
+            a.advance(t)
+            b.advance(t)
+            self.assertEqual(a.body.time, b.body.time)
+            self.assertEqual(a.body.snapshot(), b.body.snapshot())
+            for name in a.outputs:
+                np.testing.assert_equal(a.window(name, .001), b.window(name, .001))
+
 
 class OrderTests(TestCase):
     def test_slice_matches_single_events_including_flight_and_outlets(self):
@@ -815,12 +876,14 @@ class StreamTests(TestCase):
         x = np.r_[sound, np.zeros(int(.55*sr)), sound, .2]
         full, packets = SoundStream(self.bc), SoundStream(self.bc)
         grains, marks = full.listen(x, final=True)
-        parts, saved = [], []
+        parts, saved, contacts = [], [], []
         for packet in [*np.array_split(x, 37), []]:
             waves, closures = packets.listen(packet, final=not len(packet))
+            contacts.append(packets.contacts)
             saved.extend((len(parts)+i, z, wav) for i, z, wav in closures)
             parts.extend(waves)
         self.assertEqual(len(parts), len(grains))
+        np.testing.assert_allclose(np.concatenate(contacts), full.contacts, atol=1e-6)
         self.assertEqual(len(saved), len(marks))
         self.assertEqual(sum(z is not None for _, z, _ in marks), 2)
         for (i, z, wav), (j, y, audio) in zip(marks, saved):

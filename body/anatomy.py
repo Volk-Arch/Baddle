@@ -1,10 +1,14 @@
 """Поверхность CrystalBody. Органы знают свои координаты, внутри тела меток нет."""
+import heapq
+from itertools import count
+
 import numpy as np
 
 from body.acts import BODY_LINKS
 from body.vestibular import AXES
 from hearing.cochlea import CHANNELS, SR
 from hearing.stream import Cochlea
+from house.laws import BODY_HZ
 from vision.eye import cell_dirs, default_eye
 
 
@@ -111,3 +115,101 @@ class Anatomy:
         """Приёмник получает время, индекс канала и амплитуду."""
         for k, site in enumerate(self.outputs[organ]):
             self.body.outlet(site, None if receive is None else lambda t, z, k=k: receive(t, k, z))
+
+
+class BodyStream(Anatomy):
+    """Общая граница работающего дома. Время дома ограничивает только доступный вход."""
+
+    def __init__(self):
+        from memory.crystal import CrystalBody
+        super().__init__(CrystalBody(5))
+        self.until = self.offset = 0.
+        self._audio = []
+        self._serial = count()
+        # Последняя секунда ушедших волн. Чтение не возвращает энергию в тело.
+        self._stamp = np.full(BODY_HZ + 1, -1, np.int64)
+        self._record = {name: np.zeros((len(self._stamp), len(ids)), complex)
+                        for name, ids in self.outputs.items()}
+        self._energy = {name: np.zeros(buf.shape) for name, buf in self._record.items()}
+        for name in self.outputs:
+            self.outlet(name, lambda t, k, z, name=name: self._emit(name, t, k, z))
+
+    def _emit(self, name, t, k, z):
+        tick = int(t)
+        i = tick % len(self._stamp)
+        if self._stamp[i] != tick:
+            self._stamp[i] = tick
+            for key in self.outputs:
+                self._record[key][i] = 0
+                self._energy[key][i] = 0
+        self._record[name][i, k] += z
+        self._energy[name][i, k] += abs(z)**2
+
+    def snapshot(self):
+        return dict(until=self.until.hex(), crystal=self.body.snapshot())
+
+    @classmethod
+    def from_snapshot(cls, data):
+        new = cls()
+        if data is not None:
+            new.until = float.fromhex(data['until'])
+            if not np.isfinite(new.until) or new.until < 0:
+                raise ValueError("Неверное время тела")
+            new.body.restore(data['crystal'], new.until)
+        return new
+
+    def window(self, name, seconds=1., *, energy=False):
+        """Полные интервалы выхода, включая паузы. Не продвигает время."""
+        end = int(self.until)
+        ticks = np.arange(end - min(BODY_HZ, max(1, round(seconds*BODY_HZ))), end)
+        i = ticks % len(self._stamp)
+        data = self._energy if energy else self._record
+        return np.where(((ticks >= 0) & (self._stamp[i] == ticks))[:, None], data[name][i], 0)
+
+    def sound(self, bands, period=1):
+        """Огибающие нескольких голосов могут перекрываться в одном ухе."""
+        if not np.isfinite(period) or period <= 0:
+            raise ValueError("Нужен положительный период сигнала")
+        if len(bands):
+            heapq.heappush(self._audio, (round(self.until, 9) + period, next(self._serial), period, iter(bands)))
+
+    def advance(self, clock):
+        end = round(self.offset + clock * BODY_HZ, 9)
+        if not np.isfinite(end):
+            raise ValueError("Нужна конечная граница времени")
+        while self._audio and self._audio[0][0] <= end:
+            t, seq, period, rows = heapq.heappop(self._audio)
+            row = next(rows, None)
+            if row is not None:
+                self.body.advance(t)
+                self.body.push(self.inputs['ear'][:len(row)], row)
+                heapq.heappush(self._audio, (t+period, seq, period, rows))
+        self.body.advance(end)
+        self.until = max(self.until, end)
+
+    def sense(self, law, touch):
+        gravity = float(law['gravity'])
+        self.body.push(self.inputs['balance'], np.array([law['g_lat'], law['g_lon'],
+                       law.get('g_vert', gravity) - gravity]) / gravity)
+        if touch:
+            skin = self.inputs['skin']
+            self.body.push(skin, 1 / np.sqrt(len(skin)))
+
+    def look(self, sight, dt):
+        self.body.push(self.inputs['eye'], self.retina(sight))
+        # Обратная геометрия контакта, каждому рецептору его доля мощности.
+        power = self.window('gaze', dt, energy=True).sum(0)
+        return np.sqrt(power / np.bincount(self.pixel.ravel()))[self.pixel]
+
+    def movement(self, dt):
+        signal = self.window('motor', dt)
+        return signal.sum(axis=0) / np.sqrt(len(signal))
+
+    def voice(self):
+        """Вернуть несущие на фактический выход голосовых контактов."""
+        from scipy.signal import resample_poly
+        bands = resample_poly(self.window('voice'), SR, BODY_HZ, axis=0)
+        # Фаза несущих принадлежит телу и не должна начинаться заново при чтении.
+        t = int(self.until) / BODY_HZ - 1 + np.arange(len(bands)) / SR
+        carrier = np.exp(2j*np.pi * np.outer(t, self.cochlea.hz))
+        return SR, (bands * carrier).real.sum(1).astype(np.float32)
