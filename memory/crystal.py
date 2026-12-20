@@ -86,14 +86,14 @@ def crystal(box, r: float, shift=None, shadow=False):
     return (P[order], S[order]) if shadow else P[order]
 
 
-def _future(radius):
+def _future(radius, start=0.):
     """Луч t ≥ 0 того же сечения. b — целая координата решётки, а не номер кадра."""
     width = radius / _SI
     pending = []
-    for b in count(math.ceil(-width / _S5)):
+    for b in count(math.floor((start / _ST - width) / _S5)):
         for a in range(math.ceil(-width - b * _TAU_), math.floor(width - b * _TAU_) + 1):
             t = a + b * TAU
-            if t >= 0:
+            if _ST * t >= start:
                 heappush(pending, (t, a + b * _TAU_))
         # t = b√5 + t′. Следующие полосы уже не могут дать более раннее событие.
         while pending and pending[0][0] < (b + 1) * _S5 - width:
@@ -104,34 +104,47 @@ def _future(radius):
 class CrystalBody:
     """Конечное тело в 3+1. Из итератора выходят (время, место, местное поле)."""
 
-    def __init__(self, extent=2., radius=1.5):
+    def __init__(self, extent=2., radius=1.5, *, probes=None):
         if not (math.isfinite(extent) and math.isfinite(radius) and extent > 0 and radius > 0):
             raise ValueError("Нужны положительные конечные размеры тела и окна")
         p, star = crystal([(0., 0.)] + [(-extent, extent)] * 3, radius, shadow=True)
         self.xyz = p[:, 1:]
         self.xyz.setflags(write=False)
-        self._field = np.zeros(len(p), complex)
+        shape = () if probes is None else (probes,)
+        self._field = np.zeros((len(p), *shape), complex)
+        self._pending = np.zeros_like(self._field)
         self._sources = {}
         self._outlets = {}
-        self._events = self._order(radius, (star[:, 1:] ** 2).sum(1))
-        self._head = next(self._events)
-        self._incoming = [[] for _ in p]
+        self._open = np.zeros(len(p), bool)
+        self._radius = radius
+        self._spatial = (star[:, 1:] ** 2).sum(1)
+        self._order(0.)
+        ends = []
         # Пространственные каналы идут вдоль осей до соседнего места в теле.
         # На начальном срезе в каждом направлении приходит покой.
         for axis in range(3):
             lines = np.roll(self.xyz, -axis, axis=1)
             ids = np.lexsort(lines.T)
             same = (lines[ids[1:], 1:] == lines[ids[:-1], 1:]).all(1)
-            for i, j in zip(ids[:-1][same], ids[1:][same]):
-                length = abs(lines[i, 0] - lines[j, 0])
-                self._incoming[i].append((-math.inf, j, length, 0j))
-                self._incoming[j].append((-math.inf, i, length, 0j))
+            ends.append(np.stack([ids[:-1][same], ids[1:][same]], axis=1))
+        self.edges = np.concatenate(ends)
+        self._dst, self._src = np.concatenate([self.edges, self.edges[:, ::-1]]).T
+        self._length = np.linalg.norm(self.xyz[self._dst] - self.xyz[self._src], axis=1)
+        self._due = np.full(len(self._dst), -np.inf)
+        self.flight = np.zeros((len(self._dst), *shape), complex)
 
-    @staticmethod
-    def _order(radius, spatial):
-        for t, star in _future(radius):
-            for i in np.flatnonzero(spatial + star * star <= radius * radius):
-                yield t, i
+    def _order(self, start):
+        self._events = _future(self._radius, start)
+        self._slice()
+
+    def _slice(self):
+        self.time, star = next(self._events)
+        self._active = self._spatial + star * star <= self._radius ** 2
+        self._sites = np.flatnonzero(self._active)
+
+    @property
+    def _head(self):
+        return self.time, self._sites[0]
 
     def contact(self, x, y, z):
         """Место тела, ближайшее к заданной точке."""
@@ -153,45 +166,76 @@ class CrystalBody:
             self._outlets[site] = receive
         else:
             raise TypeError("Нужен приёмник (t, амплитуда) или None")
+        self._open[site] = receive is not None
 
     def read(self, sites=slice(None)):
         """Снимок местного поля без продвижения истории."""
         return self._field[sites].copy()
 
+    def push(self, sites, wave):
+        """Встречные импульсы складываются до первого события контакта."""
+        np.add.at(self._pending, sites, wave)
+
     def listen(self, contact, sites):
         """Продолжать историю. На каждом событии контакта читать весь одновременный срез."""
         if not isinstance(contact, (int, np.integer)) or not 0 <= contact < len(self.xyz):
             raise IndexError(contact)
-        for t, i, _ in self:
-            if i == contact:
-                while self._head[0] == t:
-                    next(self)
+        while True:
+            heard = self._active[contact]
+            self.step()
+            if heard:
                 yield self.read(sites)
 
     def __iter__(self):
         return self
 
     def __next__(self):
-        (t, i), self._head = self._head, next(self._events)
-        # Строго внутри будущего конуса. Пролетающие мимо события волну не меняют.
-        local = self._field[i]
-        source = self._sources.get(i)
-        if source is not None:
+        t, i = self._head
+        self.step(single=True)
+        return t, i, self._field[i]
+
+    def advance(self, until):
+        """Все события строго до границы. Сама граница остаётся доступна входам."""
+        if not math.isfinite(until):
+            raise ValueError("Нужна конечная граница")
+        while self.time < until:
+            self.step()
+
+    def step(self, *, single=False):
+        """В равное время соседи не могут повлиять друг на друга."""
+        t, active, ids = self.time, self._active, self._sites
+        if single:
+            ids = ids[:1]
+            active = np.zeros_like(active)
+            active[ids] = True
+        self._field[ids] += self._pending[ids]
+        self._pending[ids] = 0
+        for i, source in tuple(self._sources.items()):
+            if not active[i]:
+                continue
             try:
-                local += source(t) if callable(source) else next(source)
+                self._field[i] += source(t) if callable(source) else next(source)
             except StopIteration:
                 del self._sources[i]
-        arrived = [leg for leg in self._incoming[i] if leg[0] < t]
-        self._incoming[i] = [leg for leg in self._incoming[i] if leg[0] >= t]
-        # Местное продолжение и пришедшие волны равноправны. Отражение о среднее.
-        receive = self._outlets.get(i)
-        twice = 2 * (local + sum(leg[3] for leg in arrived)) / (1 + len(arrived) + (receive is not None))
-        self._field[i] = twice - local
-        for _, j, length, wave in arrived:
-            self._incoming[j].append((t + length, i, length, twice - wave))
-        if receive is not None:
-            receive(t, twice)
-        return t, i, self._field[i]
+        # Два встречных луча на ребро. Каждый меняет направление лишь по прибытии.
+        legs = np.flatnonzero((self._due < t) & active[self._dst])
+        dst = self._dst[legs]
+        twice = self._field.copy()
+        np.add.at(twice, dst, self.flight[legs])
+        count = 1 + np.bincount(dst, minlength=len(active)) + self._open
+        twice *= 2. / (count if twice.ndim == 1 else count[:, None])
+        self._field[ids] = twice[ids] - self._field[ids]
+        self.flight[legs] = twice[dst] - self.flight[legs]
+        self._due[legs] = t + self._length[legs]
+        self._dst[legs], self._src[legs] = self._src[legs], dst
+        if single and len(self._sites) > 1:
+            self._active[ids] = False
+            self._sites = self._sites[1:]
+        else:
+            self._slice()
+        for i in np.flatnonzero(active & self._open):
+            self._outlets[i](t, twice[i])
+        return t, ids
 
 
 def cut(n: int):

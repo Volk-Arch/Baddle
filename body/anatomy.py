@@ -73,7 +73,7 @@ class Anatomy:
     def drive(self, organ, frames, *, start=None, period=1.):
         """Каждый импульс входит один раз, при ближайшем событии своего контакта."""
         if start is None:
-            start = self.body._head[0]
+            start = self.body.time
         if not (np.isfinite(start) and np.isfinite(period) and period > 0):
             raise ValueError("Нужны конечное начало и положительный период сигнала")
         sites, rows = self.inputs[organ], iter(frames)

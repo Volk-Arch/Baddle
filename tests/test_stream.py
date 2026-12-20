@@ -22,7 +22,7 @@ class AnatomyTests(TestCase):
         ear = a.inputs['ear']
         self.assertTrue((np.diff(a.cochlea.hz) > 0).all())
         for i, j in zip(ear, ear[1:]):
-            self.assertIn(j, [v for _, v, _, _ in self.body._incoming[i]])
+            self.assertTrue(np.any(np.all(self.body.edges == sorted((i, j)), axis=1)))
         np.testing.assert_equal(xyz[ear, 1:], xyz[a.outputs['voice'], 1:])
         np.testing.assert_equal(xyz[a.inputs['eye']][:, [0, 2]], xyz[a.outputs['gaze'], :2])
 
@@ -98,8 +98,7 @@ class AnatomyTests(TestCase):
                 def collect(t, k, z, dest=energy):
                     dest[k] += abs(z)**2
                 a.outlet(key, collect)
-            while body._head[0] < 64:
-                next(body)
+            body.advance(64)
             self.assertFalse(body._sources)
             self.assertTrue(all(np.all(y > 0) for y in values.values()))
             return np.concatenate([body.read(), *values.values()])
@@ -109,6 +108,24 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_slice_matches_single_events_including_flight_and_outlets(self):
+        from body import wire
+        from memory.crystal import CrystalBody
+        a, b = CrystalBody(), CrystalBody()
+        received = [], []
+        for body, samples in zip((a, b), received):
+            p = wire(body, ear=[1j, 1, -1j], eye=[-.5], voice=lambda t, z, dst=samples: dst.append((t, z)))
+            body.push([p.skin, p.skin], [1j, 2])
+            self.assertFalse(body.read().any())
+        next(a)
+        a.advance(48)
+        while b.time < 48:
+            next(b)
+        np.testing.assert_equal(a.read(), b.read())
+        np.testing.assert_equal(a.flight, b.flight)
+        np.testing.assert_equal(received[0], received[1])
+        self.assertRaises(ValueError, a.advance, np.inf)
+
     def test_body_atlas_preserves_mirror_symmetry_without_routing(self):
         from scripts.bench_stream import body_atlas
         a = body_atlas(extent=2, duration=16, distributed=False)
@@ -136,7 +153,7 @@ class OrderTests(TestCase):
             self.assertTrue(any(value != 0 for _, value in channel))
             self.assertTrue(all(a[0] < b[0] for a, b in zip(channel, channel[1:])))
         emitted = sum(abs(value)**2 for channel in received for _, value in channel)
-        moving = sum(abs(w)**2 for legs in body._incoming for *_, w in legs)
+        moving = np.sum(abs(body.flight)**2)
         self.assertAlmostEqual(emitted + moving + np.sum(abs(body.read())**2), 1)
         body.outlet(p.voice, None)
         count = len(received[0])
@@ -149,7 +166,7 @@ class OrderTests(TestCase):
         from memory.crystal import CrystalBody
 
         def energy():
-            moving = sum(abs(w)**2 for legs in body._incoming for *_, w in legs)
+            moving = np.sum(abs(body.flight)**2)
             return moving + np.sum(abs(body.read())**2)
 
         for sign in (1, -1):

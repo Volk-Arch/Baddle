@@ -643,7 +643,7 @@ def body_atlas(extent=5, start=0, duration=64, pulse=(1.,), *, distributed=True)
         p = wire(body)
         inputs = [p.ear, p.eye, p.skin, p.balance, p.heart]
         outputs = [p.voice, p.motor, p.gaze]
-    edges = np.array([(i, j) for i, legs in enumerate(body._incoming) for _, j, _, _ in legs if i < j])
+    edges = body.edges
     n = len(body.xyz)
     incoming, outgoing = np.zeros((len(inputs), n)), np.zeros((len(outputs), n))
     pulse, end = tuple(pulse), start + duration
@@ -658,27 +658,25 @@ def body_atlas(extent=5, start=0, duration=64, pulse=(1.,), *, distributed=True)
     width = 192
     for begin in range(0, n, width):
         sites = order[begin:begin+width]
-        body = CrystalBody(extent)
-        body._field = np.zeros((n, len(sites)), complex)
+        body = CrystalBody(extent, probes=len(sites))
         for k, sinks in enumerate(outputs):
             def collect(t, wave, row=k):
                 outgoing[row, sites] += np.abs(wave)**2
             for sink in np.atleast_1d(sinks):
                 body.outlet(sink, collect)
-        while body._head[0] < start:
-            next(body)
+        body.advance(start)
         for site, unit in zip(sites, np.eye(len(sites))):
             body.connect(site, probe(unit))
         last = np.full(n, start, dtype=float)
         groups = np.array([np.isin(sites, s) for s in inputs], dtype=float)
         measure = begin < len(sources)
         power = np.zeros_like(incoming)
-        while body._head[0] < end:
-            t, i, field = next(body)
+        while body.time < end:
+            t, i = body.step()
             if measure:
                 incoming[:, i] += (t - last[i]) * power[:, i]
                 last[i] = t
-                power[:, i] = groups @ (np.abs(field)**2)
+                power[:, i] = groups @ (np.abs(body.read(i).T)**2)
         if measure:
             incoming += (end - last) * power
     return SimpleNamespace(xyz=body.xyz, edges=edges, inputs=inputs, outputs=outputs,
