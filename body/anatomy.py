@@ -9,7 +9,7 @@ from body.vestibular import AXES
 from hearing.cochlea import CHANNELS, SR
 from hearing.stream import Cochlea
 from house.laws import BODY_HZ
-from vision.eye import cell_dirs, default_eye
+from vision.eye import ORIENTS, VIEW_PARTS, cell_dirs, default_eye, view_at
 
 
 def _faces(xyz):
@@ -62,6 +62,14 @@ class Anatomy:
         xy = np.rint(np.stack((v, u))*c).astype(int)+c
         cells, self.pixel = np.unique(xy[0]*len(eye)+xy[1], return_inverse=True)
         self.pixel = self.pixel.reshape(u.shape)
+        # Кольца мелких клеток сходятся к центру того же диска.
+        nr, ns = VIEW_PARTS
+        dx, dy = cell_dirs([1.], 2*np.pi*np.arange(ns)/ns)
+        rings = np.arange(1, nr+1)[:, None, None] * np.rint(np.stack((dy, dx), -1))
+        target = np.vstack((rings.reshape(-1, 2), [0, 0]))
+        grid = np.stack(np.divmod(cells, len(eye)), -1) - c
+        self.fovea = np.argmin(np.linalg.norm(target[:, None] - grid, axis=-1), axis=1)
+        self.axis = np.exp(2j*np.pi*np.arange(ORIENTS)/ORIENTS) / np.sqrt(ORIENTS)
         self.inputs = dict(ear=_spiral(ear)[:len(self.cochlea.hz)], eye=eye.flat[cells],
                            skin=skin[1:].ravel(), balance=skin[0, :len(AXES)], heart=skin[0, -1:])
         self.outputs = dict(voice=_spiral(voice), motor=motor[c, c-1:c-1+len(BODY_LINKS)],
@@ -72,7 +80,13 @@ class Anatomy:
         z = np.where(sight.seen[..., None], sight.z, 0)
         field = np.zeros(len(self.inputs['eye']), complex)
         np.add.at(field, self.pixel, z.sum(axis=-1))
-        return field / np.sqrt(z.shape[-1]*np.bincount(self.pixel.ravel()))
+        field /= np.sqrt(z.shape[-1]*np.bincount(self.pixel.ravel()))
+        if sight.fine is not None:
+            # На периферии остаётся фаза движения. В фовее ориентации θ и θ+π
+            # совпадают, их естественная фаза 2θ. В центре — цветовой тон.
+            v = view_at(sight, [sight.gaze], None, None, VIEW_PARTS)[0]
+            field[self.fovea] = np.r_[v[:-2].reshape(-1, ORIENTS) @ self.axis, complex(*v[-2:])]
+        return field
 
     def drive(self, organ, frames, *, start=None, period=1.):
         """Каждый импульс входит один раз, при ближайшем событии своего контакта."""

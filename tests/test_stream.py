@@ -32,7 +32,7 @@ class AnatomyTests(TestCase):
         z = np.zeros(a.pixel.shape + (8,), complex)
         seen = np.zeros(a.pixel.shape, bool)
         z[-1, 0, 0], z[-1, 13, 0] = 1j, -1j
-        sight = SimpleNamespace(z=z, seen=seen)
+        sight = SimpleNamespace(z=z, seen=seen, fine=None)
         seen[-1, 0] = True
         right = a.retina(sight)
         seen[-1, 13] = True
@@ -42,6 +42,29 @@ class AnatomyTests(TestCase):
         self.assertGreater(x[right.imag.argmax()], 0)
         self.assertLess(x[both.imag.argmin()], 0)
         self.assertAlmostEqual(both.sum(), 0)
+
+    def test_foveal_orientation_turns_at_double_angle_and_keeps_periphery(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from vision.eye import ORIENTS, VIEW_PARTS
+        a = self.organs
+        z = np.zeros((*a.pixel.shape, ORIENTS), complex)
+        z[-1, 0, 0] = 1j
+        sight = SimpleNamespace(z=z, seen=np.ones(a.pixel.shape, bool), gaze=(0., 0.), fine=None)
+        outer = a.retina(sight)
+        sight.fine = object()
+        modes = np.zeros((np.prod(VIEW_PARTS), ORIENTS))
+        self.assertEqual(len(set(a.fovea)), len(modes)+1)
+        for k in range(ORIENTS):
+            modes[:] = 0
+            modes[0, k] = 1
+            view = np.r_[modes.ravel(), .2, .3]
+            with patch('body.anatomy.view_at', return_value=view[None]):
+                got = a.retina(sight)
+            expected = outer.copy()
+            expected[a.fovea[0]] = np.exp(2j*np.pi*k/ORIENTS) / np.sqrt(ORIENTS)
+            expected[a.fovea[-1]] = .2+.3j
+            np.testing.assert_allclose(got, expected)
 
     def test_stepped_surface_and_batched_probe_match_one_physical_source(self):
         from body.anatomy import Anatomy
