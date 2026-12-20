@@ -1158,126 +1158,75 @@ def history_response(ear, eye, *, start=0, interval=110, lag=0, pause=350, durat
     return np.stack((full, emitted))
 
 
-def history_stream(ear, eye, start):
-    """Две сцены по 500 мс. Одна и та же проба разностей на разных участках порядка."""
-    from memory.crystal import CrystalBody, TAU
-    from body.anatomy import Anatomy
-    body = CrystalBody(5, probes=7)
-    a = Anatomy(body)
-    for sites in a.outputs.values():
-        for site in sites:
-            body.outlet(site, lambda t, z: None)
-    ea, vi = a.inputs["ear"], a.inputs["eye"]
-    sound, image = ear[0]-ear[1], eye[0]-eye[1]
-
-    def cycle(t0, record=False):
-        body._field.fill(0)
-        body._pending.fill(0)
-        body.flight.fill(0)
-        body.advance(t0)
-        m = np.zeros((len(body.xyz), 4))
-        for t in range(1350 if record else 1351):
-            i, j = divmod(t, 500)
-            if record and i < 2:
-                if j < len(sound):
-                    body._pending[ea, 0] += ear[i, j]
-                if j % 50 == 0:
-                    body._pending[vi, 1:3] += eye[[i, 1-i]].T
-            for d in (0, 1):
-                if 0 <= t-d < 1000:
-                    j = (t-d) % 500
-                    if j < len(sound):
-                        body._pending[ea, 3+d] += sound[j]
-                    if j % 50 == 0:
-                        body._pending[vi, 5+d] += image
-            while body.time < t0+t+1:
-                _, ids = body.step()
-                z = body._field[ids]
-                # При перпендикулярных нормалях след равен 2 Re(ухо* глаз).
-                if record:
-                    m[ids, :2] += 2*(z[:, :1].conj()*z[:, 1:3]).real
-                m[ids, 2:] += (z[:, 3:5].conj()*z[:, 5:]).real * [t < 1350, t > 0]
-        return m
-
-    # Первый сдвиг √τ τ^k длиннее всего показа. Вторая кратность
-    # оставляет время для контроля сразу после показа. У часов нет сброса.
-    period = np.sqrt(TAU)
-    while period < 1350:
-        period *= TAU
-    trace = cycle(start, True)
-    q = np.column_stack((trace[:, 2], cycle(start+1350)[:, 2], cycle(start+2*period)[:, 2:]))
-    return q.T @ trace[:, :2]
-
-
 def history_check(folder, seeds):
-    """Одиночные импульсы и поток на контактах, по две перестановки на старт."""
-    from scipy.signal import resample_poly
+    """Звук и вид вместе до конца источника. Потом каждому звуку один и тот же прожитый срез."""
     from body.anatomy import Anatomy
-    from hearing.cochlea import SR, CHANNELS
+    from hearing.cochlea import FRAME_S
     from hearing.stream import Cochlea
     from memory.crystal import CrystalBody
     from scripts.render import look as fixate
     from vision.optics import frames
 
-    def run(pair, name):
-        for lag in (0, 40):
-            trials = []
-            for seed in seeds:
-                x, y = pair(np.random.default_rng(seed), seed % 2)
-                trials.append(history_response(x, y, start=40 + seed*19 % 127, lag=lag))
-            direct, swapped, live, first, second = np.stack(trials).T
-            single = (direct > 0).sum(1) + (swapped < 0).sum(1)
-            jointly = (first > 0).sum(1) + (second < 0).sum(1)
-            print(f"{name} lag={lag} n={len(seeds)} | full, ports | paired {(direct > swapped).sum(1)} "
-                  f"| live {(live > 0).sum(1)} | single / {2*len(seeds)} {single} | normal {jointly}", flush=True)
+    body = CrystalBody(5)
+    organs = Anatomy(body)
+    sounds, views = [], []
+    for stem, name in FILES:
+        sr, pcm = wavfile.read(folder / (stem + ".wav"))
+        # Кадры источника включают последний неполный хвост записи.
+        hop = round(sr * FRAME_S)
+        starts = np.arange(0, len(pcm), hop)
+        power = [np.add.reduceat(abs(z)**2, starts) for z in Cochlea(sr).bands(pcm / 32768.)]
+        sounds.append(np.sqrt(np.stack(power, 1) / np.diff(np.r_[starts, len(pcm)])[:, None]))
+        pic = cv2.imread(str(folder / name))[:, :, ::-1].copy()
+        views.append(organs.retina(fixate(default_eye(), frames(pic), (0., 0.))))
+    templates = abs(np.stack(views))**2
+    templates /= np.linalg.norm(templates, axis=1, keepdims=True)
+    for organ in organs.outputs:
+        organs.outlet(organ, lambda t, k, z: None)
+    energy = np.zeros(len(organs.outputs['gaze']))
 
-    a = Anatomy(CrystalBody(5))
-    run(lambda rng, _: [np.exp(2j*np.pi*rng.random((2, n)))/np.sqrt(n)
-                        for n in (len(a.inputs["ear"]), len(a.inputs["eye"]))], "phase")
-    audio, pics = [], []
-    stems = sorted([f for f, _ in FILES] + CHECK)
-    if not all((folder / p).is_file() for p in [s+".wav" for s in stems] + [p for _, p in FILES]):
-        print("Для опыта с записями нужны локальные WAV и фото из FILES и CHECK")
-        return
-    for stem in stems:
-        sr, x = wavfile.read(folder / (stem + ".wav"))
-        x = resample_poly(x.astype(float)/32768., SR, sr)
-        width = round(.48*SR)
-        i = (len(x)-width)//2
-        bands = np.zeros((480, CHANNELS), complex)
-        list(Cochlea().bands(x[i:i+width], bands))
-        if np.any(bands):
-            audio.append(bands)
-    for name in sorted((p for _, p in FILES), key=str.lower):
-        frame = cv2.imread(str(folder / name))[:, :, ::-1].copy()
-        pics.append(a.retina(fixate(default_eye(), frames(frame), (0., 0.))))
-    print(f"{len(audio)} nonempty sounds, {len(pics)} photos")
-    if len(audio) < 4:
-        raise ValueError("Нужны четыре непустые записи для двух независимых половин")
-    audio, pics = np.stack(audio), np.stack(pics)
-    spectra = np.linalg.norm(audio, axis=1)
+    def collect(t, k, z):
+        energy[k] += abs(z)**2
 
-    def media(rng, fold, sounds=spectra):
-        # Оба предъявления из одной половины, средний фон только из другой.
-        for bank in (sounds, pics):
-            mask = np.arange(len(bank)) % 2 == fold
-            x = bank[mask][rng.choice(mask.sum(), 2, replace=False)] - bank[~mask].mean(0)
-            yield x/np.linalg.norm(x, axis=tuple(range(1, x.ndim)), keepdims=True)
+    def play(organs_in, stream):
+        organs.drive(organs_in, stream)
+        while body._sources:
+            body.step()
 
-    run(media, "media")
-    stream = []
+    def experience(order, pairing):
+        body.restore(rest, start)
+        play(('ear', 'eye'), (np.concatenate((row, views[pairing[i]]))
+                              for i in order for row in sounds[i]))
+        past, now = body.snapshot(), body.time
+        scores = []
+        for sound in sounds:
+            body.restore(past, now)
+            energy.fill(0)
+            play('ear', sound)
+            scores.append(templates @ energy)
+        return np.stack(scores)
+
+    organs.outlet('gaze', collect)
+    rest, start = body.snapshot(), body.time
+    choices, paired = [], []
+    ids = np.arange(len(sounds))
     for seed in seeds:
-        x, y = media(np.random.default_rng(seed), seed % 2, audio)
-        stream.append(history_stream(x, y/np.sqrt(10), 40 + seed*19 % 127))
-    direct, swapped = np.stack(stream).T
-    print(f"stream | same, next, return, return+1 | paired {(direct > swapped).sum(1)} "
-          f"| single / {2*len(seeds)} {(direct > 0).sum(1) + (swapped < 0).sum(1)}")
+        rng = np.random.default_rng(seed)
+        p, order = rng.permutation(ids), rng.permutation(ids)
+        q = p[ids ^ 1]
+        a, b = experience(order, p), experience(order, q)
+        for score, answer in ((a, p), (b, q)):
+            best = score == score.max(1, keepdims=True)
+            choices.extend(best[ids, answer] / best.sum(1))
+        paired.extend((a[ids, p] > a[ids, q]) & (b[ids, q] > b[ids, p]))
+    print(f"gaze | top 1 of {len(ids)}: {sum(choices):g}/{len(choices)} "
+          f"| both swapped preferences: {sum(paired)}/{len(paired)}")
 
 
 def pair_channels(body):
     """Пути встречи. Последние каналы — новые пустые выходы текущего среза."""
     n = len(body.xyz)
-    legs = np.flatnonzero((body._due < body.time) & body._active[body._dst])
+    legs = body.arrivals()
     exits = np.flatnonzero(body._active & body._open)
     paths = np.r_[body._sites, n+legs, n+len(body.flight)+np.arange(len(exits))]
     return paths, np.r_[body._sites, body._dst[legs], exits]

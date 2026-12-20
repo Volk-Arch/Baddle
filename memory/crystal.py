@@ -133,7 +133,7 @@ class CrystalBody:
         self.edges = np.concatenate(ends)
         self._dst, self._src = np.concatenate([self.edges, self.edges[:, ::-1]]).T
         self._length = np.linalg.norm(self.xyz[self._dst] - self.xyz[self._src], axis=1)
-        self._due = np.full(len(self._dst), -np.inf)
+        self._sent = np.full(len(self._dst), -np.inf)
         self.flight = np.zeros((len(self._dst), *shape), complex)
 
     def _order(self, start):
@@ -217,18 +217,18 @@ class CrystalBody:
         """При совпавших маршрутах разность двух лучей больше не слышна узлам."""
         x, y = np.split(self.flight, 2)
         a, b = np.split(self._dst, 2)
-        ta, tb = np.split(self._due, 2)
+        ta, tb = np.split(self._sent, 2)
         same = (a == b) & (ta == tb)
         trapped = float(np.sum(np.abs(x[same]-y[same])**2) / 2)
         return dict(local=float(np.sum(np.abs(self._field)**2)),
                     moving=max(0., float(np.sum(np.abs(self.flight)**2)) - trapped), trapped=trapped)
 
     def snapshot(self):
-        """Точно сохраняем срез, включая сторону и время следующего прихода каждого луча."""
+        """Сохраняем срез, включая направление и событие отправки каждого луча."""
         import base64
         ends = np.concatenate(self.edges.T)
         arrays = dict(local=self._field, pending=self._pending, flight=self.flight,
-                      due=self._due, flipped=self._dst != ends)
+                      sent=self._sent, flipped=self._dst != ends)
         return {key: base64.b64encode(x.tobytes()).decode('ascii') for key, x in arrays.items()}
 
     def restore(self, data, until):
@@ -236,9 +236,9 @@ class CrystalBody:
         import base64
         flipped = np.zeros_like(self._dst, dtype=bool)
         for key, x in dict(local=self._field, pending=self._pending, flight=self.flight,
-                           due=self._due, flipped=flipped).items():
+                           sent=self._sent, flipped=flipped).items():
             x[:] = np.frombuffer(base64.b64decode(data[key], validate=True), x.dtype).reshape(x.shape)
-            if not np.all(np.isfinite(x) | ((key == 'due') & np.isneginf(x.real))):
+            if not np.all(np.isfinite(x) | ((key == 'sent') & np.isneginf(x.real))):
                 raise ValueError(f"Неконечные значения в теле ({key})")
         self._dst[:], self._src[:] = np.concatenate(self.edges.T), np.concatenate(self.edges.T[::-1])
         self._dst[flipped], self._src[flipped] = self._src[flipped], self._dst[flipped]
@@ -269,6 +269,12 @@ class CrystalBody:
         while self.time < until:
             self.step()
 
+    def arrivals(self, active=None):
+        """Первое событие приёмника строго внутри конуса будущего отправки."""
+        if active is None:
+            active = self._active
+        return np.flatnonzero(active[self._dst] & (self.time - self._sent > self._length))
+
     def step(self, *, single=False):
         """В равное время соседи не могут повлиять друг на друга."""
         t, active, ids = self.time, self._active, self._sites
@@ -286,7 +292,7 @@ class CrystalBody:
             except StopIteration:
                 del self._sources[i]
         # Два встречных луча на ребро. Каждый меняет направление лишь по прибытии.
-        legs = np.flatnonzero((self._due < t) & active[self._dst])
+        legs = self.arrivals(active)
         dst = self._dst[legs]
         twice = self._field.copy()
         np.add.at(twice, dst, self.flight[legs])
@@ -294,7 +300,7 @@ class CrystalBody:
         twice *= 2. / (count if twice.ndim == 1 else count[:, None])
         self._field[ids] = twice[ids] - self._field[ids]
         self.flight[legs] = twice[dst] - self.flight[legs]
-        self._due[legs] = t + self._length[legs]
+        self._sent[legs] = t
         self._dst[legs], self._src[legs] = self._src[legs], dst
         if single and len(self._sites) > 1:
             self._active[ids] = False

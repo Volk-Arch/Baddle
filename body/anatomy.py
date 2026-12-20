@@ -88,19 +88,32 @@ class Anatomy:
             field[self.fovea] = np.r_[v[:-2].reshape(-1, ORIENTS) @ self.axis, complex(*v[-2:])]
         return field
 
-    def drive(self, organ, frames, *, start=None, period=1.):
-        """Каждый импульс входит один раз, при ближайшем событии своего контакта."""
-        if start is None:
+    def drive(self, organ, frames, *, start=None, period=None):
+        """Без меток берём один кадр на срез с событием органа. Каждый контакт
+        принимает свою часть один раз, когда до него доходит очередь."""
+        if start is not None and not np.isfinite(start):
+            raise ValueError("Нужно конечное начало сигнала")
+        if period is not None and not (np.isfinite(period) and period > 0):
+            raise ValueError("Нужен конечный положительный период источника")
+        if period is not None and start is None:
             start = self.body.time
-        if not (np.isfinite(start) and np.isfinite(period) and period > 0):
-            raise ValueError("Нужны конечное начало и положительный период сигнала")
-        sites, rows = self.inputs[organ], iter(frames)
+        # У совместного кадра один источник, даже если часть поверхности молчит.
+        organs = (organ,) if isinstance(organ, str) else organ
+        sites = np.concatenate([self.inputs[name] for name in organs])
+        rows = iter(frames)
         pending = np.zeros(len(sites), complex)
-        index = 0
+        index, last = 0, None
+
+        def available(t):
+            if period is None:
+                return last != t
+            return start + index*period <= t
 
         def sample(t, k):
-            nonlocal index
-            while start + index*period <= t:
+            nonlocal index, last
+            if start is not None and t < start:
+                return 0j
+            while available(t):
                 try:
                     frame = next(rows)
                 except StopIteration:
@@ -109,6 +122,7 @@ class Anatomy:
                     break
                 pending[:] += np.asarray(frame).reshape(len(sites))
                 index += 1
+                last = t
             value, pending[k] = pending[k], 0j
             return value
 
@@ -116,7 +130,7 @@ class Anatomy:
             self.body.connect(site, lambda t, k=k: sample(t, k))
 
     def hear(self, packets, **timing):
-        """Поток пакетов моно PCM. Период задаётся для одного отсчёта."""
+        """Поток пакетов моно PCM. Если источник задаёт период, он относится к отсчёту."""
         def bands():
             for pcm in packets:
                 yield from np.stack(list(self.cochlea.bands(pcm)), axis=1)

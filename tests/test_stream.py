@@ -111,6 +111,22 @@ class AnatomyTests(TestCase):
         self.assertEqual(h(5), rows[:, 2].sum())
         self.assertRaises(StopIteration, h, 6)
 
+    def test_untimed_scene_follows_contact_events_even_after_relabelling_time(self):
+        a = self.organs
+        rows = np.arange(12).reshape(3, 4) + 1j
+        for stamps in ((0., .1, 25.), (4., 200., 201.)):
+            a.drive(('balance', 'heart'), iter(rows))
+            sites = np.r_[a.inputs['balance'], a.inputs['heart']]
+            x, y, z, heart = [self.body._sources[i] for i in sites]
+            first, second, third = stamps
+            self.assertEqual(heart(first), rows[0, 3])
+            self.assertEqual(x(first), rows[0, 0])
+            self.assertEqual(y(second), rows[:2, 1].sum())
+            self.assertEqual(heart(second), rows[1, 3])
+            self.assertEqual(z(third), rows[:, 2].sum())
+            self.assertEqual(x(third), rows[1:, 0].sum())
+            self.assertRaises(StopIteration, x, third + 1)
+
     def test_cochlea_packet_boundaries_are_inaudible_at_all_outlets(self):
         from body.anatomy import Anatomy
         from memory.crystal import CrystalBody
@@ -175,7 +191,7 @@ class AnatomyTests(TestCase):
         # Вторая копия теряет только разность лучей с одинаковым будущим.
         a, b = np.split(body.flight, 2)
         x, y = np.split(body._dst, 2)
-        t, u = np.split(body._due, 2)
+        t, u = np.split(body._sent, 2)
         same = (x == y) & (t == u)
         self.assertGreater(np.linalg.norm(a[same, 1]-b[same, 1]), .1)
         a[same, 1] = b[same, 1] = (a[same, 1]+b[same, 1])/2
@@ -473,8 +489,22 @@ class OrderTests(TestCase):
             next(b)
         np.testing.assert_equal(a.read(), b.read())
         np.testing.assert_equal(a.flight, b.flight)
+        np.testing.assert_equal(a._sent, b._sent)
         np.testing.assert_equal(received[0], received[1])
         self.assertRaises(ValueError, a.advance, np.inf)
+
+    def test_first_causal_receiver_is_determined_by_the_departure_event(self):
+        from memory.crystal import CrystalBody
+        body = CrystalBody()
+        body.step()
+        seen = np.zeros(len(body.flight), bool)
+        while not seen.all():
+            distance = np.linalg.norm(body.xyz[body._dst] - body.xyz[body._src], axis=1)
+            allowed = body._active[body._dst] & (body.time - body._sent > distance)
+            before = body._sent.copy()
+            t, _ = body.step()
+            np.testing.assert_equal(body._sent, np.where(allowed, t, before))
+            seen |= allowed
 
     def test_shared_reflection_only_changes_pairs_at_one_event(self):
         from scripts.bench_stream import scatter_pair
