@@ -476,6 +476,58 @@ class OrderTests(TestCase):
         np.testing.assert_equal(received[0], received[1])
         self.assertRaises(ValueError, a.advance, np.inf)
 
+    def test_shared_reflection_only_changes_pairs_at_one_event(self):
+        from scripts.bench_stream import scatter_pair
+        rng = np.random.default_rng(37)
+        x = rng.normal(size=(7, 7)) + 1j*rng.normal(size=(7, 7))
+        paths = np.array([4, 1, 3, 0, 6])
+        sites = np.array([2, 1, 1, 2, 1])
+        actual = scatter_pair(x, paths, sites)
+        separate = scatter_pair(x, paths, sites, shared=False)
+        sequential = x
+        for site in (1, 2):
+            p = paths[sites == site]
+            block = np.ix_(p, p)
+            np.testing.assert_allclose(actual[block], 2*x[block].mean()-x[block])
+            separate[block] = actual[block]
+            sequential = scatter_pair(sequential, p, sites[sites == site])
+        np.testing.assert_allclose(actual, separate)
+        np.testing.assert_allclose(actual, sequential)
+        self.assertAlmostEqual(np.linalg.norm(actual), np.linalg.norm(x))
+        np.testing.assert_allclose(scatter_pair(actual, paths, sites), x, atol=1e-13)
+
+    def test_pair_uses_live_routes_and_reverse_capture_is_attainable(self):
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import pair_layers, scatter_pair
+        body = CrystalBody(1, probes=2)
+        body.advance(40)
+        n = len(body.xyz)
+        fields = np.random.default_rng(38).normal(size=(n, 2))
+        body.push(np.arange(n), fields)
+        x = np.vstack([fields, body.flight])
+        free = np.outer(*x.T)
+        layers = []
+        for _, paths, sites in pair_layers(body, 56):
+            layers.append((paths, sites))
+            free = scatter_pair(free, paths, sites, shared=False)
+            live = np.vstack([body.read(), body.flight])
+            np.testing.assert_allclose(free, np.outer(*live.T), atol=1e-12)
+        center = body.contact(0, 0, 0)
+        back = np.zeros_like(free)
+        back[center, center] = 1.
+        for layer in reversed(layers):
+            back = scatter_pair(back, *layer)
+        block = np.ix_(np.flatnonzero(body.xyz[:, 0] < 0), np.flatnonzero(body.xyz[:, 0] > 0))
+        u, s, vh = np.linalg.svd(back[block], full_matrices=False)
+        self.assertGreater(s[0], 0.)
+        pair = np.zeros_like(back)
+        pair[block] = np.outer(u[:, 0], vh[0])
+        for layer in layers:
+            pair = scatter_pair(pair, *layer)
+        self.assertAlmostEqual(pair[center, center].real, s[0])
+        body.outlet(center, lambda t, z: None)
+        self.assertRaises(ValueError, next, pair_layers(body, 60))
+
     def test_body_atlas_preserves_mirror_symmetry_without_routing(self):
         from scripts.bench_stream import body_atlas
         a = body_atlas(extent=2, duration=16, distributed=False)

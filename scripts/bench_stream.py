@@ -1274,6 +1274,91 @@ def history_check(folder, seeds):
           f"| single / {2*len(seeds)} {(direct > 0).sum(1) + (swapped < 0).sum(1)}")
 
 
+def pair_layers(body, stop):
+    """Группы приходов из штатного порядка. Обратное чтение требует закрытого тела."""
+    if body._open.any():
+        raise ValueError("Открытый выход уносит часть парной амплитуды")
+    while body.time < stop:
+        legs = np.flatnonzero((body._due < body.time) & body._active[body._dst])
+        paths = np.r_[body._sites, len(body.xyz)+legs]
+        sites = np.r_[body._sites, body._dst[legs]]
+        t, _ = body.step()
+        yield t, paths, sites
+
+
+def scatter_pair(pair, paths, sites, *, shared=True):
+    """Две различимые истории. На общем событии проверяем одно отражение на d² путях."""
+    from scipy import sparse
+    size = len(pair)
+    count = np.bincount(sites)
+    inc = sparse.csr_matrix((1/np.sqrt(count[sites]), (sites, paths)), shape=(len(count), size))
+    owner = np.empty(size, dtype=int)
+    owner[paths] = sites
+    common = inc.T @ inc
+    diag = np.ones(size)
+    diag[paths] = -1
+    u = 2*common + sparse.diags(diag)
+    result = (u @ (u @ pair).T).T
+    if shared:
+        # Для разных событий остаётся U ⊗ U. Общие блоки читаем до рассеяния.
+        row, col = common.nonzero()
+        group = owner[row]
+        total = np.zeros(len(count), dtype=pair.dtype)
+        np.add.at(total, group, pair[row, col])
+        result[row, col] = 2*total[group]/count[group]**2 - pair[row, col]
+    return result
+
+
+def pair_check():
+    """Квадратичный по числу каналов эталон только для малого кристалла."""
+    from memory.crystal import CrystalBody
+    body = CrystalBody(2, probes=2)
+    start = 400
+    body.advance(start)
+    center, near = body.contact(0, 0, 0), body.contact(1, 0, 0)
+    body.push([center, near], np.eye(2))
+    size = len(body.xyz) + len(body.flight)
+    target = np.zeros((size, size))
+    target[center, center] = 1
+    pair = target.copy()
+    neighbor = np.zeros_like(pair)
+    neighbor[near, near] = 1
+    layers, samples = [], []
+    direct = 1.
+    for t, paths, sites in pair_layers(body, start+900):
+        pair = scatter_pair(pair, paths, sites)
+        neighbor = scatter_pair(neighbor, paths, sites)
+        d = np.count_nonzero(sites == center)
+        if d:
+            direct *= (2/d**2-1)**2
+        a, b = body.read([center, near]).diagonal()
+        samples.append([t-start, pair[center, center]**2, abs(a)**4, direct,
+                        neighbor[near, near]**2, abs(b)**4])
+        if t < start+100:
+            layers.append((paths, sites))
+    samples = np.array(samples)
+    print("ms | center shared/free/no return | neighbor shared/free")
+    for lo, hi in [(0, 100), (100, 300), (300, 600), (600, 900)]:
+        rows = samples[(samples[:, 0] >= lo) & (samples[:, 0] < hi)]
+        print(lo, hi, rows[:, 1:].mean(0).round(7))
+
+    # Обратный ход от цели. На старте разрешены только местные поля с разных сторон.
+    left, right = np.flatnonzero(body.xyz[:, 0] < 0), np.flatnonzero(body.xyz[:, 0] > 0)
+    print("100 ms | retained, best two sites, best product, direct check")
+    for shared in (False, True):
+        back = target
+        for layer in reversed(layers):
+            back = scatter_pair(back, *layer, shared=shared)
+        block = back[np.ix_(left, right)]
+        u, s, vh = np.linalg.svd(block, full_matrices=False)
+        probe = np.zeros_like(target)
+        probe[np.ix_(left, right)] = np.outer(u[:, 0], vh[0])
+        for layer in layers:
+            probe = scatter_pair(probe, *layer, shared=shared)
+        print("shared" if shared else "free", back[center, center]**2,
+              np.max(block**2), s[0]**2, probe[center, center]**2)
+
+
 def body_atlas(extent=5, start=0, duration=64, pulse=(1.,), *, distributed=True):
     """Независимые пробы из покоя. Внутренних меток и обратной подачи нет."""
     from body import wire
@@ -1982,6 +2067,7 @@ def main():
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--pair", action="store_true", help="Удержание пары и захват из разных половин тела")
     study.add_argument("--transfer", nargs="+", type=int, metavar="SEED",
                        help="Перенос прогноза на другие записи ESC-50 по группам источников")
     study.add_argument("--next", nargs="+", type=int, metavar="SEED",
@@ -1996,6 +2082,8 @@ def main():
                        help="Пропущенный центр и связь вида со звуком на разных проекциях порядка")
     args = parser.parse_args()
     host_threads()
+    if args.pair:
+        return pair_check()
     if args.transfer:
         return transfer_check(args.folder, args.transfer)
     if args.next:
