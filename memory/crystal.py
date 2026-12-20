@@ -473,17 +473,21 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         """Норма начальной скорости единичного импульса в каждом узле."""
         return abs(omega) * torch.linalg.vector_norm(h_val_t, dim=-1)
 
-    def propagate(x, backward: bool, weights=h_val_t):
+    def evolve(x, action, backward=False):
+        """Один и тот же ряд Чебышёва для локального оператора со спектром в [−1, 1]."""
         cs = cb if backward else cf
         t0 = x
         out = cs[0] * t0
-        t1 = _spmv(x, weights)
+        t1 = action(x)
         out = out + cs[1] * t1
         for m in range(2, order + 1):
-            t2 = 2.0 * _spmv(t1, weights) - t0
+            t2 = 2.0 * action(t1) - t0
             out = out + cs[m] * t2
             t0, t1 = t1, t2
         return out
+
+    def propagate(x, backward: bool, weights=h_val_t):
+        return evolve(x, lambda wave: _spmv(wave, weights), backward)
 
     # Записываем только линейный шаг с фиксированной геометрией. У каждой
     # нити и CUDA-очереди свои рабочие буферы, результат не живёт в графе.
@@ -531,7 +535,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
         n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, reverse=reverse, step=step, gather=gather, hop=hop, past=past, future=future, front=front, order=order_response,
-        neighbors=h_idx_t, weights=h_val_t, velocity=velocity, local_rate=local_rate,
+        neighbors=h_idx_t, weights=h_val_t, velocity=velocity, local_rate=local_rate, evolve=evolve,
         delays=delays, arrive=arrive, ticks=ticks, layers=cone)
     return hit
 

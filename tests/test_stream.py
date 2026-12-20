@@ -466,6 +466,33 @@ class StreamTests(TestCase):
         torch.testing.assert_close((y.conj()*reply).sum(), -(reverse.conj()*x).sum(),
                                    atol=1e-4, rtol=1e-5)
 
+    def test_opposed_waves_conserve_power_and_cancel_on_an_empty_lattice(self):
+        from scripts.bench_stream import cavity, paired_step, phase_record
+        torch, dev = torch_device()
+        lat, sites = self.bc._lat, self.bc.medium.sites
+        phases = np.random.default_rng(45).uniform(0, 2*np.pi, (8, *sites.shape))
+        x = torch.exp(1j*torch.as_tensor(phases, device=dev)).to(self.bc.H.dtype)
+        trace = phase_record(lat, sites, x, .98, paired=True)
+        torch.testing.assert_close(trace, phase_record(lat, sites, x, .98), atol=1e-5, rtol=1e-4)
+        area = .02 * phase_record(lat, sites, x, .98, feedback=.02, paired=True)
+        step = paired_step(lat, area)
+        h = x.new_zeros(2, lat.n)
+        emitted = 0
+        for frame in x:
+            h = step(h)
+            emitted = emitted + h[:, sites].abs().square().sum()
+            h[:, sites] = frame / np.sqrt(2)
+        power = h.abs().square().sum()
+        torch.testing.assert_close(power + emitted, x.abs().square().sum())
+        for _ in range(8):
+            h = step(h)
+        torch.testing.assert_close(h.abs().square().sum(), power)
+        # Обмен слоями сохраняет вход, меняет знак разностного выхода.
+        empty, result, reverse = cavity(lat, sites, torch.stack([0*area, area, -area]), x, 8)
+        self.assertFalse(empty.any())
+        self.assertGreater(float(result.norm()), 1e-6)
+        torch.testing.assert_close(result, -reverse)
+
     def test_cut_is_reversible_and_does_not_change_shared_geometry(self):
         torch, _ = torch_device()
         bc = self.bc

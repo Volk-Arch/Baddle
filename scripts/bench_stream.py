@@ -184,7 +184,7 @@ def replay_pairs(lat, sites, x, pause=32, *, repeats=1):
     return float(delta.norm()/len(x)**.5), int((match > 0).sum())
 
 
-def phase_record(lat, sites, frames, keep, *, feedback=0.):
+def phase_record(lat, sites, frames, keep, *, feedback=0., paired=False):
     """Непрерывная запись по суммарному полю. None отпускает контакты на один такт."""
     h = area = None
     j = lat.neighbors
@@ -198,14 +198,19 @@ def phase_record(lat, sites, frames, keep, *, feedback=0.):
         if h is None:
             if frame is None:
                 continue
-            h = frame.new_zeros((*frame.shape[:-2], lat.n))
-            energy = h.real.new_zeros(h.shape)
-            flux = h.real.new_zeros((*h.shape, j.shape[1]))
-        h = keep * lat.step(h, area=area)
+            shape = (*frame.shape[:-2], lat.n)
+            energy = frame.real.new_zeros(shape)
+            flux = energy.new_zeros((*shape, j.shape[1]))
+            h = frame.new_zeros((*frame.shape[:-2], 2, lat.n) if paired else shape)
+            if paired:
+                area = flux.clone()
+        h = keep * (paired_step(lat, area)(h) if paired else lat.step(h, area=area))
         if frame is not None:
-            h[..., sites] = frame
-        energy.add_(h.abs().square())
-        flux.add_((h[..., :, None] * h[..., j].conj()).imag)
+            h[..., sites] = frame.unsqueeze(-3) / np.sqrt(2) if paired else frame
+        # В двух слоях ребро идёт из p в q и из q в p. Суммируем оба тока.
+        field = h if paired else h.unsqueeze(-2)
+        energy.add_(field.abs().square().sum(-2))
+        flux.add_((field[..., :, None] * field.flip(-2)[..., j].conj()).imag.sum(-3))
         if feedback:
             area = feedback * coherence()  # Только для следующего такта.
     if h is None:
@@ -261,7 +266,45 @@ def phase_mirror(lat, sites, area, probe, pause, *, restore=True):
     return 1j * (torch.stack(reply[::-1], dim=-3).conj() - probe)
 
 
-def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=False):
+def paired_step(lat, area, opposed=True):
+    """Две волны. Встречный ход в базисе p,q соединяет слои через M и Mᵀ."""
+    torch, _ = torch_device()
+    w = lat.weights * (1 + area.square()).rsqrt()
+    a = area if opposed else 1j * area
+    weights = torch.stack((w*(1+a), w*(1-a)), dim=-3)
+
+    def action(h):
+        v = (h[..., lat.neighbors] * weights).sum(-1)
+        return v.flip(-2) if opposed else v
+
+    return lambda h: lat.evolve(h, action)
+
+
+def cavity(lat, sites, area, probe, pause, *, boundary="open", opposed=True):
+    """Непрерывный прямой ход. На выходе только волна после окончания пробы."""
+    if boundary not in ("open", "closed", "delay"):
+        raise ValueError(boundary)
+    step = paired_step(lat, area, opposed)
+    h = probe.new_zeros((*probe.shape[:-3], 2, lat.n))
+    for frame in probe.unbind(-3):
+        h = step(h)
+        h[..., sites] = frame.unsqueeze(-3) / np.sqrt(2)
+    outside = 0
+    response = []
+    for _ in range(pause):
+        h = step(h)
+        outgoing = h[..., sites]
+        p, q = outgoing.unbind(-3)
+        response.append((p-q) * ((1 if opposed else 1j) / np.sqrt(2)))
+        if boundary != "closed":
+            h[..., sites] = outside
+            if boundary == "delay":
+                outside = outgoing
+    torch, _ = torch_device()
+    return torch.stack(response, dim=-3)
+
+
+def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
     """Каждое фото встречается с каждым звуком ровно в одной из независимых историй."""
     torch, dev = torch_device()
     n = len(x)
@@ -285,15 +328,27 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=False):
         for src, dst, expected in [(0, 1, pairs), (1, 0, pairs.argsort(1))]:
             probe = torch.zeros_like(x)
             probe[:, :, src] = x[:, :, src]
-            reply = read(probe)[:, :, :, dst].flatten(2)
+            reply = read(probe)[:, :, :, dst]
+            if study == "closure":
+                # Все полные окна после подачи, без подбора лучшей задержки.
+                reply = reply.unfold(2, x.shape[1], 1).sum(2).transpose(-1, -2)
+            reply = reply.flatten(2)
             # Кандидаты доступны только измерителю. Ничья не считается успехом.
-            scores = (reply @ x[:, :, dst].flatten(1).conj().T).real
-            target = scores.gather(2, expected[..., None]).squeeze(-1)
-            best_other = scores.scatter(2, expected[..., None], -torch.inf).amax(2)
-            hits = target > best_other
+            def wins(scores):
+                target = scores.gather(2, expected[..., None]).squeeze(-1)
+                rival = scores.scatter(2, expected[..., None], -torch.inf).amax(2)
+                return target, target > rival
+
+            match = reply @ x[:, :, dst].flatten(1).conj().T
+            target, hits = wins(match.real)
             by_view = hits.gather(1, pairs) if src == 1 else hits
+            controls = ""
+            if study == "closure":
+                checks = (match.real.roll(1, 0), -match.real, match.imag, -match.imag, match.abs())
+                counts = [int(wins(s)[1].sum()) for s in checks]
+                controls = f"| other/−Re/Im/−Im/abs {counts} "
             print(f"  {label} {src}→{dst} | strict top 1 {int(hits.sum())}/{n*n} "
-                  f"| first {int(by_view[:, first].sum())}/{n*len(first)} "
+                  f"{controls}| first {int(by_view[:, first].sum())}/{n*len(first)} "
                   f"| mean cosine {float((target / reply.norm(dim=-1).clamp_min(1e-12)).mean()):.3f}", flush=True)
 
     def echo(label, trace, gain=0.):
@@ -301,6 +356,13 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=False):
         measure(label, lambda p: phase_echo(lat, sites, trace[:, None], p, pause, keep, area=area))
 
     print(f"seed {seed} ω={lat.omega:.2f} pause {pause}", flush=True)
+    if study == "closure":
+        gain = 1 - keep
+        area = gain * phase_record(lat, sites, frames(), keep, feedback=gain, paired=True)[:, None]
+        for wall in ("open", "closed", "delay"):
+            measure(wall, lambda p: cavity(lat, sites, area, p, pause, boundary=wall))
+        measure("parallel", lambda p: cavity(lat, sites, area, p, pause, opposed=False))
+        return
     current = phase_record(lat, sites, frames(), keep)
     echo("echo", current)
     if study:
@@ -431,7 +493,7 @@ def novel_audio(core, folder):
     return novel / novel.norm(dim=(1, 2), keepdim=True).clamp_min(1e-12)
 
 
-def scan_atlas(folder, trials=1, *, seeds=None):
+def scan_atlas(folder, trials=1, *, seeds=None, study="mirror"):
     from memory.crystal import Resonator, contact_sites, cut, lattice
     lat = lattice(2048, 32)
     # Среднеквадратичная начальная скорость импульса за зерно равна единице.
@@ -441,9 +503,9 @@ def scan_atlas(folder, trials=1, *, seeds=None):
         core = BeliefCore(lat.n, k_bonds=lat.k)
         x = core.medium.project(contact_signals(core, folder))
         x = x / x.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
-        novel = novel_audio(core, folder)
+        novel = novel_audio(core, folder) if study == "mirror" else None
         for seed in seeds:
-            echo_check(fast, core.medium.sites, x, seed=seed, study=True, novel=novel)
+            echo_check(fast, core.medium.sites, x, seed=seed, study=study, novel=novel)
         return
     points = cut(lat.n)[0]
     local = np.linalg.norm(points - points[0], axis=1).argsort(kind="stable")[:16, None]
@@ -757,10 +819,15 @@ def main():
     parser.add_argument("--gaze", action="store_true")
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
-    parser.add_argument("--mirror", nargs="+", type=int, metavar="SEED",
-                        help="Перестройка связей и возврат волны на локальных фото и WAV")
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument("--mirror", nargs="+", type=int, metavar="SEED",
+                       help="Перестройка связей и возврат волны на локальных фото и WAV")
+    study.add_argument("--closure", nargs="+", type=int, metavar="SEED",
+                       help="Встречные волны и обмен на контактах без разворота пробы")
     args = parser.parse_args()
     host_threads()
+    if args.closure:
+        return scan_atlas(args.folder, seeds=args.closure, study="closure")
     if args.mirror:
         return scan_atlas(args.folder, seeds=args.mirror)
     if args.atlas is not None:
