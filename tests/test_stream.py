@@ -9,6 +9,47 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_changes_only_keep_direction_and_return_to_silence(self):
+        from scripts.bench_stream import changes
+        torch, dev = torch_device()
+        x = torch.tensor([[3+2j, 3-4j, 1-4j]], device=dev)
+        expected = x.new_tensor([[1+1j, -1j, -1, -1+1j]])
+        torch.testing.assert_close(changes(x), expected)
+        torch.testing.assert_close(changes(7*x), expected)
+
+    def test_order_echo_requires_a_shared_future_on_one_slice(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        # Два одновременных входа и одна встреча. Между входами нет ребра.
+        events = np.array([[0, -1], [0, 1], [2, 0]], dtype=float)
+        ports = np.array([[0], [1]])
+        frame = torch.tensor([[[1], [1j]]], device=dev)
+        cue = frame[:, None].clone()
+        cue[:, :, 1] = 0
+        for links in ("all", "indirect", "direct"):
+            channel = OrderEcho(events, ports, links)
+            trace = channel.record([frame, None])
+            echo = channel.echo(trace, cue)
+            self.assertEqual(channel.depth, int(links != "direct"))
+            expected = 0j if links == "direct" else 1j
+            torch.testing.assert_close(echo[0, 0, 0, 1, 0], frame.new_tensor(expected))
+            self.assertFalse(channel.record([frame]).any())
+
+    def test_direct_contact_trace_needs_no_propagation(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        events = np.array([[0, 0], [1, 0]], dtype=float)
+        ports = np.array([[0], [1]])
+        x = torch.tensor([[[[1], [0]], [[0], [1j]]]], device=dev)
+        for links in ("indirect", "direct"):
+            channel = OrderEcho(events, ports, links)
+            trace = channel.record(x.unbind(1))
+            cue = x.clone()
+            cue[:, :, 1] = 0
+            echo = channel.echo(trace, cue)
+            expected = 1j if links == "direct" else 0j
+            torch.testing.assert_close(echo[0, 0, 1, 1, 0], x.new_tensor(expected))
+
     def test_coordinates_and_galois_shadow(self):
         from memory.crystal import TAU, crystal
         shift = np.array([.25, -.5])

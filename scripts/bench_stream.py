@@ -304,6 +304,83 @@ def cavity(lat, sites, area, probe, pause, *, boundary="open", opposed=True):
     return torch.stack(response, dim=-3)
 
 
+def changes(x):
+    """Рост, спад или покой каждой квадратуры, включая выход в тишину."""
+    silence = x[:, :1] * 0
+    delta = x.diff(dim=1, prepend=silence, append=silence)
+    return delta.real.sign() + 1j * delta.imag.sign()
+
+
+class OrderEcho:
+    """Один такт на прямое следствие. Запись не вмешивается в ход по порядку."""
+
+    def __init__(self, events, ports, links="all"):
+        from memory.crystal import _covers
+        torch, dev = torch_device()
+        site, copies, i, j, depth = _covers(events)
+        self.size, self.depth = len(copies), int(depth.max())
+        contacts = site[ports]
+        self.ports = torch.as_tensor(contacts, device=dev)
+        if links != "all":
+            direct = np.isin(i, contacts) & np.isin(j, contacts)
+            select = {"direct": direct, "indirect": ~direct}[links]
+            i, j = i[select], j[select]
+        self.i, self.j = (torch.as_tensor(k, device=dev) for k in (i, j))
+        w = 1 / np.sqrt(np.bincount(i)[i] * np.bincount(j)[j])
+        self.w = torch.as_tensor(w, dtype=torch.float32, device=dev)
+        if links == "direct":
+            # Остаются только сдвинутые на такт корреляции самих входов.
+            self.w.zero_()
+            self.depth = 0
+
+    def walk(self, h, reverse=False):
+        i, j = (self.j, self.i) if reverse else (self.i, self.j)
+        return h.new_zeros(h.shape).index_add_(-1, j, h.index_select(-1, i) * self.w)
+
+    def record(self, frames):
+        h = None
+        for frame in frames:
+            if h is None:
+                if frame is None:
+                    continue
+                h = frame.new_zeros(len(frame), self.size)
+                energy = self.w.new_zeros(h.shape)
+                flux = self.w.new_zeros(len(frame), len(self.i))
+            old, h = h, self.walk(h)
+            if frame is not None:
+                h.index_add_(-1, self.ports.flatten(), frame.flatten(1))
+            energy += h.abs().square()
+            flux += (h[:, self.j] * old[:, self.i].conj()).imag
+        if h is None:
+            raise ValueError("Нужен хотя бы один кадр входа")
+        scale = (energy[:, self.i] * energy[:, self.j]).sqrt()
+        return flux / scale.masked_fill(scale == 0, 1)
+
+    def echo(self, trace, probe):
+        """G† iJ G на соседних тактах. По исчерпании порядка поле пусто."""
+        torch, _ = torch_device()
+        frames = probe.unbind(1)
+        h = probe.new_zeros(len(probe), self.size)
+        path = []
+        for t in range(len(frames) + self.depth):
+            h = self.walk(h)
+            if t < len(frames):
+                h.index_add_(-1, self.ports.flatten(), frames[t].flatten(1))
+            path.append(h)
+        g = h.new_zeros(len(trace), *h.shape)
+        current = 1j * trace[:, None]
+        result = []
+        for t in reversed(range(len(path))):
+            g = self.walk(g, reverse=True)
+            if t:
+                g.index_add_(-1, self.j, current * path[t-1][:, self.i])
+            if t+1 < len(path):
+                g.index_add_(-1, self.i, -current * path[t+1][:, self.j])
+            if t < len(frames):
+                result.append(g[..., self.ports])
+        return torch.stack(result[::-1], 2)
+
+
 def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
     """Каждое фото встречается с каждым звуком ровно в одной из независимых историй."""
     torch, dev = torch_device()
@@ -339,23 +416,32 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
                 rival = scores.scatter(2, expected[..., None], -torch.inf).amax(2)
                 return target, target > rival
 
-            match = reply @ x[:, :, dst].flatten(1).conj().T
+            candidates = x[:, :, dst].flatten(1)
+            match = reply @ candidates.conj().T
             target, hits = wins(match.real)
+            norm = reply.norm(dim=-1) * candidates.norm(dim=-1)[expected]
             by_view = hits.gather(1, pairs) if src == 1 else hits
             controls = ""
             if study == "closure":
                 checks = (match.real.roll(1, 0), -match.real, match.imag, -match.imag, match.abs())
                 counts = [int(wins(s)[1].sum()) for s in checks]
                 controls = f"| other/−Re/Im/−Im/abs {counts} "
+            if study == "order":
+                controls = f"| other {int(wins(match.real.roll(1, 0))[1].sum())} "
+                if dst == 1:
+                    r = reply.unflatten(2, (x.shape[1], x.shape[-1]))
+                    inside = (r[:, :, 1:-1].flatten(2) @ x[:, 1:-1, dst].flatten(1).conj().T).real
+                    controls += f"| inside {int(wins(inside)[1].sum())} "
             print(f"  {label} {src}→{dst} | strict top 1 {int(hits.sum())}/{n*n} "
                   f"{controls}| first {int(by_view[:, first].sum())}/{n*len(first)} "
-                  f"| mean cosine {float((target / reply.norm(dim=-1).clamp_min(1e-12)).mean()):.3f}", flush=True)
+                  f"| mean cosine {float((target / norm.clamp_min(1e-12)).mean()):.3f}", flush=True)
 
     def echo(label, trace, gain=0.):
         area = gain * trace[:, None] if gain else None
         measure(label, lambda p: phase_echo(lat, sites, trace[:, None], p, pause, keep, area=area))
 
-    print(f"seed {seed} ω={lat.omega:.2f} pause {pause}", flush=True)
+    if study != "order":
+        print(f"seed {seed} ω={lat.omega:.2f} pause {pause}", flush=True)
     if study == "closure":
         gain = 1 - keep
         area = gain * phase_record(lat, sites, frames(), keep, feedback=gain, paired=True)[:, None]
@@ -363,9 +449,13 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
             measure(wall, lambda p: cavity(lat, sites, area, p, pause, boundary=wall))
         measure("parallel", lambda p: cavity(lat, sites, area, p, pause, opposed=False))
         return
-    current = phase_record(lat, sites, frames(), keep)
-    echo("echo", current)
-    if study:
+    if study == "order":
+        trace = lat.record(frames())
+        measure("order", lambda p: lat.echo(trace, p))
+    else:
+        current = phase_record(lat, sites, frames(), keep)
+        echo("echo", current)
+    if study == "mirror":
         from itertools import chain, repeat
         rest = repeat(None, len(first)*(x.shape[1]+pause))
         echo("rest", phase_record(lat, sites, chain(frames(first), rest, frames(order[len(first):])), keep))
@@ -383,7 +473,9 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
         # Ответ сопоставляется с классом того звука, который звучал с выбранным видом.
         probe = x.new_zeros((len(novel), *x.shape[1:]))
         probe[:, :, 1] = novel
-        if study:
+        if study == "order":
+            response = lat.echo(trace, probe)
+        elif study == "mirror":
             response = phase_mirror(lat, sites, area, probe, pause)
         else:
             response = phase_echo(lat, sites, current[:, None], probe, pause, keep)
@@ -493,6 +585,57 @@ def novel_audio(core, folder):
     return novel / novel.norm(dim=(1, 2), keepdim=True).clamp_min(1e-12)
 
 
+def order_check(core, x, novel, seeds):
+    """События и часы фиксированы. Меняем пространственную метрику и расположение входов."""
+    from memory.crystal import TAU as t, cut
+    points, shadow = cut(core.n)
+    time = points[:, 0]
+    # Ортонормированные столбцы. Шесть осей икосаэдра дополняют три исходных.
+    ico = np.array([[1, t, 0], [-1, t, 0], [0, 1, t], [0, -1, t], [t, 0, 1], [t, 0, -1]]) / np.sqrt(2*(1+t*t))
+    mixed = (shadow[:, 1:4] + shadow[:, 4:] @ ico) / np.sqrt(2)
+    # Плоскость пяти направлений, без генерации новой мозаики Пенроуза.
+    angle = 2*np.pi*np.arange(5)/5
+    star = np.stack((np.cos(angle), np.sin(angle)), 1) * np.sqrt(2/5)
+    five = np.column_stack((shadow[:, [1, 2, 4, 5, 6]] @ star, shadow[:, 3])).round(10)
+    rotation = np.linalg.qr(np.random.default_rng(42).standard_normal((9, 3)))[0]
+    # Одинаковая ожидаемая квадратичная длина с проекцией девяти осей на три.
+    s = shadow[:, 1:] / np.sqrt(3)
+    fixed = core.medium.sites.cpu().numpy()
+    events = changes(x)
+    unseen = changes(novel) if novel is not None else None
+    # Контроль длительности. Энергия двух границ неподвижного вида за всю фиксацию.
+    held = events.clone()
+    held[:, :-1, 0] = events[:, :1, 0] * np.sqrt(2 / x.shape[1])
+    held[:, -1, 0] = 0
+    for seed in seeds:
+        rng = np.random.default_rng([seed, 1])
+        ports = rng.permutation(core.n)[:fixed.size].reshape(fixed.shape)
+        simultaneous = rng.permutation(np.flatnonzero(time == 0))[:fixed.size].reshape(fixed.shape)
+
+        def run(label, coords, contact, drive=events, check=None, *, links="all"):
+            channel = OrderEcho(np.column_stack((time, coords)), contact, links)
+            print(f"seed {seed} {label} | sites {channel.size} edges {len(channel.i)} depth {channel.depth}", flush=True)
+            echo_check(channel, contact, drive, pause=32 + x.shape[1] - drive.shape[1],
+                       seed=seed, novel=check, study="order")
+
+        run("3+1 fixed", points[:, 1:4], fixed)
+        run("3+1", points[:, 1:4], ports)
+        run("9D", points[:, 1:] / np.sqrt(3), ports)
+        run("shadow fixed", s, fixed)
+        run("shadow analog", s, ports, x, novel)
+        run("shadow", s, ports, events, unseen)
+        run("direct", s, ports, links="direct")
+        run("indirect", s, ports, links="indirect")
+        # Все входы на одном срезе. Прямых причинных рёбер между ними нет.
+        run("slice 3+1", points[:, 1:4], simultaneous)
+        run("slice shadow", s, simultaneous)
+        run("slice unscaled", shadow[:, 1:], simultaneous)
+        run("slice five", five, simultaneous)
+        run("slice random", shadow[:, 1:] @ rotation, simultaneous)
+        run("slice ico", mixed, simultaneous, events, unseen)
+        run("slice held", mixed, simultaneous, held, unseen)
+
+
 def scan_atlas(folder, trials=1, *, seeds=None, study="mirror"):
     from memory.crystal import Resonator, contact_sites, cut, lattice
     lat = lattice(2048, 32)
@@ -503,6 +646,8 @@ def scan_atlas(folder, trials=1, *, seeds=None, study="mirror"):
         core = BeliefCore(lat.n, k_bonds=lat.k)
         x = core.medium.project(contact_signals(core, folder))
         x = x / x.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
+        if study == "order":
+            return order_check(core, x, novel_audio(core, folder), seeds)
         novel = novel_audio(core, folder) if study == "mirror" else None
         for seed in seeds:
             echo_check(fast, core.medium.sites, x, seed=seed, study=study, novel=novel)
@@ -824,8 +969,12 @@ def main():
                        help="Перестройка связей и возврат волны на локальных фото и WAV")
     study.add_argument("--closure", nargs="+", type=int, metavar="SEED",
                        help="Встречные волны и обмен на контактах без разворота пробы")
+    study.add_argument("--order", nargs="+", type=int, metavar="SEED",
+                       help="Поток изменений на прямых рёбрах порядка, разные проекции и контакты")
     args = parser.parse_args()
     host_threads()
+    if args.order:
+        return scan_atlas(args.folder, seeds=args.order, study="order")
     if args.closure:
         return scan_atlas(args.folder, seeds=args.closure, study="closure")
     if args.mirror:
