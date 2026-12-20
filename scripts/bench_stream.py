@@ -1317,20 +1317,27 @@ def scatter_pair(pair, paths, sites, *, shared=True):
 
 
 def open_step(pair, single, paths, sites, *, shared=True):
-    """Амплитуда двух оставшихся волн и матрица плотности одной. Выходы не возвращаются."""
+    """Две оси парной амплитуды. После ухода партнёра ведём остатки осей раздельно."""
     n = len(pair)
     extra = max(0, paths.max()+1-n)
-    if extra:
-        pair = np.pad(pair, ((0, extra),)*2)
-        single = np.pad(single, ((0, extra),)*2)
-    pair = scatter_pair(pair, paths, sites, shared=shared)
-    single = scatter_pair(single, paths, sites, shared=False)
-    # Выход любой из двух волн. Если вышли обе, в балансе две единицы.
-    flux = (abs(pair[n:])**2).sum(1) + (abs(pair[:, n:])**2).sum(0) + single.diagonal()[n:].real
-    if extra:
-        a, b = pair[:n, n:], pair[n:, :n]
-        single = single[:n, :n] + a @ a.conj().T + b.T @ b.conj()
-    return pair[:n, :n], single, flux
+
+    def advance(x, joint=False):
+        if extra:
+            x = np.pad(x, ((0, extra),)*2)
+        return scatter_pair(x, paths, sites, shared=joint)
+
+    pair = advance(pair, shared)
+    remaining = []
+    flux = np.empty((extra, 2))
+    for axis, (rho, x) in enumerate(zip(single, (pair, pair.T), strict=True)):
+        rho = advance(rho)
+        flux[:, axis] = (abs(x[n:])**2).sum(1) + rho.diagonal()[n:].real
+        if extra:
+            # Вышла вторая координата x. Суммируем по её выходам, сохраняя первую.
+            a = x[:n, n:]
+            rho = rho[:n, :n] + a @ a.conj().T
+        remaining.append(rho)
+    return pair[:n, :n], remaining, flux
 
 
 def protected_fraction(xyz, outlets, source):
@@ -1363,28 +1370,32 @@ def read_history(body, probe, until, *, shared=True):
     """Первая колонка уже прожита, во вторую входит единичная проба.
     В самом теле продолжается контроль без взаимодействия, отдельно считаем общий выход.
     """
-    old = np.r_[body._field[:, 0], body.flight[:, 0]]
-    q = np.zeros(len(old))
-    q[probe] = 1.
+    old = np.r_[body._field[:, 0]+body._pending[:, 0], body.flight[:, 0]]
+    probe = np.asarray(probe)
+    if probe.shape != (len(body.xyz),) or not np.isclose(np.vdot(probe, probe), 1., rtol=1e-12, atol=0):
+        raise ValueError("Нужна единичная волна на местах тела")
+    q = np.pad(probe, (0, len(body.flight)))
     if not old.imag.any():
         old = old.real
     weight = np.vdot(old, old).real
     if weight > 1 + 1e-12:
         raise ValueError("Начальная история должна иметь единичную норму")
-    body.push(probe, [0., 1.])
+    ids = np.flatnonzero(probe)
+    body.push(ids, np.outer(probe[ids], [0., 1.]))
     pair = np.outer(old, q)
     # Если первая волна уже ушла, проба всё равно приходит.
-    single = max(0., 1-weight)*np.outer(q, q)
+    single = (np.zeros_like(pair), max(0., 1-weight)*np.outer(q, q.conj()))
     received = []
     while body.time < until:
         paths, sites = pair_channels(body)
         pair, single, flux = open_step(pair, single, paths, sites, shared=shared)
         received.extend(flux)
         body.step()
-    received = np.asarray(received)
-    balance = received.sum() + 2*np.vdot(pair, pair).real + single.trace().real
-    np.testing.assert_allclose(balance, 1+weight, rtol=1e-10)
-    return received
+    received = np.asarray(received).reshape(-1, 2)
+    both = np.vdot(pair, pair).real
+    solo = np.array([rho.trace().real for rho in single])
+    np.testing.assert_allclose(received.sum(0)+both+solo, [weight, 1.], rtol=1e-10, atol=1e-12)
+    return received, 1-both-solo.sum()
 
 
 def probe_shadow(pair, single, ports):
@@ -1412,7 +1423,7 @@ def open_check():
     n = len(b.xyz)+len(b.flight)
     pair = np.zeros((n, n))
     pair[b.contact(-r, 0, 0), b.contact(r, 0, 0)] = 1.
-    single = np.zeros_like(pair)
+    single = (np.zeros_like(pair), np.zeros_like(pair))
     emitted = 0.
     print("ms | both inside, one inside, both gone | probe loss from pair, single")
     for wait in (100, 300, 900, 1800):
@@ -1424,34 +1435,48 @@ def open_check():
             if len(ports):
                 # Независимые пробы из местного канала. Каждая читает свой срез один раз.
                 power = 4/len(ports)**2
-                loss += power*np.array(probe_shadow(pair, single, ports))
+                loss += power*np.array(probe_shadow(pair, sum(single), ports))
                 empty += power
             pair, single, flux = open_step(pair, single, paths, sites)
             emitted += flux.sum()
             b.step()
-        p, s = np.vdot(pair, pair), single.trace()
+        p, s = np.vdot(pair, pair), sum(rho.trace() for rho in single)
         np.testing.assert_allclose(2*p+s+emitted, 2., atol=1e-10, rtol=0)
         print(wait, np.round([p, s, 1-p-s], 7), (loss/empty).round(9), flush=True)
 
-    print("coherent inputs | retained | output Y-Z shared, independent | half L1 over events")
-    for name, sources, signs in [
-            ('opposite', [(-r, 0, 0), (r, 0, 0)], [1, -1]),
-            ('equal', [(-r, 0, 0), (r, 0, 0)], [1, 1]),
-            ('Y', [(-r, 1, 0)], [1]), ('Z', [(-r, 0, 1)], [1])]:
-        b = CrystalBody(2, probes=2)
-        b.advance(400)
-        free = []
-        for k in outlets:
-            b.outlet(k, lambda t, z, k=k: free.append((k, np.vdot(z, z).real)))
-        b.push([b.contact(*p) for p in sources], np.outer(signs, [1., 0.])/np.linalg.norm(signs))
-        b.advance(2200)
-        free.clear()
-        retained = sum(b.energy().values())
-        measured = read_history(b, b.contact(0, 0, 0), 2500)
-        where, baseline = np.array(free).T
-        axis = np.where(np.isin(where, outlets[2:]), 1., -1.)
-        diff = [axis @ measured, axis @ baseline]
-        print(name, retained, np.round(diff, 9), abs(measured-baseline).sum()/2, flush=True)
+    basis = np.eye(len(b.xyz))
+    left, right, center, y, z = [basis[b.contact(*p)] for p in
+        [(-r, 0, 0), (r, 0, 0), (0, 0, 0), (-r, 1, 0), (-r, 0, 1)]]
+    odd, even = (left-right)/np.sqrt(2), (left+right)/np.sqrt(2)
+    print("history/probe | retained | emitted old,new shared/free | both gone | Y-Z shared/free | half L1")
+    for name, history, probe in [
+            ('odd/center', odd, center), ('even/center', even, center),
+            ('Y/center', y, center), ('Z/center', z, center),
+            ('odd/even', odd, even), ('odd/odd', odd, odd), ('left/right', left, right),
+            ('Y/right', y, right), ('Z/right', z, right)]:
+        held, measured, free, gone, axis = release_trial(history, probe, outlets)
+        output, baseline = measured.sum(1), free.sum(1)
+        print(name, round(held, 7), measured.sum(0).round(7), free.sum(0).round(7), round(gone, 7),
+              np.round([axis @ output, axis @ baseline], 7), abs(output-baseline).sum()/2, flush=True)
+
+
+def release_trial(history, probe, outlets, *, start=400, wait=1800, duration=300):
+    """Не меняем выходы между записью и пробой. Линейный контроль идёт по тем же событиям."""
+    from memory.crystal import CrystalBody
+    b = CrystalBody(2, probes=2)
+    b.advance(start)
+    free = []
+    for k in outlets:
+        b.outlet(k, lambda t, z, k=k: free.append((k, *abs(z)**2)))
+    ids = np.flatnonzero(history)
+    b.push(ids, np.outer(history[ids], [1., 0.]))
+    b.advance(start+wait)
+    free.clear()
+    held = sum(b.energy().values()) + np.vdot(b._pending, b._pending).real
+    measured, gone = read_history(b, probe, start+wait+duration)
+    events = np.asarray(free).reshape(-1, 3)
+    axis = np.where(np.isin(events[:, 0], outlets[2:]), 1., -1.)
+    return held, measured, events[:, 1:], gone, axis
 
 
 def symmetry_check():

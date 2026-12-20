@@ -534,8 +534,8 @@ class OrderTests(TestCase):
         full = rng.normal(size=(5, 5)) + 1j*rng.normal(size=(5, 5))
         pair = full / np.linalg.norm(full)
         full = pair.copy()
-        single = np.zeros_like(full)
-        emitted = 0.
+        single = (np.zeros_like(full), np.zeros_like(full))
+        emitted = np.zeros(2)
         for _ in range(8):
             inside = rng.permutation(5)[:4]
             sites = np.array([0, 1, 1, 0, 0, 1])
@@ -545,10 +545,14 @@ class OrderTests(TestCase):
             pair, single, flux = open_step(pair, single, np.r_[inside, 5, 6], sites)
             np.testing.assert_allclose(pair, full[:5, :5], atol=1e-13)
             a, b = full[:5, 5:], full[5:, :5]
-            np.testing.assert_allclose(single, a @ a.conj().T + b.T @ b.conj(), atol=1e-13)
-            np.testing.assert_allclose(flux, (abs(full[new])**2).sum(1)+(abs(full[:, new])**2).sum(0))
-            emitted += flux.sum()
-            self.assertAlmostEqual(emitted + 2*np.vdot(pair, pair).real + single.trace().real, 2.)
+            np.testing.assert_allclose(single[0], a @ a.conj().T, atol=1e-13)
+            np.testing.assert_allclose(single[1], b.T @ b.conj(), atol=1e-13)
+            np.testing.assert_allclose(flux[:, 0], (abs(full[new])**2).sum(1))
+            np.testing.assert_allclose(flux[:, 1], (abs(full[:, new])**2).sum(0))
+            emitted += flux.sum(0)
+            solo = np.array([s.trace().real for s in single])
+            np.testing.assert_allclose(emitted + np.vdot(pair, pair).real + solo, 1., atol=1e-13, rtol=0)
+            self.assertAlmostEqual(1 - np.vdot(pair, pair).real - solo.sum(), (abs(full[5:, 5:])**2).sum())
 
     def test_third_wave_matches_explicit_joint_reflection_with_empty_exit(self):
         from scripts.bench_stream import probe_shadow
@@ -580,14 +584,37 @@ class OrderTests(TestCase):
         observed = []
         b.advance(400.)
         for site in outlets:
-            b.outlet(site, lambda t, z: observed.append(np.vdot(z, z).real))
+            b.outlet(site, lambda t, z: observed.append(abs(z)**2))
         b.push(source, [1j, 0])
         b.advance(3600.)
         self.assertAlmostEqual(sum(b.energy().values()), 2/3, places=8)
         observed.clear()
-        result = read_history(b, b.contact(0, 0, 0), 3620., shared=False)
+        probe = np.zeros(len(b.xyz), complex)
+        probe[b.contact(0, 0, 0)] = 1j
+        result, _ = read_history(b, probe, 3620., shared=False)
         self.assertGreater(result.sum(), 0.)
         np.testing.assert_allclose(result, observed, atol=1e-13)
+
+    def test_two_protected_waves_can_escape_together_only_with_even_total_parity(self):
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import release_trial
+        b = CrystalBody(2)
+        r = abs(b.xyz).max()
+        outlets = [b.contact(*p) for p in [(0, 0, r), (0, 0, -r), (0, r, 0), (0, -r, 0)]]
+        left, right = np.eye(len(b.xyz))[[b.contact(-r, 0, 0), b.contact(r, 0, 0)]]
+        odd, even = (left-right)/np.sqrt(2), (left+right)/np.sqrt(2)
+        _, together, free, both_gone, _ = release_trial(odd, odd, outlets, duration=30)
+        np.testing.assert_allclose(free, 0., atol=1e-25)
+        self.assertTrue((together.sum(0) > 0.001).all())
+        self.assertGreater(both_gone, 0.001)
+        _, mixed, _, gone, _ = release_trial(odd, even, outlets, duration=30)
+        self.assertAlmostEqual(gone, 0.)
+        # На выходах две чётности ортогональны. Фаза меняет их доли без смены контактов.
+        angled = (left+np.exp(1j*np.pi/3)*right)/np.sqrt(2)
+        for probe, share in [(left, .5), (angled, .25)]:
+            _, flux, _, gone, _ = release_trial(odd, probe, outlets, duration=30)
+            np.testing.assert_allclose(flux, (1-share)*mixed+share*together, atol=1e-13)
+            self.assertAlmostEqual(gone, share*both_gone)
 
     def test_repeated_symmetry_constraints_do_not_change_the_protected_projection(self):
         from body.anatomy import Anatomy
