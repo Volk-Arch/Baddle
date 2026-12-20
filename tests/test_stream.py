@@ -9,6 +9,53 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_direction_matches_retarded_minus_advanced_on_each_prefix(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        # Два общих следствия с разными наборами входов. На каждом свои часы.
+        events = np.array([[0, -2], [0, 0], [0, 2], [2, -1], [2, 1], [5, 0]], float)
+        field = OrderEcho(events, np.arange(3)[:, None])
+        frames = torch.tensor([[1, 0, 0], [0, 1j, 1], [0, 0, 0], [.5j, 0, -1],
+                               [1j, 1, 0], [0, -1j, .5]], device=dev)
+        ports = field.ports.flatten()
+        a = frames.new_zeros(field.size, field.size)
+        a[field.j, field.i] = field.w.to(a.dtype)
+        x = frames.new_zeros(len(frames), field.size)
+        x[:, ports] = frames
+        y = x @ a.T
+        degree = (a[:, ports] != 0).sum(1).clamp_min(1)
+        p = (x.abs().square() @ (a.T != 0).float()) / degree
+        for t, actual in enumerate(field.direction(frames[:, None, :, None])):
+            # Только s < r < t. Между соседями ни одного другого прихода.
+            d = torch.zeros_like(a)
+            for r in range(t):
+                for s in range(r):
+                    weight = p[r] * p[s] * (1 - p[s+1:r]).prod(0)
+                    d += weight[:, None] * (torch.outer(y[r], x[s].conj()) - torch.outer(y[s], x[r].conj()))
+            scale = torch.outer(y[:t].norm(dim=0), x[:t].norm(dim=0))
+            d = a * d / scale.masked_fill(scale == 0, 1)
+            expected = (a.mH @ d - d.mH @ a) @ x[t]
+            torch.testing.assert_close(actual[0, :, 0], expected[ports])
+
+    def test_reversing_history_flips_direction_but_not_simultaneous_overlap(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        field = OrderEcho(np.array([[0, -1], [0, 1], [2, 0]], float), np.array([[0], [1]]))
+        a, b, quiet = torch.tensor([[1, 0], [0, 1], [0, 0]], dtype=torch.complex64,
+                                   device=dev)[:, None, :, None]
+
+        def read(history):
+            return list(field.direction([*history, a]))[-1]
+
+        forward = read([a, b])
+        self.assertGreater(float(forward[0, 1, 0].real), 0)
+        torch.testing.assert_close(read([a] + [quiet] * 6 + [b]), forward)
+        torch.testing.assert_close(read([b, a]), -forward)
+        torch.testing.assert_close(read([a, b, a]), quiet)
+        x = a.new_tensor([[1, 0, 0], [0, 1, 0], [0, 0, 0]])
+        pairs = list(zip(x[:, None], field.walk(x)[:, None]))
+        torch.testing.assert_close(field.overlap(pairs), field.overlap(reversed(pairs)))
+
     def test_stream_matches_explicit_growing_modes_and_energy_balance(self):
         from scripts.bench_stream import OrderEcho
         torch, dev = torch_device()

@@ -416,6 +416,35 @@ class OrderEcho:
             history.extend(sent, received)
         return history.overlap()
 
+    def direction(self, frames):
+        """Знак последовательности на общих следствиях входов. Кадры — фазы или покой."""
+        torch, _ = torch_device()
+        contact = torch.isin(self.i, self.ports.flatten())
+        degree = torch.bincount(self.j[contact], minlength=self.size).clamp_min(1)
+        share = contact / degree[self.j]
+        prev = transfer = torch.zeros_like(self.w)
+        arrived = self.w.new_zeros(self.size)
+        cross = energy = 0
+        for frame in frames:
+            x = frame.new_zeros(len(frame), self.size)
+            x.index_add_(-1, self.ports.flatten(), frame.flatten(1))
+            y = self.walk(x)
+            # A†D − D†A на истории строго до кадра. Обе ветви знают одно прошлое.
+            direct = self.walk(self.walk(x, transfer=transfer), reverse=True)
+            inverse = self.walk(y, reverse=True, transfer=transfer)
+
+            # Доля пришедших контактов. В тишине у этого узла нет нового соседа.
+            power = x.abs().square()
+            p = self.walk(power, transfer=share).clamp_max(1)
+            a, b, step = x[:, self.i], y[:, self.j], p[:, self.j]
+            cross = cross + step * (b * prev.conj() - arrived[..., self.j] * a.conj())
+            prev = prev + step * (a - prev)
+            arrived = arrived + p * (y - arrived)
+            energy = energy + torch.stack((power, y.abs().square()))
+            scale = (energy[0, :, self.i] * energy[1, :, self.j]).sqrt()
+            transfer = self.w * cross / scale.masked_fill(scale == 0, 1)
+            yield (direct - inverse)[:, self.ports]
+
     def stream(self, frames):
         """Обмен на движущихся модах истории. Один отклик на каждый кадр."""
         history = EdgeHistory(self)
@@ -728,6 +757,14 @@ def order_trial(channel, x, seed, encode=phases):
               f"| same/new {wins(expected)} of {n*n} | other {wins(expected.roll(-1, 0))}", flush=True)
 
 
+def center_hits(scores, labels):
+    """Знакомый центр должен строго обойти все остальные."""
+    target = labels[..., None]
+    best = scores.gather(2, target).squeeze(2)
+    rival = scores.scatter(2, target, -float("inf")).amax(2)
+    return int((best > rival).sum())
+
+
 def changing_surround(channel, scenes, cues, center, ids):
     """Один поток. После первой серии меняем центры первого кольца на противоположные."""
     torch, _ = torch_device()
@@ -756,15 +793,40 @@ def changing_surround(channel, scenes, cues, center, ids):
             continue
         scores = (response[:, order.argsort()] @ center.conj().T).real
 
-        def hits(s, labels):
-            best = s.gather(2, labels[..., None]).squeeze(2)
-            rival = s.scatter(2, labels[..., None], -torch.inf).amax(2)
-            return int((best > rival).sum())
-
         labels = ids if index == 1 else new
-        result.append((hits(scores[:, :4], ids[:, :4]), hits(scores[:, :4], new[:, :4]),
-                       hits(scores[:, 4:], ids[:, 4:]), hits(scores, labels.roll(1, 0))))
+        result.append((center_hits(scores[:, :4], ids[:, :4]), center_hits(scores[:, :4], new[:, :4]),
+                       center_hits(scores[:, 4:], ids[:, 4:]), center_hits(scores, labels.roll(1, 0))))
     return result
+
+
+def ordered_surround(channel, scenes, cues, center, ids, show):
+    """Раздельно показываем края и центр. Вторая половина пачки видит обратный фильм."""
+    torch, _ = torch_device()
+    order = torch.as_tensor(np.random.default_rng(925).permutation(len(show)), device=ids.device)
+    sides = scenes[:, show].clone()
+    sides[:, :, 1] = 0
+    pair = torch.stack((sides, scenes[:, show] - sides), 2).flatten(1, 2)
+    study = torch.cat((pair, pair.flip(1)))
+    probes = torch.cat((cues[:, order], cues[:, order]))
+    ticks = 6
+
+    def frames():
+        for movie in (study, probes):
+            for frame in movie.unbind(1):
+                for _ in range(ticks):
+                    yield frame
+
+    replies = channel.direction(frames())
+    for _ in range(study.shape[1] * ticks):
+        next(replies)
+    response = torch.stack([sum(next(replies)[:, 1] for _ in range(ticks)) for _ in range(len(show))], 1)
+    forward, reverse = (response[:, order.argsort()][:, show] @ center.conj().T).real.chunk(2)
+    targets = ids[:, show]
+
+    # В прямой истории перед первой подсказкой ничего не было.
+    return (center_hits(forward, targets), center_hits(reverse, targets),
+            center_hits(forward[:, 1:], targets[:, :-1]), center_hits(reverse[:, 1:], targets[:, :-1]),
+            center_hits(forward, targets.roll(1, 0)))
 
 
 def surround_check(core, folder, seeds):
@@ -808,15 +870,10 @@ def surround_check(core, folder, seeds):
                 train = triplets[:, show].repeat_interleave(round(.18/GRAIN_S), 1)
                 trace = channel.record(channel.finite(train))
 
-                def wins(scores):
-                    target = scores.gather(2, ids[..., None]).squeeze(2)
-                    other = scores.scatter(2, ids[..., None], -torch.inf).amax(2)
-                    return int((target > other).sum())
-
                 def hits(a, b, memory):
                     probe = torch.stack((a, torch.zeros_like(a), b), 2)
                     reply = channel.echo(memory, probe.unsqueeze(2))[:, :, 0, 1]
-                    return wins((reply @ center.conj().T).real)
+                    return center_hits((reply @ center.conj().T).real, ids)
 
                 found = [hits(z[left], z[right], trace) for z in eye]
                 a, b = eye[1, left], eye[1, right]
@@ -833,12 +890,14 @@ def surround_check(core, folder, seeds):
                         power = 0
                         for _ in range(32):
                             power = power + (next(field)[:, :, 1] @ targets.conj().T).abs().square()
-                        counts.append(wins(power))
+                        counts.append(center_hits(power, ids))
                     return counts
 
                 cue = torch.stack((a, torch.zeros_like(a), b), 2)
                 print("  stream (old, new, unchanged, other)", changing_surround(channel, triplets, cue, center, ids),
                       flush=True)
+                print("  direction (next ±, previous ±, other)",
+                      ordered_surround(channel, triplets, cue, center, ids, show), flush=True)
                 overlap = channel.overlap(channel.circulate(train.unbind(1)))
                 rest = channel.overlap(channel.circulate(quadrants(train).unbind(1)))
                 delta = channel.overlap(channel.circulate(changes(train.unbind(1))))
