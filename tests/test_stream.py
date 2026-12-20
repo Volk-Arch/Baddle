@@ -192,6 +192,48 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_history_delay_matches_two_finite_lossless_turns(self):
+        from body.anatomy import Anatomy
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import history_response
+        body = CrystalBody(5, probes=7)
+        a = Anatomy(body)
+        rng = np.random.default_rng(123)
+        ear, eye = [np.exp(2j*np.pi*rng.random((2, len(a.inputs[k]))))/np.sqrt(len(a.inputs[k]))
+                    for k in ('ear', 'eye')]
+        expected = history_response(ear, eye, start=17, pause=60)
+        step = 1e-5
+        ports = []
+        for site in np.concatenate(list(a.outputs.values())):
+            body.outlet(site, lambda t, z: ports.append(z))
+        mass = np.zeros(len(body.xyz))
+        body.advance(17)
+        for i, stop in enumerate((127, 187)):
+            for k, pair in [('ear', ear), ('eye', eye)]:
+                body.push(a.inputs[k], pair[i, :, None]*[1, 1, 0, 0, 0, 0, k == 'ear'])
+            while body.time < stop:
+                _, ids = body.step()
+                # Грани перпендикулярны. Независимо от разложения по нормалям
+                # можно выделить смешанный член отдельным проходом одного входа.
+                total, sound = body.read(ids)[:, [0, 6]].T
+                mass[ids] += 2*(sound.conj()*(total-sound)).real
+        ports.clear()
+        body.push(a.inputs['ear'], (ear[0]-ear[1])[:, None]*[0, 1, 1, 1, 1, 0, 0])
+        body.push(a.inputs['eye'], (eye[0]-eye[1])[:, None]*[0, 0, 0, 0, 0, 1, 0])
+        end = body.time + 125
+        while body.time < end:
+            _, ids = body.step()
+            body._field[ids, 3:5] *= np.exp(-1j*step*mass[ids, None]*[1, -1])
+        out = np.stack(ports)
+        full = np.vstack((out, body.read(), body.flight))
+        # В неизменной геометрии вычитание остатка даёт ровно чистую пробу.
+        np.testing.assert_allclose(full[:, 1]-full[:, 0], full[:, 2], atol=1e-13)
+        np.testing.assert_allclose(np.linalg.norm(full[:, 2:5], axis=0), np.linalg.norm(ear[0]-ear[1]))
+        self.assertGreater(abs(expected[0, 3]), 1e-8)
+        for z, score in zip((full, out), expected[:, 3]):
+            slope = (z[:, 3]-z[:, 4])/(2*step)
+            self.assertAlmostEqual(-np.vdot(z[:, 5], slope).imag, score, places=8)
+
     def test_slice_matches_single_events_including_flight_and_outlets(self):
         from body import wire
         from memory.crystal import CrystalBody

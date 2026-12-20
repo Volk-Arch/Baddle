@@ -628,6 +628,191 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
               f"| nearest audio {int((labels[direct] == expected).sum())}/{len(novel)}", flush=True)
 
 
+def history_response(ear, eye, *, start=0, interval=110, lag=0, pause=350, duration=125):
+    """Две перестановки, две пробы и пять производных на одном порядке 3+1.
+    Строки результата — всё тело с выходами и только выходы. Столбцы —
+    две накопленные плотности, разность мгновенных, две со снятым собственным вкладом.
+    """
+    from body.anatomy import Anatomy
+    from memory.crystal import CrystalBody
+    if not (np.isfinite(start+interval+lag+pause+duration) and 0 <= start and
+            0 <= lag < interval and pause >= 0 and duration > 0):
+        raise ValueError("Нужны упорядоченные моменты опыта")
+    body = CrystalBody(5, probes=15)
+    a = Anatomy(body)
+    ear, eye = np.asarray(ear), np.asarray(eye)
+    ea, vi = a.inputs["ear"], a.inputs["eye"]
+    if ear.shape != (2, len(ea)) or eye.shape != (2, len(vi)):
+        raise ValueError("Нужны две пары сигналов на контактах уха и глаза")
+    mass = np.zeros((len(body.xyz), 2))
+    vector = np.zeros_like(mass)
+    emitted, work = np.zeros(5), np.zeros(5)
+
+    # 0:2 — истории, 2:4 — пробы, 4:9 — их вариации, 9:15 — две тройки направлений.
+    def enter(sites, z):
+        xyz = body.xyz[sites]
+        normal = -np.sign(xyz) * np.eye(3)[np.argmax(abs(xyz), axis=1)]
+        body._pending[sites, :2] += z
+        body._pending[sites, 9:] += (z[:, :, None]*normal[:, None, :]).reshape(len(sites), -1)
+
+    def observe(t, z):
+        emitted[:] -= (z[3].conj() * z[4:9]).imag
+
+    for site in np.concatenate(list(a.outputs.values())):
+        body.outlet(site, observe)
+
+    def advance(t):
+        while body.time < t:
+            _, ids = body.step()
+            intensity = abs(body._field[ids])**2
+            mass[ids] += intensity[:, :2]
+            vector[ids] += intensity[:, 9:].reshape(-1, 2, 3).sum(2)
+
+    # Поля двух историй идут независимо. Меняется только порядок образов.
+    body.advance(start)
+    for i in range(2):
+        advance(start + i*interval)
+        enter(ea, np.repeat(ear[i, :, None], 2, axis=1))
+        advance(start + i*interval + lag)
+        enter(vi, eye[[i, 1-i]].T)
+    advance(start + interval + lag + pause)
+
+    # В пробах нет остатка от показа. Старые волны нужны только третьему контролю.
+    body._pending[ea, 2] = ear[0] - ear[1]
+    body._pending[vi, 3] = eye[0] - eye[1]
+    stop = body.time + duration
+    while body.time < stop:
+        _, ids = body.step()
+        h, g, x, y = body._field[ids, :4].T
+        rate = np.column_stack((mass[ids], abs(h)**2 - abs(g)**2, mass[ids]-vector[ids]))
+        # Производная exp(-i ε rate) при ε = 0. Поправка остаётся на месте
+        # до следующей встречи и распространяется тем же рассеянием.
+        body._field[ids, 4:9] -= 1j * rate * x[:, None]
+        work += rate.T @ (x*y.conj()).real
+    full = emitted.copy()
+    for z in (body._field, body.flight):
+        full -= (z[:, 3].conj() @ z[:, 4:9]).imag
+    # Изометрия даёт независимое чтение по локальным встречам.
+    np.testing.assert_allclose(full, work, atol=1e-12, rtol=1e-10)
+    return np.stack((full, emitted))
+
+
+def history_stream(ear, eye, start):
+    """Две сцены по 500 мс. Одна и та же проба разностей на разных участках порядка."""
+    from memory.crystal import CrystalBody, TAU
+    from body.anatomy import Anatomy
+    body = CrystalBody(5, probes=7)
+    a = Anatomy(body)
+    for sites in a.outputs.values():
+        for site in sites:
+            body.outlet(site, lambda t, z: None)
+    ea, vi = a.inputs["ear"], a.inputs["eye"]
+    sound, image = ear[0]-ear[1], eye[0]-eye[1]
+
+    def cycle(t0, record=False):
+        body._field.fill(0)
+        body._pending.fill(0)
+        body.flight.fill(0)
+        body.advance(t0)
+        m = np.zeros((len(body.xyz), 4))
+        for t in range(1350 if record else 1351):
+            i, j = divmod(t, 500)
+            if record and i < 2:
+                if j < len(sound):
+                    body._pending[ea, 0] += ear[i, j]
+                if j % 50 == 0:
+                    body._pending[vi, 1:3] += eye[[i, 1-i]].T
+            for d in (0, 1):
+                if 0 <= t-d < 1000:
+                    j = (t-d) % 500
+                    if j < len(sound):
+                        body._pending[ea, 3+d] += sound[j]
+                    if j % 50 == 0:
+                        body._pending[vi, 5+d] += image
+            while body.time < t0+t+1:
+                _, ids = body.step()
+                z = body._field[ids]
+                # При перпендикулярных нормалях след равен 2 Re(ухо* глаз).
+                if record:
+                    m[ids, :2] += 2*(z[:, :1].conj()*z[:, 1:3]).real
+                m[ids, 2:] += (z[:, 3:5].conj()*z[:, 5:]).real * [t < 1350, t > 0]
+        return m
+
+    # Первый сдвиг √τ τ^k длиннее всего показа. Вторая кратность
+    # оставляет время для контроля сразу после показа. У часов нет сброса.
+    period = np.sqrt(TAU)
+    while period < 1350:
+        period *= TAU
+    trace = cycle(start, True)
+    q = np.column_stack((trace[:, 2], cycle(start+1350)[:, 2], cycle(start+2*period)[:, 2:]))
+    return q.T @ trace[:, :2]
+
+
+def history_check(folder, seeds):
+    """Одиночные импульсы и поток на контактах, по две перестановки на старт."""
+    from scipy.signal import resample_poly
+    from body.anatomy import Anatomy
+    from hearing.cochlea import SR, CHANNELS
+    from hearing.stream import Cochlea
+    from memory.crystal import CrystalBody
+    from scripts.render import look as fixate
+    from vision.optics import frames
+
+    def run(pair, name):
+        for lag in (0, 40):
+            trials = []
+            for seed in seeds:
+                x, y = pair(np.random.default_rng(seed), seed % 2)
+                trials.append(history_response(x, y, start=40 + seed*19 % 127, lag=lag))
+            direct, swapped, live, first, second = np.stack(trials).T
+            single = (direct > 0).sum(1) + (swapped < 0).sum(1)
+            jointly = (first > 0).sum(1) + (second < 0).sum(1)
+            print(f"{name} lag={lag} n={len(seeds)} | full, ports | paired {(direct > swapped).sum(1)} "
+                  f"| live {(live > 0).sum(1)} | single / {2*len(seeds)} {single} | normal {jointly}", flush=True)
+
+    a = Anatomy(CrystalBody(5))
+    run(lambda rng, _: [np.exp(2j*np.pi*rng.random((2, n)))/np.sqrt(n)
+                        for n in (len(a.inputs["ear"]), len(a.inputs["eye"]))], "phase")
+    audio, pics = [], []
+    stems = sorted([f for f, _ in FILES] + CHECK)
+    if not all((folder / p).is_file() for p in [s+".wav" for s in stems] + [p for _, p in FILES]):
+        print("Для опыта с записями нужны локальные WAV и фото из FILES и CHECK")
+        return
+    for stem in stems:
+        sr, x = wavfile.read(folder / (stem + ".wav"))
+        x = resample_poly(x.astype(float)/32768., SR, sr)
+        width = round(.48*SR)
+        i = (len(x)-width)//2
+        bands = np.zeros((480, CHANNELS), complex)
+        list(Cochlea().bands(x[i:i+width], bands))
+        if np.any(bands):
+            audio.append(bands)
+    for name in sorted((p for _, p in FILES), key=str.lower):
+        frame = cv2.imread(str(folder / name))[:, :, ::-1].copy()
+        pics.append(a.retina(fixate(default_eye(), frames(frame), (0., 0.))))
+    print(f"{len(audio)} nonempty sounds, {len(pics)} photos")
+    if len(audio) < 4:
+        raise ValueError("Нужны четыре непустые записи для двух независимых половин")
+    audio, pics = np.stack(audio), np.stack(pics)
+    spectra = np.linalg.norm(audio, axis=1)
+
+    def media(rng, fold, sounds=spectra):
+        # Оба предъявления из одной половины, средний фон только из другой.
+        for bank in (sounds, pics):
+            mask = np.arange(len(bank)) % 2 == fold
+            x = bank[mask][rng.choice(mask.sum(), 2, replace=False)] - bank[~mask].mean(0)
+            yield x/np.linalg.norm(x, axis=tuple(range(1, x.ndim)), keepdims=True)
+
+    run(media, "media")
+    stream = []
+    for seed in seeds:
+        x, y = media(np.random.default_rng(seed), seed % 2, audio)
+        stream.append(history_stream(x, y/np.sqrt(10), 40 + seed*19 % 127))
+    direct, swapped = np.stack(stream).T
+    print(f"stream | same, next, return, return+1 | paired {(direct > swapped).sum(1)} "
+          f"| single / {2*len(seeds)} {(direct > 0).sum(1) + (swapped < 0).sum(1)}")
+
+
 def body_atlas(extent=5, start=0, duration=64, pulse=(1.,), *, distributed=True):
     """Независимые пробы из покоя. Внутренних меток и обратной подачи нет."""
     from body import wire
@@ -1336,6 +1521,8 @@ def main():
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--history", nargs="+", type=int, metavar="SEED",
+                       help="Перестановка пар уха и глаза и чувствительность переноса к истории")
     study.add_argument("--mirror", nargs="+", type=int, metavar="SEED",
                        help="Перестройка связей и возврат волны на локальных фото и WAV")
     study.add_argument("--closure", nargs="+", type=int, metavar="SEED",
@@ -1344,6 +1531,8 @@ def main():
                        help="Пропущенный центр и связь вида со звуком на разных проекциях порядка")
     args = parser.parse_args()
     host_threads()
+    if args.history:
+        return history_check(args.folder, args.history)
     if args.order:
         return scan_atlas(args.folder, seeds=args.order, study="order")
     if args.closure:
