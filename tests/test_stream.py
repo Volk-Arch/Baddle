@@ -9,6 +9,55 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_work_at_one_contact_accounts_for_the_whole_body(self):
+        from itertools import islice
+        from body import wire
+        from memory.crystal import CrystalBody
+
+        def energy():
+            moving = sum(abs(w)**2 for legs in body._incoming for *_, w in legs)
+            return moving + np.sum(abs(body.read())**2)
+
+        for sign in (1, -1):
+            body = CrystalBody()
+            p = wire(body, ear=[sign * (1+1j)])
+            listen = body.listen(p.ear, p.ear)
+            local = next(listen)
+            before = energy()
+            pulse = .25j
+            body.connect(p.ear, [pulse])
+            for _ in islice(listen, 32):
+                pass
+            work = energy() - before
+            self.assertAlmostEqual(work, abs(local + pulse)**2 - abs(local)**2)
+            self.assertLess(sign * work, 0)
+
+    def test_touch_reveals_antisymmetric_history_at_opposite_outputs(self):
+        from itertools import islice
+        from body import wire
+        from memory.crystal import CrystalBody
+
+        def observe(history, touch):
+            body = CrystalBody()
+            p = wire(body, ear=[history], eye=[-history])
+            signals = body.listen(p.ear, [p.voice, p.motor, body.contact(0, 0, 0)])
+            for _ in islice(signals, 64):
+                pass
+            body.connect(p.skin, [touch])
+            return np.stack(list(islice(signals, 64)))
+
+        past, probe = observe(1, 0), observe(0, 1)
+        np.testing.assert_allclose(past[:, 2], 0, atol=1e-13)
+        np.testing.assert_allclose(past[:, 0], -past[:, 1], atol=1e-13)
+        np.testing.assert_allclose(probe[:, 0], probe[:, 1], atol=1e-13)
+        plus, minus = observe(1, 1), observe(-1, 1)
+        # Один и тот же вклад касания при разной мощности на выходах.
+        np.testing.assert_allclose(plus - past, probe, atol=1e-13)
+        np.testing.assert_allclose(minus + past, probe, atol=1e-13)
+        a, b = (np.sum(abs(y[:, :2])**2, axis=0) for y in (plus, minus))
+        self.assertNotAlmostEqual(a[0], a[1])
+        np.testing.assert_allclose(a, b[::-1])
+
     def test_contacts_share_the_full_slice_without_feeding_the_outputs_back(self):
         from itertools import groupby, islice
         from body import wire
