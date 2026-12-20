@@ -9,6 +9,25 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_record_matches_centered_lagged_correlation(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        field = OrderEcho(np.array([[0, 0], [1, 0]], float), np.array([[0], [1]]), "direct")
+        frames = torch.tensor([[1, 1j], [2j, 3j], [-1, 2], [1j, 4j]], device=dev)
+        departure = torch.cat((frames.new_zeros(1), frames[:-1, 0]))
+        arrival = frames[:, 1]
+        x, y = departure - departure.mean(), arrival - arrival.mean()
+        expected = (x.conj() * y).imag.sum() / (x.norm() * y.norm())
+        self.assertGreater(float(expected.abs()), .1)
+        # Постоянный отклик на приёмнике не меняет связь.
+        for offset in (0, 7-3j):
+            signals = frames.clone()
+            signals[:, 1] += offset
+            trace = field.record(signals[:, None, :, None])
+            torch.testing.assert_close(trace.squeeze(), expected)
+        frames[:, 1] = 1j
+        self.assertFalse(field.record(frames[:, None, :, None]).any())
+
     def test_whole_recording_does_not_seek_to_the_loudest_sample(self):
         from unittest.mock import patch
         from scripts import bench_stream

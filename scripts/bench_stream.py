@@ -375,16 +375,23 @@ class OrderEcho:
             yield old, h
 
     def record(self, frames):
-        energy = None
-        for old, h in self.fields(frames):
-            if energy is None:
-                energy = self.w.new_zeros(h.shape)
+        """Ток совместных отклонений от среднего на двух концах ребра."""
+        torch, _ = torch_device()
+        mean = 0
+        ticks = 0
+        for ticks, (old, h) in enumerate(self.fields(frames), 1):
+            if ticks == 1:
+                energy = self.w.new_zeros(2, *h.shape)
                 flux = self.w.new_zeros(len(h), len(self.i))
-            energy += h.abs().square()
-            flux += (h[:, self.j] * old[:, self.i].conj()).imag
-        if energy is None:
+            # Ковариация за один проход (Уэлфорд). У всех рёбер общие часы.
+            delta = torch.stack((old, h)) - mean
+            mean = mean + delta / ticks
+            weight = (ticks - 1) / ticks
+            energy += weight * delta.abs().square()
+            flux += weight * (delta[1, :, self.j] * delta[0, :, self.i].conj()).imag
+        if not ticks:
             raise ValueError("Нужен хотя бы один кадр входа")
-        scale = (energy[:, self.i] * energy[:, self.j]).sqrt()
+        scale = (energy[0, :, self.i] * energy[1, :, self.j]).sqrt()
         return flux / scale.masked_fill(scale == 0, 1)
 
     def read(self, trace, frames):
@@ -646,6 +653,63 @@ def order_trial(channel, x, seed, encode=phases):
               f"| same/new {wins(expected)} of {n*n} | other {wins(expected.roll(-1, 0))}", flush=True)
 
 
+def surround_check(core, folder, seeds):
+    """Три участка одного глаза. Узнать пропущенную середину по её окружению."""
+    from memory.crystal import cut
+    torch, dev = torch_device()
+    pictures = []
+    for _, name in FILES:
+        image = cv2.imread(str(folder / name))
+        pic = cv2.resize(image, (52, 52), interpolation=cv2.INTER_AREA)[:, :, ::-1]
+        pictures.append(scene([(pic, 0)]))
+    cortex = floor(core).cortex
+    views_by_angle = []
+    for angle in (0., .15, .4):
+        views = [next(look(frame, 1, angle))[1]["view"] for frame in pictures]
+        views_by_angle.append(torch.exp(1j * core.project_rows(cortex.codes(views))))
+    waves = torch.stack(views_by_angle)
+
+    # Два кольца по четыре фото. Напротив те же соседи в обратном порядке.
+    n = len(pictures)
+    orders = [np.random.default_rng(s).permutation(n) for s in range(2200, 2208)]
+    ids = torch.as_tensor(np.stack(orders), device=dev)
+    rings = ids.unflatten(1, (-1, 4))
+    left, right = (rings.roll(k, 2).flatten(1) for k in (1, -1))
+    show = torch.as_tensor(np.random.default_rng(1001).permutation(n), device=dev)
+    points, shadow = cut(core.n)
+    time, space = points[:, 0], shadow[:, 1:]
+    axes = np.linalg.qr(np.random.default_rng(42).standard_normal((9, 3)))[0]
+    # Вложенные проекции одной тени. Равная ожидаемая квадратичная длина.
+    for seed in seeds:
+        plane = np.random.default_rng(seed).permutation(np.flatnonzero(time == 0))
+        for dim in (2, 3, 9):
+            coords = space if dim == 9 else space @ axes[:, :dim]
+            events = np.column_stack((time, coords * np.sqrt(3 / dim)))
+            for width in (32, 256):
+                ports = plane[:3*width].reshape(3, width)
+                channel = OrderEcho(events, ports)
+                eye = waves[..., :width]
+                center = eye[0]
+                triplets = torch.stack((center[left], center[ids], center[right]), 2)
+                train = triplets[:, show].repeat_interleave(round(.18/GRAIN_S), 1)
+                trace = channel.record(channel.finite(train))
+
+                def hits(a, b, memory):
+                    probe = torch.stack((a, torch.zeros_like(a), b), 2)
+                    reply = channel.echo(memory, probe.unsqueeze(2))[:, :, 0, 1]
+                    scores = (reply @ center.conj().T).real
+                    target = scores.gather(2, ids[..., None]).squeeze(2)
+                    other = scores.scatter(2, ids[..., None], -torch.inf).amax(2)
+                    return int((target > other).sum())
+
+                found = [hits(z[left], z[right], trace) for z in eye]
+                a, b = eye[1, left], eye[1, right]
+                both = (a+b)/2
+                print(f"surround {seed} {dim}+1 ×{width} | 0/.15/.4 {found} of {ids.numel()} "
+                      f"| merged {hits(both, both, trace)} other {hits(a, b, trace.roll(1, 0))}",
+                      flush=True)
+
+
 def order_check(core, x, seeds):
     """События и часы фиксированы. Меняем пространственную метрику и расположение входов."""
     from memory.crystal import TAU as t, cut
@@ -699,6 +763,7 @@ def scan_atlas(folder, trials=1, *, seeds=None, study="mirror"):
         core = BeliefCore(lat.n, k_bonds=lat.k)
         x = core.medium.project(contact_signals(core, folder, whole=study == "order"))
         if study == "order":
+            surround_check(core, folder, seeds)
             return order_check(core, x, seeds)
         x = x / x.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
         novel = novel_audio(core, folder) if study == "mirror" else None
@@ -863,10 +928,10 @@ def scene(images):
     return frame
 
 
-def look(frame, count):
+def look(frame, count, angle=0.):
     gc.collect()
     vision, gaze = Vision(), Gaze()
-    gaze.eye = (0., 0.)
+    gaze.eye = (np.radians(angle), 0.)
     # Сначала заполняем стоячее поле. Движение и вход в память разрешены с шестого кадра.
     for j in range(5 + count):
         g, shift, saccade = gaze.now(OWN["turn"], False)
@@ -1023,7 +1088,7 @@ def main():
     study.add_argument("--closure", nargs="+", type=int, metavar="SEED",
                        help="Встречные волны и обмен на контактах без разворота пробы")
     study.add_argument("--order", nargs="+", type=int, metavar="SEED",
-                       help="Поток изменений на прямых рёбрах порядка, разные проекции и контакты")
+                       help="Пропущенный центр и связь вида со звуком на разных проекциях порядка")
     args = parser.parse_args()
     host_threads()
     if args.order:
