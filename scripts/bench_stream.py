@@ -628,41 +628,59 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
               f"| nearest audio {int((labels[direct] == expected).sum())}/{len(novel)}", flush=True)
 
 
-def body_atlas(extent=4, start=0, duration=64, pulse=(1.,)):
+def body_atlas(extent=5, start=0, duration=64, pulse=(1.,), *, distributed=True):
     """Независимые пробы из покоя. Внутренних меток и обратной подачи нет."""
     from body import wire
     from memory.crystal import CrystalBody
     if not (np.isfinite(start) and start >= 0 and np.isfinite(duration) and duration > 0):
         raise ValueError("Нужны конечные начало и длительность наблюдения")
     body = CrystalBody(extent)
-    p = wire(body)
-    inputs = [p.ear, p.eye, p.skin, p.balance, p.heart]
-    outputs = [p.voice, p.motor, p.gaze]
+    if distributed:
+        from body.anatomy import Anatomy
+        p = Anatomy(body)
+        inputs, outputs = list(p.inputs.values()), list(p.outputs.values())
+    else:
+        p = wire(body)
+        inputs = [p.ear, p.eye, p.skin, p.balance, p.heart]
+        outputs = [p.voice, p.motor, p.gaze]
     edges = np.array([(i, j) for i, legs in enumerate(body._incoming) for _, j, _, _ in legs if i < j])
     n = len(body.xyz)
     incoming, outgoing = np.zeros((len(inputs), n)), np.zeros((len(outputs), n))
     pulse, end = tuple(pulse), start + duration
-    for site in range(n):
+
+    def probe(unit):
+        return (unit * sample for sample in pulse)
+
+    # Линейное рассеяние позволяет провести несколько независимых проб за
+    # один обход событий. Ограничиваем ширину пакета независимо от размера тела.
+    sources = np.concatenate([np.atleast_1d(s) for s in inputs])
+    order = np.r_[sources, np.setdiff1d(np.arange(n), sources)]
+    width = 192
+    for begin in range(0, n, width):
+        sites = order[begin:begin+width]
         body = CrystalBody(extent)
-        for k, sink in enumerate(outputs):
-            def collect(t, wave, row=k, col=site):
-                outgoing[row, col] += abs(wave)**2
-            body.outlet(sink, collect)
+        body._field = np.zeros((n, len(sites)), complex)
+        for k, sinks in enumerate(outputs):
+            def collect(t, wave, row=k):
+                outgoing[row, sites] += np.abs(wave)**2
+            for sink in np.atleast_1d(sinks):
+                body.outlet(sink, collect)
         while body._head[0] < start:
             next(body)
-        body.connect(site, pulse)
+        for site, unit in zip(sites, np.eye(len(sites))):
+            body.connect(site, probe(unit))
         last = np.full(n, start, dtype=float)
-        # Изнутри считаем уход через выходы, от органов — ещё и интеграл
-        # местной мощности по неравным промежуткам между событиями.
-        row = incoming[inputs.index(site)] if site in inputs else None
+        groups = np.array([np.isin(sites, s) for s in inputs], dtype=float)
+        measure = begin < len(sources)
+        power = np.zeros_like(incoming)
         while body._head[0] < end:
-            t, i = body._head
-            if row is not None:
-                row[i] += (t - last[i]) * abs(body.read(i))**2
+            t, i, field = next(body)
+            if measure:
+                incoming[:, i] += (t - last[i]) * power[:, i]
                 last[i] = t
-            next(body)
-        if row is not None:
-            row += (end - last) * abs(body.read())**2
+                power[:, i] = groups @ (np.abs(field)**2)
+        if measure:
+            incoming += (end - last) * power
     return SimpleNamespace(xyz=body.xyz, edges=edges, inputs=inputs, outputs=outputs,
                            incoming=incoming, outgoing=outgoing)
 

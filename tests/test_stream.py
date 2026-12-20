@@ -8,10 +8,110 @@ from house.device import torch_device
 from memory.field import BeliefCore, GRAIN_S, THING
 
 
+class AnatomyTests(TestCase):
+    def setUp(self):
+        from body.anatomy import Anatomy
+        from memory.crystal import CrystalBody
+        self.body = CrystalBody(5)
+        self.organs = Anatomy(self.body)
+
+    def test_contacts_preserve_neighbours_and_do_not_overlap(self):
+        a, xyz = self.organs, self.body.xyz
+        sites = np.concatenate(list(a.inputs.values()) + list(a.outputs.values()))
+        self.assertEqual(len(np.unique(sites)), len(sites))
+        ear = a.inputs['ear']
+        self.assertTrue((np.diff(a.cochlea.hz) > 0).all())
+        for i, j in zip(ear, ear[1:]):
+            self.assertIn(j, [v for _, v, _, _ in self.body._incoming[i]])
+        np.testing.assert_equal(xyz[ear, 1:], xyz[a.outputs['voice'], 1:])
+        np.testing.assert_equal(xyz[a.inputs['eye']][:, [0, 2]], xyz[a.outputs['gaze'], :2])
+
+    def test_retinal_position_phase_and_visibility(self):
+        from types import SimpleNamespace
+        a = self.organs
+        z = np.zeros(a.pixel.shape + (8,), complex)
+        seen = np.zeros(a.pixel.shape, bool)
+        z[-1, 0, 0], z[-1, 13, 0] = 1j, -1j
+        sight = SimpleNamespace(z=z, seen=seen)
+        seen[-1, 0] = True
+        right = a.retina(sight)
+        seen[-1, 13] = True
+        both = a.retina(sight)
+        x = self.body.xyz[a.inputs['eye'], 0]
+        self.assertEqual(np.count_nonzero(right), 1)
+        self.assertGreater(x[right.imag.argmax()], 0)
+        self.assertLess(x[both.imag.argmin()], 0)
+        self.assertAlmostEqual(both.sum(), 0)
+
+    def test_stepped_surface_and_batched_probe_match_one_physical_source(self):
+        from body.anatomy import Anatomy
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import body_atlas
+
+        body = CrystalBody(4)
+        a = Anatomy(body)
+        self.assertGreater(np.ptp(body.xyz[a.inputs['ear'], 0]), 0)
+        atlas = body_atlas(extent=4, start=2, duration=14, pulse=(1j, -.5))
+        emitted = np.zeros(3)
+        for i, name in enumerate(a.outputs):
+            def capture(t, k, z, row=i):
+                emitted[row] += abs(z)**2
+            a.outlet(name, capture)
+        while body._head[0] < 2:
+            next(body)
+        site, = a.inputs['heart']
+        body.connect(site, (1j, -.5))
+        power = np.zeros(len(body.xyz))
+        last = np.full_like(power, 2)
+        while body._head[0] < 16:
+            t, i = body._head
+            power[i] += (t-last[i])*abs(body.read(i))**2
+            last[i] = t
+            next(body)
+        power += (16-last)*abs(body.read())**2
+        np.testing.assert_allclose(atlas.incoming[-1], power, atol=1e-14)
+        np.testing.assert_allclose(atlas.outgoing[:, site], emitted, atol=1e-14)
+
+    def test_each_contact_takes_each_impulse_once_on_its_own_clock(self):
+        rows = np.arange(18).reshape(6, 3) + 1j
+        self.organs.drive('balance', iter(rows), start=1., period=.25)
+        f, g, h = [self.body._sources[i] for i in self.organs.inputs['balance']]
+        self.assertEqual(f(.5), 0)
+        self.assertEqual(g(1), rows[0, 1])
+        self.assertEqual(g(1.1), 0)
+        self.assertEqual(f(1.5), rows[:3, 0].sum())
+        self.assertEqual(g(3), rows[1:, 1].sum())
+        self.assertEqual(f(4), rows[3:, 0].sum())
+        self.assertEqual(h(5), rows[:, 2].sum())
+        self.assertRaises(StopIteration, h, 6)
+
+    def test_cochlea_packet_boundaries_are_inaudible_at_all_outlets(self):
+        from body.anatomy import Anatomy
+        from memory.crystal import CrystalBody
+
+        def run(packets):
+            body = CrystalBody(5)
+            a = Anatomy(body)
+            a.hear(packets)
+            values = {key: np.zeros(len(sites)) for key, sites in a.outputs.items()}
+            for key, energy in values.items():
+                def collect(t, k, z, dest=energy):
+                    dest[k] += abs(z)**2
+                a.outlet(key, collect)
+            while body._head[0] < 64:
+                next(body)
+            self.assertFalse(body._sources)
+            self.assertTrue(all(np.all(y > 0) for y in values.values()))
+            return np.concatenate([body.read(), *values.values()])
+
+        x = np.sin(np.arange(32))
+        np.testing.assert_equal(run([x]), run([x[:3], [], x[3:19], x[19:]]))
+
+
 class OrderTests(TestCase):
     def test_body_atlas_preserves_mirror_symmetry_without_routing(self):
         from scripts.bench_stream import body_atlas
-        a = body_atlas(extent=2, duration=16)
+        a = body_atlas(extent=2, duration=16, distributed=False)
         np.testing.assert_allclose(a.incoming[0].sum(), a.incoming[1].sum())
         np.testing.assert_allclose(a.outgoing[:, a.inputs[:3]],
                                    a.outgoing[:, a.inputs[:3]].T, atol=1e-13)

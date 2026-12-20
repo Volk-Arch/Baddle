@@ -138,10 +138,10 @@ class CrystalBody:
         return int(np.argmin(np.linalg.norm(self.xyz - (x, y, z), axis=1)))
 
     def connect(self, site, samples):
-        """Один отсчёт на событие самого контакта. Исчерпанный источник замолкает."""
+        """Итератор отсчётов или сигнал от времени события. Конец источника — покой."""
         if not isinstance(site, (int, np.integer)) or not 0 <= site < len(self.xyz):
             raise IndexError(site)
-        self._sources[site] = iter(samples)
+        self._sources[site] = samples if callable(samples) else iter(samples)
 
     def outlet(self, site, receive):
         """Внешний канал без встречной волны. Приёмник получает (t, амплитуду)."""
@@ -175,9 +175,10 @@ class CrystalBody:
         (t, i), self._head = self._head, next(self._events)
         # Строго внутри будущего конуса. Пролетающие мимо события волну не меняют.
         local = self._field[i]
-        if i in self._sources:
+        source = self._sources.get(i)
+        if source is not None:
             try:
-                local += next(self._sources[i])
+                local += source(t) if callable(source) else next(source)
             except StopIteration:
                 del self._sources[i]
         arrived = [leg for leg in self._incoming[i] if leg[0] < t]

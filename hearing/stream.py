@@ -11,12 +11,10 @@ from house.laws import cancellation_gain
 from memory.core import GRAIN_S, TAU_S
 
 
-class SoundStream:
-    """Одно ухо на источник. Частота входа неизменна до конца потока."""
+class Cochlea:
+    """Причинные комплексные волны по возрастанию частоты, до свёртки во времени."""
 
-    def __init__(self, bc, sr=SR):
-        torch, dev = torch_device()
-        self.core = bc
+    def __init__(self, sr=SR):
         self.sr = int(sr)
         if self.sr * FRAME_S < 1:
             raise ValueError("Частота ниже частоты кадров улитки")
@@ -25,10 +23,30 @@ class SoundStream:
         f = f[f < self.sr / 2]
         if not f.size:
             raise ValueError("Нет доступных полос улитки")
+        self.hz = f
         width = 1.019 * 24.7 * (1 + 0.00437 * f)
         p = np.exp(2*np.pi * (1j*f - width) / self.sr)
         self.filters = [np.tile([(1-abs(q))**2, 0, 0, 1, -2*q, q*q], (2, 1)) for q in p]
         self.state = np.zeros((len(f), 2, 2), dtype=complex)
+
+    def bands(self, pcm):
+        x = np.asarray(pcm, dtype=float).reshape(-1)
+        for i, filt in enumerate(self.filters):
+            if x.size:
+                y, self.state[i] = sosfilt(filt, x, zi=self.state[i])
+                yield y
+            else:
+                yield np.empty(0, complex)
+
+
+class SoundStream:
+    """Одно ухо на источник. Частота входа неизменна до конца потока."""
+
+    def __init__(self, bc, sr=SR):
+        torch, dev = torch_device()
+        self.core = bc
+        self.cochlea = Cochlea(sr)
+        self.sr, f = self.cochlea.sr, self.cochlea.hz
         self.lag = np.zeros((len(f), round(self.sr * GRAIN_S)), dtype=complex)
         self.modes = np.pi * np.arange(1, len(f)+1)
         self.pending = np.empty(0)
@@ -62,10 +80,9 @@ class SoundStream:
         out = []
         if len(edges) < 2:
             return out
-        env = np.empty((len(edges)-1, len(self.filters)))
+        env = np.empty((len(edges)-1, len(self.cochlea.hz)))
         coherence = np.empty_like(env)
-        for i, filt in enumerate(self.filters):
-            y, self.state[i] = sosfilt(filt, x[:edges[-1]], zi=self.state[i])
+        for i, y in enumerate(self.cochlea.bands(x[:edges[-1]])):
             env[:, i] = np.add.reduceat(np.abs(y), edges[:-1]) / np.diff(edges)
             # Насколько волна согласна со своей копией зерно назад при любом общем сдвиге фазы.
             delayed = np.concatenate((self.lag[i], y))
