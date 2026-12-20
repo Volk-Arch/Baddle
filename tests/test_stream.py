@@ -423,6 +423,14 @@ class StreamTests(TestCase):
         b = phase_record(lat, sites, [2j*frame, None, 2j*frame.conj()], .98)
         torch.testing.assert_close(a, b)
         self.assertLessEqual(float(a.abs().max()), 1.000001)
+        # Первый поворот возникает после встречи. На свободном такте он уже действует.
+        h = self.bc.H.new_zeros(lat.n)
+        h[sites] = frame
+        full = torch.arange(lat.n, device=dev)[:, None]
+        after = .98 * lat.step(h, area=flux)
+        expected = phase_record(lat, full, [h[:, None], after[:, None]], .98)
+        actual = phase_record(lat, sites, [frame, None], .98, feedback=1.)
+        torch.testing.assert_close(actual, expected)
 
     def test_contact_echo_matches_forward_interference_including_pause(self):
         from scripts.bench_stream import phase_record, phase_echo
@@ -435,13 +443,28 @@ class StreamTests(TestCase):
         a, b = self.bc.H.clone(), self.bc.H.clone()
         overlap = 0
         for t in range(len(x) + 7):
-            a, b = .98*lat.step(a), .98*lat.step(b)
+            a, b = .98*lat.step(a, area=J), .98*lat.step(b, area=J)
             if t < len(x):
                 a[sites], b[sites] = x[t], y[t]
             overlap = overlap + (b.conj() * (1j * J * a[lat.neighbors]).sum(1)).sum()
-        echo = phase_echo(lat, sites, J, x, 7, .98)
+        echo = phase_echo(lat, sites, J, x, 7, .98, area=J)
         torch.testing.assert_close((y.conj()*echo).sum(), overlap, atol=1e-4, rtol=1e-5)
         self.assertFalse(phase_echo(lat, sites, J*0, x, 7, .98).any())
+
+    def test_mirror_cancels_empty_return_and_reverses_with_the_geometry(self):
+        from scripts.bench_stream import phase_record, phase_mirror
+        torch, dev = torch_device()
+        lat, sites = self.bc._lat, self.bc.medium.sites
+        phases = np.random.default_rng(78).uniform(0, 2*np.pi, (3, 4, *sites.shape))
+        x, y, frames = torch.exp(1j*torch.as_tensor(phases, device=dev)).to(self.bc.H.dtype)
+        area = phase_record(lat, sites, frames, .98, feedback=.02)
+        # В одной пачке независимые среды получают одну и ту же пробу.
+        empty, reply = phase_mirror(lat, sites, torch.stack([0*area, area]), x, 6)
+        torch.testing.assert_close(empty, torch.zeros_like(x), atol=1e-5, rtol=0)
+        self.assertGreater(float(reply.norm()), 1e-3)
+        reverse = phase_mirror(lat, sites, -area, y, 6)
+        torch.testing.assert_close((y.conj()*reply).sum(), -(reverse.conj()*x).sum(),
+                                   atol=1e-4, rtol=1e-5)
 
     def test_cut_is_reversible_and_does_not_change_shared_geometry(self):
         torch, _ = torch_device()

@@ -184,10 +184,16 @@ def replay_pairs(lat, sites, x, pause=32, *, repeats=1):
     return float(delta.norm()/len(x)**.5), int((match > 0).sum())
 
 
-def phase_record(lat, sites, frames, keep):
+def phase_record(lat, sites, frames, keep, *, feedback=0.):
     """Непрерывная запись по суммарному полю. None отпускает контакты на один такт."""
-    h = None
+    h = area = None
     j = lat.neighbors
+
+    def coherence():
+        amplitude = energy.sqrt()
+        scale = amplitude[..., :, None] * amplitude[..., j]
+        return flux.masked_fill(lat.weights == 0, 0) / scale.masked_fill(scale == 0, 1)
+
     for frame in frames:
         if h is None:
             if frame is None:
@@ -195,26 +201,26 @@ def phase_record(lat, sites, frames, keep):
             h = frame.new_zeros((*frame.shape[:-2], lat.n))
             energy = h.real.new_zeros(h.shape)
             flux = h.real.new_zeros((*h.shape, j.shape[1]))
-        h = keep * lat.step(h)
+        h = keep * lat.step(h, area=area)
         if frame is not None:
             h[..., sites] = frame
         energy.add_(h.abs().square())
         flux.add_((h[..., :, None] * h[..., j].conj()).imag)
+        if feedback:
+            area = feedback * coherence()  # Только для следующего такта.
     if h is None:
         return lat.weights.new_zeros(j.shape)
-    amplitude = energy.sqrt()
-    scale = amplitude[..., :, None] * amplitude[..., j]
-    return flux.masked_fill(lat.weights == 0, 0) / scale.masked_fill(scale == 0, 1)
+    return coherence()
 
 
-def phase_echo(lat, sites, current, probe, pause, keep):
+def phase_echo(lat, sites, current, probe, pause, keep, *, area=None):
     """F† iJ F. Только проба и след. Возвращаем волну на всех контактах во времени."""
     torch, _ = torch_device()
     length = probe.shape[-3]
     h = probe.new_zeros((*probe.shape[:-3], lat.n))
     path = []
     for t in range(length + pause):
-        h = keep * lat.step(h)
+        h = keep * lat.step(h, area=area)
         if t < length:
             h[..., sites] = probe[..., t, :, :]
         path.append(h)
@@ -227,11 +233,35 @@ def phase_echo(lat, sites, current, probe, pause, keep):
             result.append(g[..., sites])
             g[..., sites] = 0
         if t:
-            g = keep * lat.step(g, backward=True)
+            g = keep * lat.step(g, backward=True, area=area)
     return torch.stack(result[::-1], dim=-3)
 
 
-def echo_check(lat, sites, x, pause=32, seed=314, novel=None):
+def phase_mirror(lat, sites, area, probe, pause, *, restore=True):
+    """Замкнутая проба. В обе стороны работает один и тот же прямой ход."""
+    torch, _ = torch_device()
+    h = probe.new_zeros((*probe.shape[:-3], lat.n))
+    displaced = []
+    for frame in probe.unbind(-3):
+        h = lat.step(h, area=area)
+        # Обмен с контактом обратим, если вернуть вытесненную волну.
+        displaced.append(h[..., sites].conj() if restore else 0)
+        h[..., sites] = frame
+    for _ in range(pause):
+        h = lat.step(h, area=area)
+    h = h.conj()
+    for _ in range(pause):
+        h = lat.step(h, area=area)
+    reply = []
+    for outgoing in reversed(displaced):
+        reply.append(h[..., sites])
+        h[..., sites] = outgoing
+        h = lat.step(h, area=area)
+    # Квадратура отклонения от точного возврата. В пустой среде оно равно нулю.
+    return 1j * (torch.stack(reply[::-1], dim=-3).conj() - probe)
+
+
+def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=False):
     """Каждое фото встречается с каждым звуком ровно в одной из независимых историй."""
     torch, dev = torch_device()
     n = len(x)
@@ -241,37 +271,69 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None):
     idx = torch.arange(n, device=dev)
     pairs = perm[(idx[:, None] + idx) % n]
     view, sound, body = x.unbind(2)
+    order = rng.permutation(n).tolist()
+    first = order[:n//2]
 
-    def frames():
-        for i in rng.permutation(n):
+    def frames(sequence=order):
+        for i in sequence:
             audio = sound[pairs[:, i]]
             yield from torch.stack((view[i].expand_as(audio), audio, body[i].expand_as(audio)), 2).unbind(1)
             for _ in range(pause):
                 yield None
 
+    def measure(label, read):
+        for src, dst, expected in [(0, 1, pairs), (1, 0, pairs.argsort(1))]:
+            probe = torch.zeros_like(x)
+            probe[:, :, src] = x[:, :, src]
+            reply = read(probe)[:, :, :, dst].flatten(2)
+            # Кандидаты доступны только измерителю. Ничья не считается успехом.
+            scores = (reply @ x[:, :, dst].flatten(1).conj().T).real
+            target = scores.gather(2, expected[..., None]).squeeze(-1)
+            best_other = scores.scatter(2, expected[..., None], -torch.inf).amax(2)
+            hits = target > best_other
+            by_view = hits.gather(1, pairs) if src == 1 else hits
+            print(f"  {label} {src}→{dst} | strict top 1 {int(hits.sum())}/{n*n} "
+                  f"| first {int(by_view[:, first].sum())}/{n*len(first)} "
+                  f"| mean cosine {float((target / reply.norm(dim=-1).clamp_min(1e-12)).mean()):.3f}", flush=True)
+
+    def echo(label, trace, gain=0.):
+        area = gain * trace[:, None] if gain else None
+        measure(label, lambda p: phase_echo(lat, sites, trace[:, None], p, pause, keep, area=area))
+
+    print(f"seed {seed} ω={lat.omega:.2f} pause {pause}", flush=True)
     current = phase_record(lat, sites, frames(), keep)
-    for src, dst, expected in [(0, 1, pairs), (1, 0, pairs.argsort(1))]:
-        probe = torch.zeros_like(x)
-        probe[:, :, src] = x[:, :, src]
-        echo = phase_echo(lat, sites, current[:, None], probe, pause, keep)
-        # Кандидаты доступны только измерителю. Ничья не считается успехом.
-        reply = echo[:, :, :, dst].flatten(2)
-        scores = (reply @ x[:, :, dst].flatten(1).conj().T).real
-        target = scores.gather(2, expected[..., None]).squeeze(-1)
-        best_other = scores.scatter(2, expected[..., None], -torch.inf).amax(2)
-        print(f"  echo {src}→{dst} ω={lat.omega:.2f} pause {pause} | strict top 1 {int((target > best_other).sum())}/{n*n} "
-              f"| mean cosine {float((target / reply.norm(dim=-1).clamp_min(1e-12)).mean()):.3f}", flush=True)
+    echo("echo", current)
+    if study:
+        from itertools import chain, repeat
+        rest = repeat(None, len(first)*(x.shape[1]+pause))
+        echo("rest", phase_record(lat, sites, chain(frames(first), rest, frames(order[len(first):])), keep))
+        echo("repeat", phase_record(lat, sites, frames(first + order), keep))
+        echo("late", current, 1.)
+        echo("live", phase_record(lat, sites, frames(), keep, feedback=1.), 1.)
+        gain = 1 - keep
+        trace = phase_record(lat, sites, frames(), keep, feedback=gain)
+        echo("weak", trace, gain)
+        area = gain * trace[:, None]
+        measure("mirror", lambda p: phase_mirror(lat, sites, area, p, pause))
+        measure("other", lambda p: phase_mirror(lat, sites, area.roll(1, 0), p, pause))
+        measure("discard", lambda p: phase_mirror(lat, sites, area, p, pause, restore=False))
     if novel is not None:
         # Ответ сопоставляется с классом того звука, который звучал с выбранным видом.
         probe = x.new_zeros((len(novel), *x.shape[1:]))
         probe[:, :, 1] = novel
-        echo = phase_echo(lat, sites, current[:, None], probe, pause, keep)
-        scores = (echo[:, :, :, 0].flatten(2) @ view.flatten(1).conj().T).real
+        if study:
+            response = phase_mirror(lat, sites, area, probe, pause)
+        else:
+            response = phase_echo(lat, sites, current[:, None], probe, pause, keep)
+        scores = (response[:, :, :, 0].flatten(2) @ view.flatten(1).conj().T).real
         labels = torch.as_tensor([int(stem.endswith("-5")) for stem, _ in FILES], device=dev)
         expected = torch.as_tensor([int(stem.endswith("-5")) for stem in CHECK], device=dev)
-        chosen = pairs.gather(1, scores.argmax(2))
+        chosen = scores.argmax(2)
+        correct = labels[pairs.gather(1, chosen)] == expected
+        other = labels[pairs.gather(1, chosen.roll(1, 0))] == expected
         direct = (novel.flatten(1) @ sound.flatten(1).conj().T).real.argmax(1)
-        print(f"  unseen audio → image class {int((labels[chosen] == expected).sum())}/{chosen.numel()} "
+        print(f"  unseen audio → image class {int(correct.sum())}/{chosen.numel()} "
+              f"| other {int(other.sum())}/{chosen.numel()} "
               f"| nearest audio {int((labels[direct] == expected).sum())}/{len(novel)}", flush=True)
 
 
@@ -359,9 +421,30 @@ def path_outputs(folder, lat, sites, x, roots, early):
               f"change spectrum/image/motor {np.round(diff, 3)}", flush=True)
 
 
-def scan_atlas(folder, trials):
+def novel_audio(core, folder):
+    paths = [folder / (stem + ".wav") for stem in CHECK]
+    if not all(path.is_file() for path in paths):
+        return None
+    torch, _ = torch_device()
+    sounds = [torch.stack([v for _, _, v in sound_frames(core, path)]) for path in paths]
+    novel = core.medium.project(torch.stack(sounds))
+    return novel / novel.norm(dim=(1, 2), keepdim=True).clamp_min(1e-12)
+
+
+def scan_atlas(folder, trials=1, *, seeds=None):
     from memory.crystal import Resonator, contact_sites, cut, lattice
     lat = lattice(2048, 32)
+    # Среднеквадратичная начальная скорость импульса за зерно равна единице.
+    rate = float(lat.local_rate().square().mean().sqrt())
+    fast = lattice(lat.n, lat.k, omega=lat.omega / (GRAIN_S * rate), order=24)
+    if seeds:
+        core = BeliefCore(lat.n, k_bonds=lat.k)
+        x = core.medium.project(contact_signals(core, folder))
+        x = x / x.norm(dim=(1, 3), keepdim=True).clamp_min(1e-12)
+        novel = novel_audio(core, folder)
+        for seed in seeds:
+            echo_check(fast, core.medium.sites, x, seed=seed, study=True, novel=novel)
+        return
     points = cut(lat.n)[0]
     local = np.linalg.norm(points - points[0], axis=1).argsort(kind="stable")[:16, None]
     print(f"16 adjacent probes | predecessor strongest: "
@@ -412,17 +495,7 @@ def scan_atlas(folder, trials):
         rms, hits = replay_pairs(lat, sites, x)
         print(f"joint effect {rms:.3g} | audio preference {hits}/{len(x)}", flush=True)
         if not spread:
-            # Среднеквадратичная начальная скорость импульса за зерно равна единице.
-            rate = float(lat.local_rate().square().mean().sqrt())
-            fast = lattice(lat.n, lat.k, omega=lat.omega / (GRAIN_S * rate), order=24)
-            novel = None
-            paths = [folder / (stem + ".wav") for stem in CHECK]
-            if media and all(path.is_file() for path in paths):
-                torch, _ = torch_device()
-                sounds = [torch.stack([v for _, _, v in sound_frames(core, path)]) for path in paths]
-                novel = medium.project(torch.stack(sounds))
-                novel = novel / novel.norm(dim=(1, 2), keepdim=True).clamp_min(1e-12)
-            echo_check(fast, medium.sites, x, novel=novel)
+            echo_check(fast, medium.sites, x, novel=novel_audio(core, folder) if media else None)
             echo_check(fast, medium.sites, x, pause=0)
             echo_check(lat, medium.sites, x)
 
@@ -684,8 +757,12 @@ def main():
     parser.add_argument("--gaze", action="store_true")
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
+    parser.add_argument("--mirror", nargs="+", type=int, metavar="SEED",
+                        help="Перестройка связей и возврат волны на локальных фото и WAV")
     args = parser.parse_args()
     host_threads()
+    if args.mirror:
+        return scan_atlas(args.folder, seeds=args.mirror)
     if args.atlas is not None:
         if args.atlas < 1:
             parser.error("Нужен хотя бы один порядок импульсов")
