@@ -98,13 +98,10 @@ def read_into_field(rt: "Runtime", text: str, source: str, max_sentences: "int |
         paras.append([[(w, projected[w], rt.ear.sound_time(w)) for w in words] for words in sentences])
     laid = {"sentences": sum(len(said) for said in paras), "episodes": []}
     with rt._core:
-        from hearing.cochlea import FRAME_S
-        from house.laws import BODY_HZ
         from memory.field import GRAIN_S, WORD
         bc = rt.substrate.belief_core
 
         def sound(w, ph, start, end):
-            rt.surface.sound(rt.ear.contour(w), period=round(FRAME_S * BODY_HZ))
             key = bc.input(WORD, ph, start, end, label=w, stream=source)
             wav, ipa = rt.ear.pop_sensory(w)
             if ipa or wav is not None:

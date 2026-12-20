@@ -224,7 +224,6 @@ class PersistenceMixin:
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(self.body.t_sum),
                 "night": self.night.to_dict(),
-                "surface": self.surface.snapshot(),
             }
 
     def save(self, path: str | Path | None = None) -> dict[str, Any]:
@@ -260,8 +259,6 @@ class PersistenceMixin:
         занимает дом разом под замком ядра; рабочее (бой, входы глаза, голоса) — заново, дом бодрствует, сутки — те же,
         что у мира дома; ключи мира гаснут, сердце бьётся заново."""
         from body.acts import Acts
-        from body.anatomy import BodyStream
-        from house.laws import BODY_HZ
         from body.path import Cone
         from body.vestibular import Vestibular
         from hearing.cortex import AuditoryCortex
@@ -282,7 +279,6 @@ class PersistenceMixin:
         if version != BUNDLE_VERSION:
             raise ValueError(f"Bundle version mismatch: file={version!r}, current={BUNDLE_VERSION!r}")
         substrate = Substrate.from_dict(data["soul"])
-        surface = BodyStream.from_snapshot(data.get("surface"))
         substrate.belief_core.wake_at(self._clock)                 # среда просыпается в час дома; недозвучавшее не прожито
         ear = Ear()
         ear.load(data["hearing"])
@@ -304,8 +300,6 @@ class PersistenceMixin:
         talk.wake(data["turns"])
         with self._core:
             self._due.clear()
-            surface.offset = surface.until - self._clock * BODY_HZ
-            self.surface = surface
             substrate.belief_core._cortex = cortex
             substrate.belief_core._use_labels = bool(self.use_text_labels)
             self.substrate, self.ear, self.cortex, self.imagery, self.place, self.path, self.acts, self.talk = (

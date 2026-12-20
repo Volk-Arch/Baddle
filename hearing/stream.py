@@ -4,10 +4,10 @@ from __future__ import annotations
 import numpy as np
 from scipy.signal import sosfilt
 
-from hearing.cochlea import CHANNELS, FRAME_S, SR, _erb_centre_freqs
+from hearing.cochlea import CHANNELS, FRAME_S, PICKUP_HZ, SR, _erb_centre_freqs
 from hearing.ear import KNEE
 from house.device import torch_device
-from house.laws import BODY_HZ, cancellation_gain
+from house.laws import cancellation_gain
 from memory.core import GRAIN_S, TAU_S
 
 
@@ -34,7 +34,7 @@ class Cochlea:
         огибающую в системе самой несущей, по всем отсчётам без пропусков."""
         x = np.asarray(pcm, dtype=float).reshape(-1)
         if pickup is not None:
-            edges = np.rint((offset + np.arange(len(pickup)+1)) * self.sr / BODY_HZ).astype(int)
+            edges = np.rint((offset + np.arange(len(pickup)+1)) * self.sr / PICKUP_HZ).astype(int)
             phase = -2j*np.pi * (edges[0] + np.arange(len(x))) / self.sr
             edges -= edges[0]
             edges = edges.clip(0, len(x))
@@ -80,7 +80,7 @@ class SoundStream:
         self.history = [j + past] + self.history[:-1]
         return j * past.conj()
 
-    def feed(self, pcm, *, pickup=None):
+    def feed(self, pcm):
         """Моно PCM → (след, сила входа) в конце каждого полного зерна мира. Незавершённое остаётся в ухе."""
         torch, _ = torch_device()
         x = np.concatenate((self.pending, np.asarray(pcm, dtype=float).reshape(-1)))
@@ -94,8 +94,7 @@ class SoundStream:
             return out
         env = np.empty((len(edges)-1, len(self.cochlea.hz)))
         coherence = np.empty_like(env)
-        offset_ticks = round(self.frames * FRAME_S * BODY_HZ)
-        for i, y in enumerate(self.cochlea.bands(x[:edges[-1]], pickup, offset_ticks)):
+        for i, y in enumerate(self.cochlea.bands(x[:edges[-1]])):
             env[:, i] = np.add.reduceat(np.abs(y), edges[:-1]) / np.diff(edges)
             # Насколько волна согласна со своей копией зерно назад при любом общем сдвиге фазы.
             delayed = np.concatenate((self.lag[i], y))
@@ -140,8 +139,7 @@ class SoundStream:
             x = np.pad(x, (0, edges[n] - len(x)))
         self.tail = x[edges[n]:].copy()
         previous = self.trace
-        self.contacts = np.zeros((n * round(GRAIN_S * BODY_HZ), len(self.cochlea.hz)), np.complex64)
-        grains = self.feed(x[:edges[n]], pickup=self.contacts)
+        grains = self.feed(x[:edges[n]])
         marks = []
 
         def seal(at):

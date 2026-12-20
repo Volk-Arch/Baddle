@@ -553,7 +553,6 @@ class SpeechTests(TestCase):
         rt.ear.read.return_value = [["пёс"]]
         rt.ear.code.return_value = self.rng.normal(size=32)
         rt.ear.sound_time.return_value = 0.36
-        rt.ear.contour.return_value = ()
         rt.ear.pop_sensory.return_value = (None, "")
         bc = self.bc
         bc._use_labels = False
@@ -591,6 +590,11 @@ class SpeechTests(TestCase):
         radio = RadioFeed(rt, 'local')
         radio._stream = SoundStream(self.bc, SR)
         stamps = []
+        incident = self.bc.incident
+
+        def record(*args, **kwargs):
+            stamps.append(self.bc.lived_to)
+            return incident(*args, **kwargs)
 
         def wake(until):
             while rt._clock < until - 1e-9:
@@ -598,14 +602,14 @@ class SpeechTests(TestCase):
 
         with mock.patch.object(rt, '_clock_owned', return_value=True), \
                 mock.patch.object(rt, 'hear_out', side_effect=wake), \
-                mock.patch.object(rt.surface, 'sound', side_effect=lambda _: stamps.append(rt.surface.until)):
+                mock.patch.object(self.bc, 'incident', side_effect=record):
             for packet in np.split(np.sin(.24 * np.arange(round(.96 * SR))), 8):
                 radio._play(packet)
             wake(rt.talk.end())
         self.assertEqual(len(stamps), 32)
-        np.testing.assert_allclose(np.diff(stamps), GRAIN_S * 1000)
+        np.testing.assert_allclose(np.diff(stamps), GRAIN_S)
 
-    def test_surface_in_runtime_api_and_after_load(self):
+    def test_audio_feed_and_reload_without_resonator(self):
         from io import BytesIO
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -620,31 +624,21 @@ class SpeechTests(TestCase):
             wavfile.write(wav, 8000, np.sin(.36 * np.arange(1200)).astype(np.float32))
             response = client.post('/api/audio/feed', data=wav.getvalue())
             self.assertEqual(response.status_code, 200)
-            self.assertGreater(rt.surface.until, 0)
-            before = rt.surface.snapshot()
-            physical = client.get('/api/mind/body?layout=1').get_json()
-            self.assertEqual(len(physical['amplitude']), len(physical['xyz']))
-            self.assertEqual(set(physical['outputs']), {'voice', 'motor', 'gaze'})
-            self.assertTrue(all(sum(v) > 0 for v in physical['outputs'].values()))
-            voice = client.post('/api/voice/body')
-            self.assertEqual(voice.mimetype, 'audio/wav')
-            sr, x = wavfile.read(BytesIO(voice.data))
-            self.assertEqual(sr, len(x))
-            self.assertTrue(x.any())
-            self.assertEqual(rt.surface.snapshot(), before)
+            self.assertTrue(response.get_json()['ok'])
+            self.assertFalse(hasattr(rt, 'surface'))
+            self.assertNotIn('surface', rt._bundle())
+            self.assertEqual(client.get('/api/mind/body').status_code, 404)
+            self.assertEqual(client.post('/api/voice/body').status_code, 404)
         with TemporaryDirectory() as temp:
             path = Path(temp) / 'body.baddle'
             saved = rt.save(path)
             self.assertTrue(saved['ok'], saved)
-            rt.live(.100)
-            expected = rt.surface.snapshot()
             loaded = rt.load(path)
             self.assertTrue(loaded['ok'], loaded)
-            self.assertEqual(rt.surface.snapshot(), before)
+            self.assertFalse(hasattr(rt, 'surface'))
             rt.live(.100)
-            self.assertEqual(rt.surface.snapshot(), expected)
 
-    def test_repeated_word_keeps_its_cochlear_contour_after_reload(self):
+    def test_repeated_word_keeps_its_code_and_duration_after_reload(self):
         from speech import mouth
         t = np.arange(4410) / 22050
         wav = np.sin(2*np.pi*440*t)
@@ -656,8 +650,9 @@ class SpeechTests(TestCase):
             ear.pop_sensory('тон')
         other = Ear()
         other.load(ear.to_dict())
-        self.assertTrue(other.contour('тон').any())
-        np.testing.assert_equal(ear.contour('тон'), other.contour('тон'))
+        self.assertIsNotNone(other.code('тон'))
+        np.testing.assert_allclose(ear.code('тон'), other.code('тон'), atol=1e-4)
+        self.assertAlmostEqual(ear.sound_time('тон'), other.sound_time('тон'), places=3)
 
     def test_nested_phoneme_playback_preserves_repeated_words(self):
         from house.runtime import Runtime

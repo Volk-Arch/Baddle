@@ -9,14 +9,13 @@
 from __future__ import annotations
 
 import re
-import base64
 from collections import OrderedDict
 from threading import Lock
 
 import numpy as np
 
-from hearing.cochlea import CHANNELS, FRAME_S, SR, envelope_frames
-from house.laws import BODY_HZ, stein, unit, unit_rows
+from hearing.cochlea import FRAME_S, envelope_frames
+from house.laws import stein, unit, unit_rows
 from memory.field import GRAIN_S, TAU_S
 
 #: колено сжатия волосковой клетки — на 30 дБ ниже уровня, к которому ухо приспособилось (делительная адаптация слухового
@@ -44,7 +43,6 @@ class Ear:
         self._dur: dict = {}                         # сказанное ртом → время звука, с
         self._voice_n = 0                            # свой голос: слов прожито ⊕ сумма их откликов банка
         self._voice_sum = None
-        self._contours = {}               # огибающие улитки до свёртки в код слова
         self._last_wav: dict = {}                    # транзиентный буфер звука только что услышанных слов (для AuditoryCortex)
         self._last_ipa: dict = {}                    # транзиентный поток моторных фонем только что услышанных слов
 
@@ -84,7 +82,7 @@ class Ear:
 
     def _known(self, sentences: list) -> list:
         """Незнакомое говорит рот; слово без кода выпадает."""
-        unknown = sorted({w for ws in sentences for w in ws if w not in self._contours})
+        unknown = sorted({w for ws in sentences for w in ws if w not in self._codes})
         if unknown:
             self._learn_from_mouth(unknown)
         return [[w for w in ws if w in self._codes] for ws in sentences]
@@ -142,28 +140,22 @@ class Ear:
             for w, wav in wavs.items():
                 env = self._sounding(wav)
                 if len(env) >= grain:
-                    heard[w] = (self._bank(env), env, wav, ipas.get(w, ""))
+                    heard[w] = (self._bank(env), len(env) * FRAME_S, wav, ipas.get(w, ""))
             with _sounds_lock:
                 for w in missing:
                     if w in heard:
                         _sounds[signature, w] = heard[w]
                 while len(_sounds) > 512:
                     _sounds.popitem(last=False)
-        for w, (_, env, wav, _) in heard.items():
-            # Код слова привык к уровню голоса. Телу возвращаем энергию исходного
-            # PCM в единицах времени контакта, без усиления тихих слов.
-            contour = np.expm1(env)
-            scale = np.linalg.norm(wav) * np.sqrt(BODY_HZ / SR) / np.linalg.norm(contour)
-            self._contours[w] = (contour * scale).astype('<f2')
-        ordered = [w for w in dict.fromkeys(words) if w in heard and w not in self._codes]
+        ordered = [w for w in dict.fromkeys(words) if w in heard]
         for w in ordered:
             b = heard[w][0]
             self._voice_n += 1
             self._voice_sum = b if self._voice_sum is None else self._voice_sum + b
         for w in ordered:
-            b, env, wav, ipa = heard[w]
+            b, dur, wav, ipa = heard[w]
             self._codes[w] = self._own(b)
-            self._dur[w] = len(env) * FRAME_S
+            self._dur[w] = dur
             self._last_wav[w] = wav.copy()
             if ipa:
                 self._last_ipa[w] = ipa
@@ -174,10 +166,6 @@ class Ear:
         (`AuditoryCortex.imprint`), не оставляя текстовых копий в памяти уха."""
         w = str(word or "").strip().lower()
         return self._last_wav.pop(w, None), self._last_ipa.pop(w, "")
-
-    def contour(self, word):
-        """Тот же звук при повторном чтении, в том числе после загрузки."""
-        return self._contours.get(word, ())
 
     # ── ЕДИНЫЙ СЛУХОВОЙ ТРАКТ (сырой звук: радио, микрофон, WAV/MP3, синтезированный голос) ──
     def hear_audio_events(self, wav: np.ndarray, sr: int = 22050) -> list[dict]:
@@ -263,7 +251,6 @@ class Ear:
         return {
             "codes": {w: [round(float(v), 4) for v in c] for w, c in self._codes.items()},
             "dur": {w: round(float(t), 3) for w, t in self._dur.items()},
-            "contours": {w: base64.b64encode(a.tobytes()).decode('ascii') for w, a in self._contours.items()},
             "voice": {"n": int(self._voice_n),
                       "sum": None if self._voice_sum is None else np.round(self._voice_sum, 6).tolist()},
         }
@@ -272,8 +259,6 @@ class Ear:
         """Слух из связки — строго: проглоченная ошибка выглядела бы как «не учился»."""
         self._codes = {w: np.asarray(c, dtype=float) for w, c in d["codes"].items()}
         self._dur = {w: float(t) for w, t in d["dur"].items()}
-        self._contours = {w: np.frombuffer(base64.b64decode(s, validate=True), '<f2').reshape(-1, CHANNELS)
-                          for w, s in d.get("contours", {}).items()}
         v = d["voice"]
         self._voice_n = int(v["n"])
         self._voice_sum = None if v["sum"] is None else np.asarray(v["sum"], dtype=float)

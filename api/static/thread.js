@@ -47,63 +47,6 @@ eventBus.on('thought', (e) => {
   if (e?.audio) playCortexAudio(null, { audio: e.audio, skipIfBusy: true });
 });
 
-const bodyMap = document.getElementById('body-map');
-const depth = document.getElementById('body-depth');
-let layout, slice, busy = false;
-function drawBody() {
-  if (!layout || !slice) return;
-  const c = bodyMap.getContext('2d'), side = bodyMap.width;
-  const z = layout.levels[depth.valueAsNumber];
-  document.getElementById('body-z').value = 'z = ' + Number(z.toFixed(2));
-  const scale = (side / 2 - 20) / layout.levels.at(-1);
-  const style = getComputedStyle(bodyMap);
-  c.clearRect(0, 0, side, side);
-  layout.xyz.forEach(([x, y, level], i) => {
-    if (level !== z) return;
-    const u = side / 2 + x * scale, v = side / 2 - y * scale;
-    const amplitude = Math.sqrt(slice.amplitude[i] / 255);
-    c.beginPath();
-    c.arc(u, v, 4 + 4 * amplitude, 0, 2 * Math.PI);
-    c.fillStyle = style.getPropertyValue('--accent');
-    c.globalAlpha = .2 + .8 * amplitude;
-    c.fill();
-    c.globalAlpha = 1;
-    if (layout.ports[i]) {
-      c.beginPath(); c.arc(u, v, 10, 0, 2 * Math.PI);
-      c.strokeStyle = style.getPropertyValue(layout.ports[i]);
-      c.lineWidth = 1.8; c.stroke();
-    }
-  });
-}
-async function refreshBody() {
-  if (busy || !bodyMap) return;
-  busy = true;
-  try {
-    const response = await fetch('/api/mind/body' + (layout ? '' : '?layout=1'));
-    if (!response.ok) throw Error(response.status);
-    slice = await response.json();
-    if (!layout) {
-      const levels = [...new Set(slice.xyz.map(p => p[2]))].sort((a,b) => a-b);
-      const ports = {};
-      for (const [name, sites] of Object.entries(slice.contacts)) {
-        for (const i of sites) ports[i] = name in slice.outputs ? '--accent-warm' : '--accent-2';
-      }
-      layout = {levels, ports, xyz: slice.xyz};
-      depth.max = levels.length - 1;
-      depth.value = levels.indexOf(0);
-    }
-    document.getElementById('body-time').textContent = slice.seconds.toFixed(2) + ' с';
-    const show = (key, x) => document.getElementById('body-' + key).value = Number(x.toPrecision(3));
-    for (const [key, x] of Object.entries(slice.energy)) show(key, x);
-    for (const [key, v] of Object.entries(slice.outputs)) show(key, v.reduce((a,b) => a+b, 0));
-    drawBody();
-  } catch (err) {
-    document.getElementById('body-time').textContent = 'Нет данных';
-  } finally { busy = false; }
-}
-depth.addEventListener('input', drawBody);
-document.getElementById('btn-play-body').onclick = () => playCortexAudio('/api/voice/body', {force:true});
-
 // ── Живой 10D рентген (кристалл + внутренний образ V1 + активные сборки) ──
 async function refreshMindVisuals() {
   if (document.visibilityState !== 'visible') return;
@@ -112,7 +55,6 @@ async function refreshMindVisuals() {
   const vImg = document.getElementById('mind-imagery-img');
   const dImg = document.getElementById('drive-imagery-stream');
   if (typeof currentTab === 'undefined' || currentTab === 'assistant') {
-    refreshBody();
     if (cImg) cImg.src = '/api/mind/crystal.jpg?t=' + ts;
     if (vImg) vImg.src = '/api/mind/imagery.jpg?t=' + ts;
     try {

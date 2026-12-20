@@ -217,10 +217,8 @@ class MiniStreetRun(_RunBase):
             rew = -0.95 if touch else (-0.75 if off_road else min(1.0, 0.35 + 0.65 * (max(0.0, self.v) / 6.0) * (1.0 - 0.5 * (rd / _ROAD_M))))
             self.rt.motor_step(["руль", "газ"], cue=self._last_cue, reward=rew, explore=0.0)
         feat = road_sensory_features(left)
-        # Направление выучивает MM по исходу манёвра. Волна несёт состояние звеньев.
         with self.rt._core:
-            motor = self.rt.surface.movement(_DT)
-            cue_ph = self.rt.substrate.belief_core.project(np.r_[feat, motor.real, motor.imag])
+            cue_ph = self.rt.substrate.belief_core.project(feat)
         self._last_cue = cue_ph
         m_pulls = self.rt.motor_step(["руль", "газ"], cue=cue_ph, reward=0.0, explore=0.18 if off_road else 0.04)
         # На кадре (с учётом поворота головы `neck`!) тёмный асфальт показывает открытую дорогу:

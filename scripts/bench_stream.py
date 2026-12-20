@@ -816,7 +816,7 @@ def peak_orders(folder, seeds):
     from scipy.spatial.distance import cdist
     from body.anatomy import Anatomy
     from hearing.stream import Cochlea
-    from house.laws import BODY_HZ
+    from hearing.cochlea import PICKUP_HZ
     from memory.crystal import CrystalBody
     torch, _ = torch_device()
     body = CrystalBody(5)
@@ -824,7 +824,7 @@ def peak_orders(folder, seeds):
     peaks = []
     for stem in [name for name, _ in FILES] + CHECK:
         sr, x = wavfile.read(folder / (stem+'.wav'))
-        peaks.append([np.argmax(abs(w))*BODY_HZ/sr for w in Cochlea(sr).bands(x / 32768.)])
+        peaks.append([np.argmax(abs(w))*PICKUP_HZ/sr for w in Cochlea(sr).bands(x / 32768.)])
     t = np.asarray(peaks)
     past = t[:, :, None] - t[:, None, :] > cdist(xyz, xyz)
     bank = torch.as_tensor(past.reshape(len(t), -1), dtype=torch.float32)
@@ -939,7 +939,8 @@ def transfer_check(folder, seeds):
     from scipy.spatial.distance import cdist
     from body.anatomy import Anatomy
     from hearing.stream import Cochlea
-    from house.laws import BODY_HZ, unit_rows
+    from hearing.cochlea import PICKUP_HZ
+    from house.laws import unit_rows
     from memory.crystal import CrystalBody
     from scripts.render import look as fixate
     from vision.optics import frames
@@ -977,9 +978,9 @@ def transfer_check(folder, seeds):
         bands = np.abs(np.stack(list(Cochlea(sr).bands(pcm/32768.)), 1))
         if bands.shape[1] != len(ear):
             raise ValueError(f"Не все контакты уха доступны при {sr} Гц в {path}")
-        t = np.argmax(bands, 0)*BODY_HZ/sr
+        t = np.argmax(bands, 0)*PICKUP_HZ/sr
         peaks.append(t[:, None]-t[None, :] > distance)
-        edges = np.rint(np.arange(round(len(pcm)*BODY_HZ/sr))*sr/BODY_HZ).astype(int)
+        edges = np.rint(np.arange(round(len(pcm)*PICKUP_HZ/sr))*sr/PICKUP_HZ).astype(int)
         energy = np.add.reduceat(bands**2, edges, axis=0)
         raw.append(energy)
         energy = energy / energy.sum()
@@ -1087,506 +1088,6 @@ def next_check(folder, seeds):
         if kind == 'novel':
             print('joint by recording', scores[:, :, -2, 0].reshape(-1, len(novel)).mean(0).round(3))
     peak_orders(folder, seeds)
-
-
-def history_response(ear, eye, *, start=0, interval=110, lag=0, pause=350, duration=125):
-    """Две перестановки, две пробы и пять производных на одном порядке 3+1.
-    Строки результата — всё тело с выходами и только выходы. Столбцы —
-    две накопленные плотности, разность мгновенных, две со снятым собственным вкладом.
-    """
-    from body.anatomy import Anatomy
-    from memory.crystal import CrystalBody
-    if not (np.isfinite(start+interval+lag+pause+duration) and 0 <= start and
-            0 <= lag < interval and pause >= 0 and duration > 0):
-        raise ValueError("Нужны упорядоченные моменты опыта")
-    body = CrystalBody(5, probes=15)
-    a = Anatomy(body)
-    ear, eye = np.asarray(ear), np.asarray(eye)
-    ea, vi = a.inputs["ear"], a.inputs["eye"]
-    if ear.shape != (2, len(ea)) or eye.shape != (2, len(vi)):
-        raise ValueError("Нужны две пары сигналов на контактах уха и глаза")
-    mass = np.zeros((len(body.xyz), 2))
-    vector = np.zeros_like(mass)
-    emitted, work = np.zeros(5), np.zeros(5)
-
-    # 0:2 — истории, 2:4 — пробы, 4:9 — их вариации, 9:15 — две тройки направлений.
-    def enter(sites, z):
-        xyz = body.xyz[sites]
-        normal = -np.sign(xyz) * np.eye(3)[np.argmax(abs(xyz), axis=1)]
-        body._pending[sites, :2] += z
-        body._pending[sites, 9:] += (z[:, :, None]*normal[:, None, :]).reshape(len(sites), -1)
-
-    def observe(t, z):
-        emitted[:] -= (z[3].conj() * z[4:9]).imag
-
-    for site in np.concatenate(list(a.outputs.values())):
-        body.outlet(site, observe)
-
-    def advance(t):
-        while body.time < t:
-            _, ids = body.step()
-            intensity = abs(body._field[ids])**2
-            mass[ids] += intensity[:, :2]
-            vector[ids] += intensity[:, 9:].reshape(-1, 2, 3).sum(2)
-
-    # Поля двух историй идут независимо. Меняется только порядок образов.
-    body.advance(start)
-    for i in range(2):
-        advance(start + i*interval)
-        enter(ea, np.repeat(ear[i, :, None], 2, axis=1))
-        advance(start + i*interval + lag)
-        enter(vi, eye[[i, 1-i]].T)
-    advance(start + interval + lag + pause)
-
-    # В пробах нет остатка от показа. Старые волны нужны только третьему контролю.
-    body._pending[ea, 2] = ear[0] - ear[1]
-    body._pending[vi, 3] = eye[0] - eye[1]
-    stop = body.time + duration
-    while body.time < stop:
-        _, ids = body.step()
-        h, g, x, y = body._field[ids, :4].T
-        rate = np.column_stack((mass[ids], abs(h)**2 - abs(g)**2, mass[ids]-vector[ids]))
-        # Производная exp(-i ε rate) при ε = 0. Поправка остаётся на месте
-        # до следующей встречи и распространяется тем же рассеянием.
-        body._field[ids, 4:9] -= 1j * rate * x[:, None]
-        work += rate.T @ (x*y.conj()).real
-    full = emitted.copy()
-    for z in (body._field, body.flight):
-        full -= (z[:, 3].conj() @ z[:, 4:9]).imag
-    # Изометрия даёт независимое чтение по локальным встречам.
-    np.testing.assert_allclose(full, work, atol=1e-12, rtol=1e-10)
-    return np.stack((full, emitted))
-
-
-def history_check(folder, seeds):
-    """Звук и вид вместе до конца источника. Потом каждому звуку один и тот же прожитый срез."""
-    from body.anatomy import Anatomy
-    from hearing.cochlea import FRAME_S
-    from hearing.stream import Cochlea
-    from memory.crystal import CrystalBody
-    from scripts.render import look as fixate
-    from vision.optics import frames
-
-    body = CrystalBody(5)
-    organs = Anatomy(body)
-    sounds, views = [], []
-    for stem, name in FILES:
-        sr, pcm = wavfile.read(folder / (stem + ".wav"))
-        # Кадры источника включают последний неполный хвост записи.
-        hop = round(sr * FRAME_S)
-        starts = np.arange(0, len(pcm), hop)
-        power = [np.add.reduceat(abs(z)**2, starts) for z in Cochlea(sr).bands(pcm / 32768.)]
-        sounds.append(np.sqrt(np.stack(power, 1) / np.diff(np.r_[starts, len(pcm)])[:, None]))
-        pic = cv2.imread(str(folder / name))[:, :, ::-1].copy()
-        views.append(organs.retina(fixate(default_eye(), frames(pic), (0., 0.))))
-    templates = abs(np.stack(views))**2
-    templates /= np.linalg.norm(templates, axis=1, keepdims=True)
-    for organ in organs.outputs:
-        organs.outlet(organ, lambda t, k, z: None)
-    energy = np.zeros(len(organs.outputs['gaze']))
-
-    def collect(t, k, z):
-        energy[k] += abs(z)**2
-
-    def play(organs_in, stream):
-        organs.drive(organs_in, stream)
-        while body._sources:
-            body.step()
-
-    def experience(order, pairing):
-        body.restore(rest, start)
-        play(('ear', 'eye'), (np.concatenate((row, views[pairing[i]]))
-                              for i in order for row in sounds[i]))
-        past, now = body.snapshot(), body.time
-        scores = []
-        for sound in sounds:
-            body.restore(past, now)
-            energy.fill(0)
-            play('ear', sound)
-            scores.append(templates @ energy)
-        return np.stack(scores)
-
-    organs.outlet('gaze', collect)
-    rest, start = body.snapshot(), body.time
-    choices, paired = [], []
-    ids = np.arange(len(sounds))
-    for seed in seeds:
-        rng = np.random.default_rng(seed)
-        p, order = rng.permutation(ids), rng.permutation(ids)
-        q = p[ids ^ 1]
-        a, b = experience(order, p), experience(order, q)
-        for score, answer in ((a, p), (b, q)):
-            best = score == score.max(1, keepdims=True)
-            choices.extend(best[ids, answer] / best.sum(1))
-        paired.extend((a[ids, p] > a[ids, q]) & (b[ids, q] > b[ids, p]))
-    print(f"gaze | top 1 of {len(ids)}: {sum(choices):g}/{len(choices)} "
-          f"| both swapped preferences: {sum(paired)}/{len(paired)}")
-
-
-def pair_channels(body):
-    """Пути встречи. Последние каналы — новые пустые выходы текущего среза."""
-    n = len(body.xyz)
-    legs = body.arrivals()
-    exits = np.flatnonzero(body._active & body._open)
-    paths = np.r_[body._sites, n+legs, n+len(body.flight)+np.arange(len(exits))]
-    return paths, np.r_[body._sites, body._dst[legs], exits]
-
-
-def pair_layers(body, stop):
-    """Группы приходов из штатного порядка. Обратное чтение требует закрытого тела."""
-    if body._open.any():
-        raise ValueError("Открытый выход уносит часть парной амплитуды")
-    while body.time < stop:
-        paths, sites = pair_channels(body)
-        t, _ = body.step()
-        yield t, paths, sites
-
-
-def scatter_pair(pair, paths, sites, *, shared=True):
-    """Две различимые истории. На общем событии проверяем одно отражение на d² путях."""
-    from scipy import sparse
-    size = len(pair)
-    count = np.bincount(sites)
-    inc = sparse.csr_matrix((1/np.sqrt(count[sites]), (sites, paths)), shape=(len(count), size))
-    owner = np.empty(size, dtype=int)
-    owner[paths] = sites
-    common = inc.T @ inc
-    diag = np.ones(size)
-    diag[paths] = -1
-    u = 2*common + sparse.diags(diag)
-    result = (u @ (u @ pair).T).T
-    if shared:
-        # Для разных событий остаётся U ⊗ U. Общие блоки читаем до рассеяния.
-        row, col = common.nonzero()
-        group = owner[row]
-        total = np.zeros(len(count), dtype=pair.dtype)
-        np.add.at(total, group, pair[row, col])
-        result[row, col] = 2*total[group]/count[group]**2 - pair[row, col]
-    return result
-
-
-def open_step(pair, single, paths, sites, *, shared=True):
-    """Две оси парной амплитуды. После ухода партнёра ведём остатки осей раздельно."""
-    n = len(pair)
-    extra = max(0, paths.max()+1-n)
-
-    def advance(x, joint=False):
-        if extra:
-            x = np.pad(x, ((0, extra),)*2)
-        return scatter_pair(x, paths, sites, shared=joint)
-
-    pair = advance(pair, shared)
-    remaining = []
-    flux = np.empty((extra, 2))
-    for axis, (rho, x) in enumerate(zip(single, (pair, pair.T), strict=True)):
-        rho = advance(rho)
-        flux[:, axis] = (abs(x[n:])**2).sum(1) + rho.diagonal()[n:].real
-        if extra:
-            # Вышла вторая координата x. Суммируем по её выходам, сохраняя первую.
-            a = x[:n, n:]
-            rho = rho[:n, :n] + a @ a.conj().T
-        remaining.append(rho)
-    return pair[:n, :n], remaining, flux
-
-
-def protected_fraction(xyz, outlets, source):
-    """Нижняя граница доли, невидимой всем выходам, из симметрий куба."""
-    from itertools import permutations, product
-    orbit = (np.sort(abs(xyz), axis=1) == np.sort(abs(xyz[source]))).all(1)
-    points = xyz[orbit]
-    index = {tuple(x): i for i, x in enumerate(points)}
-    rows = []
-    for port in xyz[outlets]:
-        # У каждого выхода свои перестановки осей и знаков, оставляющие его на месте.
-        equal = np.zeros((len(points), len(points)))
-        for axes in permutations(range(3)):
-            for signs in product((-1, 1), repeat=3):
-                if np.array_equal(port[list(axes)]*signs, port):
-                    ids = [index[tuple(x)] for x in points[:, axes]*signs]
-                    equal[np.arange(len(ids)), ids] = 1
-        rows.append(equal)
-    # Замкнутая эволюция сохраняет нулевые суммы по каждой группе. Такому полю
-    # открытие контактов ничего не меняет, поскольку из них и так ничего не выходит.
-    if not rows:
-        return 1.
-    sums = np.unique(np.vstack(rows), axis=0)
-    i = index[tuple(xyz[source])]
-    visible = np.linalg.lstsq(sums, sums[:, i], rcond=None)[0]
-    return 1-visible[i]
-
-
-def read_history(body, probe, until, *, shared=True):
-    """Первая колонка уже прожита, во вторую входит единичная проба.
-    В самом теле продолжается контроль без взаимодействия, отдельно считаем общий выход.
-    """
-    old = np.r_[body._field[:, 0]+body._pending[:, 0], body.flight[:, 0]]
-    probe = np.asarray(probe)
-    if probe.shape != (len(body.xyz),) or not np.isclose(np.vdot(probe, probe), 1., rtol=1e-12, atol=0):
-        raise ValueError("Нужна единичная волна на местах тела")
-    q = np.pad(probe, (0, len(body.flight)))
-    if not old.imag.any():
-        old = old.real
-    weight = np.vdot(old, old).real
-    if weight > 1 + 1e-12:
-        raise ValueError("Начальная история должна иметь единичную норму")
-    ids = np.flatnonzero(probe)
-    body.push(ids, np.outer(probe[ids], [0., 1.]))
-    pair = np.outer(old, q)
-    # Если первая волна уже ушла, проба всё равно приходит.
-    single = (np.zeros_like(pair), max(0., 1-weight)*np.outer(q, q.conj()))
-    received = []
-    while body.time < until:
-        paths, sites = pair_channels(body)
-        pair, single, flux = open_step(pair, single, paths, sites, shared=shared)
-        received.extend(flux)
-        body.step()
-    received = np.asarray(received).reshape(-1, 2)
-    both = np.vdot(pair, pair).real
-    solo = np.array([rho.trace().real for rho in single])
-    np.testing.assert_allclose(received.sum(0)+both+solo, [weight, 1.], rtol=1e-10, atol=1e-12)
-    return received, 1-both-solo.sum()
-
-
-def probe_shadow(pair, single, ports):
-    """Доля подавления выхода третьей волны за одну встречу. Пустой выход входит в d.
-    Когда хотя бы один прошлый путь поперечен общей моде, знак уже меняется
-    на всём блоке. Проба остаётся на своём канале. Считаем объединение проекций.
-    """
-    ids = ports[ports < len(pair)]
-    q = np.eye(len(ids)) - 1/len(ports)
-    a, b = pair[ids], pair[:, ids]
-    block = a[:, ids]
-    both = np.vdot(a, q @ a) + np.vdot(b, b @ q) - np.vdot(block, q @ block @ q)
-    return both.real, np.trace(q @ single[np.ix_(ids, ids)]).real
-
-
-def open_check():
-    """С двух сторон входят независимые волны. Читаем третьей на выходе +z."""
-    from memory.crystal import CrystalBody
-    b = CrystalBody(2)
-    b.advance(400)
-    r = abs(b.xyz).max()
-    outlets = [b.contact(*p) for p in [(0, 0, r), (0, 0, -r), (0, r, 0), (0, -r, 0)]]
-    for k in outlets:
-        b.outlet(k, lambda t, z: None)
-    n = len(b.xyz)+len(b.flight)
-    pair = np.zeros((n, n))
-    pair[b.contact(-r, 0, 0), b.contact(r, 0, 0)] = 1.
-    single = (np.zeros_like(pair), np.zeros_like(pair))
-    emitted = 0.
-    print("ms | both inside, one inside, both gone | probe loss from pair, single")
-    for wait in (100, 300, 900, 1800):
-        loss = np.zeros(2)
-        empty = 0.
-        while b.time < 400+wait:
-            paths, sites = pair_channels(b)
-            ports = paths[sites == outlets[0]]
-            if len(ports):
-                # Независимые пробы из местного канала. Каждая читает свой срез один раз.
-                power = 4/len(ports)**2
-                loss += power*np.array(probe_shadow(pair, sum(single), ports))
-                empty += power
-            pair, single, flux = open_step(pair, single, paths, sites)
-            emitted += flux.sum()
-            b.step()
-        p, s = np.vdot(pair, pair), sum(rho.trace() for rho in single)
-        np.testing.assert_allclose(2*p+s+emitted, 2., atol=1e-10, rtol=0)
-        print(wait, np.round([p, s, 1-p-s], 7), (loss/empty).round(9), flush=True)
-
-    basis = np.eye(len(b.xyz))
-    left, right, center, y, z = [basis[b.contact(*p)] for p in
-        [(-r, 0, 0), (r, 0, 0), (0, 0, 0), (-r, 1, 0), (-r, 0, 1)]]
-    odd, even = (left-right)/np.sqrt(2), (left+right)/np.sqrt(2)
-    print("history/probe | retained | emitted old,new shared/free | both gone | Y-Z shared/free | half L1")
-    for name, history, probe in [
-            ('odd/center', odd, center), ('even/center', even, center),
-            ('Y/center', y, center), ('Z/center', z, center),
-            ('odd/even', odd, even), ('odd/odd', odd, odd), ('left/right', left, right),
-            ('Y/right', y, right), ('Z/right', z, right)]:
-        held, measured, free, gone, axis = release_trial(history, probe, outlets)
-        output, baseline = measured.sum(1), free.sum(1)
-        print(name, round(held, 7), measured.sum(0).round(7), free.sum(0).round(7), round(gone, 7),
-              np.round([axis @ output, axis @ baseline], 7), abs(output-baseline).sum()/2, flush=True)
-
-
-def release_trial(history, probe, outlets, *, start=400, wait=1800, duration=300):
-    """Не меняем выходы между записью и пробой. Линейный контроль идёт по тем же событиям."""
-    from memory.crystal import CrystalBody
-    b = CrystalBody(2, probes=2)
-    b.advance(start)
-    free = []
-    for k in outlets:
-        b.outlet(k, lambda t, z, k=k: free.append((k, *abs(z)**2)))
-    ids = np.flatnonzero(history)
-    b.push(ids, np.outer(history[ids], [1., 0.]))
-    b.advance(start+wait)
-    free.clear()
-    held = sum(b.energy().values()) + np.vdot(b._pending, b._pending).real
-    measured, gone = read_history(b, probe, start+wait+duration)
-    events = np.asarray(free).reshape(-1, 3)
-    axis = np.where(np.isin(events[:, 0], outlets[2:]), 1., -1.)
-    return held, measured, events[:, 1:], gone, axis
-
-
-def symmetry_check():
-    """Обычное линейное тело. Независимые импульсы считаются по колонкам."""
-    from body.anatomy import Anatomy
-    from memory.crystal import CrystalBody
-    for extent, layout in [(2, 'axes'), (2, 'shifted'), (5, 'plane'), (5, 'organs')]:
-        b = CrystalBody(extent)
-        if extent == 2:
-            src = np.arange(len(b.xyz))
-            r = abs(b.xyz).max()
-            out = [b.contact(*p) for p in [(0, 0, r), (0, 0, -r), (0, r, 0),
-                                           (int(layout == 'shifted'), -r, 0)]]
-        else:
-            organs = Anatomy(b)
-            src = organs.inputs['ear']
-            out = np.concatenate(list(organs.outputs.values()))
-            if layout == 'plane':
-                plane = np.flatnonzero(b.xyz[:, 0] == 0)
-                out = plane[np.argsort(-(b.xyz[plane]**2).sum(1), kind='stable')[:len(out)]]
-        predicted = np.array([protected_fraction(b.xyz, out, i) for i in src])
-        b = CrystalBody(extent, probes=len(src))
-        b.advance(400)
-        for i in out:
-            b.outlet(i, lambda t, z: None)
-        b.push(src, np.eye(len(src)))
-        b.advance(6800)
-        held = (abs(b.read())**2).sum(0) + (abs(b.flight)**2).sum(0)
-        print(layout, "sources, mean held, max gap to bound", len(src), held.mean(),
-              abs(held-predicted).max(), flush=True)
-        if extent == 5:
-            # Крайние собственные значения — границы энергии для любой единичной
-            # суперпозиции 24 одновременных входов, включая относительные фазы.
-            state = np.vstack((b.read(), b.flight))
-            inside = np.linalg.eigvalsh(state.conj().T @ state)
-            for i in out[:len(src)]:
-                b.outlet(i, None)
-            energy = np.zeros((len(src), len(src)))
-            gram = np.zeros_like(energy, dtype=complex)
-            shifted, previous = np.zeros_like(gram), np.zeros_like(gram)
-
-            def record(k, z):
-                energy[k] += abs(z)**2
-                gram[:] += np.outer(z.conj(), z)
-                shifted[:] += np.outer(previous[k].conj(), z)
-                previous[k] = z
-
-            for k, i in enumerate(organs.outputs['voice']):
-                b.outlet(i, lambda t, z, k=k: record(k, z))
-            b.advance(7100)
-            print("energy bounds | inside, voice", inside[[0, -1]], np.linalg.eigvalsh(gram)[[0, -1]])
-            hits = [(abs(x).argmax(0) == np.arange(len(src))).sum() for x in (energy, gram, shifted)]
-            print("voice | peak, adjoint, shifted by one event, mean energy", *hits,
-                  energy.sum(0).mean(), flush=True)
-
-
-def pair_check():
-    """Квадратичный по числу каналов эталон только для малого кристалла."""
-    from memory.crystal import CrystalBody
-    body = CrystalBody(2, probes=2)
-    start = 400
-    body.advance(start)
-    center, near = body.contact(0, 0, 0), body.contact(1, 0, 0)
-    body.push([center, near], np.eye(2))
-    size = len(body.xyz) + len(body.flight)
-    target = np.zeros((size, size))
-    target[center, center] = 1
-    pair = target.copy()
-    neighbor = np.zeros_like(pair)
-    neighbor[near, near] = 1
-    layers, samples = [], []
-    direct = 1.
-    for t, paths, sites in pair_layers(body, start+900):
-        pair = scatter_pair(pair, paths, sites)
-        neighbor = scatter_pair(neighbor, paths, sites)
-        d = np.count_nonzero(sites == center)
-        if d:
-            direct *= (2/d**2-1)**2
-        a, b = body.read([center, near]).diagonal()
-        samples.append([t-start, pair[center, center]**2, abs(a)**4, direct,
-                        neighbor[near, near]**2, abs(b)**4])
-        if t < start+100:
-            layers.append((paths, sites))
-    samples = np.array(samples)
-    print("ms | center shared/free/no return | neighbor shared/free")
-    for lo, hi in [(0, 100), (100, 300), (300, 600), (600, 900)]:
-        rows = samples[(samples[:, 0] >= lo) & (samples[:, 0] < hi)]
-        print(lo, hi, rows[:, 1:].mean(0).round(7))
-
-    # Обратный ход от цели. На старте разрешены только местные поля с разных сторон.
-    left, right = np.flatnonzero(body.xyz[:, 0] < 0), np.flatnonzero(body.xyz[:, 0] > 0)
-    print("100 ms | retained, best two sites, best product, direct check")
-    for shared in (False, True):
-        back = target
-        for layer in reversed(layers):
-            back = scatter_pair(back, *layer, shared=shared)
-        block = back[np.ix_(left, right)]
-        u, s, vh = np.linalg.svd(block, full_matrices=False)
-        probe = np.zeros_like(target)
-        probe[np.ix_(left, right)] = np.outer(u[:, 0], vh[0])
-        for layer in layers:
-            probe = scatter_pair(probe, *layer, shared=shared)
-        print("shared" if shared else "free", back[center, center]**2,
-              np.max(block**2), s[0]**2, probe[center, center]**2)
-    open_check()
-    symmetry_check()
-
-
-def body_atlas(extent=5, start=0, duration=64, pulse=(1.,), *, distributed=True):
-    """Независимые пробы из покоя. Внутренних меток и обратной подачи нет."""
-    from body import wire
-    from memory.crystal import CrystalBody
-    if not (np.isfinite(start) and start >= 0 and np.isfinite(duration) and duration > 0):
-        raise ValueError("Нужны конечные начало и длительность наблюдения")
-    body = CrystalBody(extent)
-    if distributed:
-        from body.anatomy import Anatomy
-        p = Anatomy(body)
-        inputs, outputs = list(p.inputs.values()), list(p.outputs.values())
-    else:
-        p = wire(body)
-        inputs = [p.ear, p.eye, p.skin, p.balance, p.heart]
-        outputs = [p.voice, p.motor, p.gaze]
-    edges = body.edges
-    n = len(body.xyz)
-    incoming, outgoing = np.zeros((len(inputs), n)), np.zeros((len(outputs), n))
-    pulse, end = tuple(pulse), start + duration
-
-    def probe(unit):
-        return (unit * sample for sample in pulse)
-
-    # Линейное рассеяние позволяет провести несколько независимых проб за
-    # один обход событий. Ограничиваем ширину пакета независимо от размера тела.
-    sources = np.concatenate([np.atleast_1d(s) for s in inputs])
-    order = np.r_[sources, np.setdiff1d(np.arange(n), sources)]
-    width = 192
-    for begin in range(0, n, width):
-        sites = order[begin:begin+width]
-        body = CrystalBody(extent, probes=len(sites))
-        for k, sinks in enumerate(outputs):
-            def collect(t, wave, row=k):
-                outgoing[row, sites] += np.abs(wave)**2
-            for sink in np.atleast_1d(sinks):
-                body.outlet(sink, collect)
-        body.advance(start)
-        for site, unit in zip(sites, np.eye(len(sites))):
-            body.connect(site, probe(unit))
-        last = np.full(n, start, dtype=float)
-        groups = np.array([np.isin(sites, s) for s in inputs], dtype=float)
-        measure = begin < len(sources)
-        power = np.zeros_like(incoming)
-        while body.time < end:
-            t, i = body.step()
-            if measure:
-                incoming[:, i] += (t - last[i]) * power[:, i]
-                last[i] = t
-                power[:, i] = groups @ (np.abs(body.read(i).T)**2)
-        if measure:
-            incoming += (end - last) * power
-    return SimpleNamespace(xyz=body.xyz, edges=edges, inputs=inputs, outputs=outputs,
-                           incoming=incoming, outgoing=outgoing)
 
 
 def regions(lat, sites, energy):
@@ -2242,13 +1743,10 @@ def main():
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
     study = parser.add_mutually_exclusive_group()
-    study.add_argument("--pair", action="store_true", help="Удержание пары, открытые выходы и чтение следа")
     study.add_argument("--transfer", nargs="+", type=int, metavar="SEED",
                        help="Перенос прогноза на другие записи ESC-50 по группам источников")
     study.add_argument("--next", nargs="+", type=int, metavar="SEED",
                        help="Прогноз следующей волны по истории на локальных связях WaveCore")
-    study.add_argument("--history", nargs="+", type=int, metavar="SEED",
-                       help="Перестановка пар уха и глаза и чувствительность переноса к истории")
     study.add_argument("--mirror", nargs="+", type=int, metavar="SEED",
                        help="Перестройка связей и возврат волны на локальных фото и WAV")
     study.add_argument("--closure", nargs="+", type=int, metavar="SEED",
@@ -2257,14 +1755,10 @@ def main():
                        help="Пропущенный центр и связь вида со звуком на разных проекциях порядка")
     args = parser.parse_args()
     host_threads()
-    if args.pair:
-        return pair_check()
     if args.transfer:
         return transfer_check(args.folder, args.transfer)
     if args.next:
         return next_check(args.folder, args.next)
-    if args.history:
-        return history_check(args.folder, args.history)
     if args.order:
         return scan_atlas(args.folder, seeds=args.order, study="order")
     if args.closure:

@@ -13,6 +13,8 @@ SR = 22050
 CHANNELS = 24
 #: кадр огибающей, с
 FRAME_S = 0.01
+#: Частота чтения комплексной огибающей в измерениях слуха, Гц.
+PICKUP_HZ = 1000
 
 
 def _erb_centre_freqs(low_hz: float, high_hz: float, n: int) -> np.ndarray:

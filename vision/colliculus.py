@@ -194,8 +194,6 @@ class Gaze:
             zone &= seen
             self.held, zone = (d0, zone) if zone.any() else (None, None)
         prio, broke = saccade_field(sight, fld, mem)
-        if "return_gaze" in m:
-            prio = prio + np.where(seen, m["return_gaze"], 0.)
         if mine is not None:
             K = np.sqrt(self._geometry()[0])
             own_spot = (K * mine.ravel()[None, :]).max(axis=1).reshape(mine.shape)

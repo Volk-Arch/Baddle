@@ -25,7 +25,7 @@ class AnatomyTests(TestCase):
         ear = a.inputs['ear']
         self.assertTrue((np.diff(a.cochlea.hz) > 0).all())
         for i, j in zip(ear, ear[1:]):
-            self.assertTrue(np.any(np.all(self.body.edges == sorted((i, j)), axis=1)))
+            self.assertEqual(np.count_nonzero(xyz[i] != xyz[j]), 1)
         np.testing.assert_equal(xyz[ear, 1:], xyz[a.outputs['voice'], 1:])
         np.testing.assert_equal(xyz[a.inputs['eye']][:, [0, 2]], xyz[a.outputs['gaze'], :2])
 
@@ -69,35 +69,6 @@ class AnatomyTests(TestCase):
             expected[a.fovea[-1]] = .2+.3j
             np.testing.assert_allclose(got, expected)
 
-    def test_stepped_surface_and_batched_probe_match_one_physical_source(self):
-        from body.anatomy import Anatomy
-        from memory.crystal import CrystalBody
-        from scripts.bench_stream import body_atlas
-
-        body = CrystalBody(4)
-        a = Anatomy(body)
-        self.assertGreater(np.ptp(body.xyz[a.inputs['ear'], 0]), 0)
-        atlas = body_atlas(extent=4, start=2, duration=14, pulse=(1j, -.5))
-        emitted = np.zeros(3)
-        for i, name in enumerate(a.outputs):
-            def capture(t, k, z, row=i):
-                emitted[row] += abs(z)**2
-            a.outlet(name, capture)
-        while body._head[0] < 2:
-            next(body)
-        site, = a.inputs['heart']
-        body.connect(site, (1j, -.5))
-        power = np.zeros(len(body.xyz))
-        last = np.full_like(power, 2)
-        while body._head[0] < 16:
-            t, i = body._head
-            power[i] += (t-last[i])*abs(body.read(i))**2
-            last[i] = t
-            next(body)
-        power += (16-last)*abs(body.read())**2
-        np.testing.assert_allclose(atlas.incoming[-1], power, atol=1e-14)
-        np.testing.assert_allclose(atlas.outgoing[:, site], emitted, atol=1e-14)
-
     def test_each_contact_takes_each_impulse_once_on_its_own_clock(self):
         rows = np.arange(18).reshape(6, 3) + 1j
         self.organs.drive('balance', iter(rows), start=1., period=.25)
@@ -127,115 +98,39 @@ class AnatomyTests(TestCase):
             self.assertEqual(x(third), rows[1:, 0].sum())
             self.assertRaises(StopIteration, x, third + 1)
 
-    def test_cochlea_packet_boundaries_are_inaudible_at_all_outlets(self):
+    def test_cochlea_packet_boundaries_do_not_change_contact_events(self):
+        from itertools import islice
         from body.anatomy import Anatomy
         from memory.crystal import CrystalBody
 
         def run(packets):
             body = CrystalBody(5)
-            a = Anatomy(body)
-            a.hear(packets)
-            values = {key: np.zeros(len(sites)) for key, sites in a.outputs.items()}
-            for key, energy in values.items():
-                def collect(t, k, z, dest=energy):
-                    dest[k] += abs(z)**2
-                a.outlet(key, collect)
-            body.advance(64)
-            self.assertFalse(body._sources)
-            self.assertTrue(all(np.all(y > 0) for y in values.values()))
-            return np.concatenate([body.read(), *values.values()])
+            organs = Anatomy(body)
+            organs.hear(packets)
+            samples = []
+            while body._sources:
+                t, i, value = next(body)
+                if value:
+                    self.assertIn(i, organs.inputs['ear'])
+                    samples.append((t, i, value))
+            self.assertTrue(samples)
+            self.assertTrue(all(z == 0 for _, _, z in islice(body, len(body.xyz))))
+            return samples
 
         x = np.sin(np.arange(32))
-        np.testing.assert_equal(run([x]), run([x[:3], [], x[3:19], x[19:]]))
+        self.assertEqual(run([x]), run([x[:3], [], x[3:19], x[19:]]))
 
     def test_high_tone_survives_in_its_own_carrier_frame(self):
         from hearing.stream import Cochlea
-        from house.laws import BODY_HZ
+        from hearing.cochlea import PICKUP_HZ
         for sr in (8000, 22050, 48000):
             ear = Cochlea(sr)
             t = np.arange(sr//10) / sr
-            drive = np.empty((BODY_HZ//10, len(ear.hz)), complex)
+            drive = np.empty((PICKUP_HZ//10, len(ear.hz)), complex)
             list(ear.bands(np.sin(2*np.pi*ear.hz[-1]*t), drive))
             steady = abs(drive[len(drive)//2:].mean(0))
             self.assertEqual(steady.argmax(), len(ear.hz)-1)
             self.assertGreater(steady[-1], .45)
-
-    def test_open_body_accounts_for_every_emission_even_within_one_ms(self):
-        from body.anatomy import BodyStream
-        a = BodyStream()
-        a.body.push(a.inputs['ear'][0], 1j)
-        a.advance(.400)
-        emitted = sum(a.window(k, energy=True).sum() for k in a.outputs)
-        balance = a.body.energy()
-        self.assertAlmostEqual(sum(balance.values()) + emitted, 1.)
-        self.assertGreater(balance['trapped'], 0.)
-        self.assertGreater(abs(a.movement(.1)).max(), 0.)
-        before = a.body.snapshot()
-        self.assertGreater(abs(a.voice()[1]).max(), 0.)
-        self.assertEqual(before, a.body.snapshot())
-        a.advance(.8)
-        self.assertAlmostEqual(a.body.energy()['trapped'], balance['trapped'])
-
-    def test_opposite_waves_on_identical_routes_cannot_reach_the_outputs(self):
-        from memory.crystal import CrystalBody
-        from body.anatomy import Anatomy
-        body = CrystalBody(5, probes=3)
-        ports = Anatomy(body)
-        heard = []
-        for site in np.concatenate(list(ports.outputs.values())):
-            body.outlet(site, lambda t, z: heard.append(z.copy()))
-        ear = ports.inputs['ear'][0]
-        body.push(ear, [1., 1., 0.])
-        body.advance(128.)
-        heard.clear()
-        # Вторая копия теряет только разность лучей с одинаковым будущим.
-        a, b = np.split(body.flight, 2)
-        x, y = np.split(body._dst, 2)
-        t, u = np.split(body._sent, 2)
-        same = (x == y) & (t == u)
-        self.assertGreater(np.linalg.norm(a[same, 1]-b[same, 1]), .1)
-        a[same, 1] = b[same, 1] = (a[same, 1]+b[same, 1])/2
-        body.push(ports.inputs['eye'][0], [1., 1., 0.])
-        body.advance(400.)
-        body.push(ear, [0., 0., 1.])
-        body.advance(800.)
-        first, second, late = np.array(heard).T
-        self.assertGreater(abs(late).max(), 0.)
-        np.testing.assert_allclose(first, second, rtol=0, atol=1e-14)
-        np.testing.assert_equal(a[same, 2], b[same, 2])
-
-    def test_overlapping_voice_windows_keep_carrier_phase(self):
-        from body.anatomy import BodyStream
-        a = BodyStream()
-        a.advance(.2)
-        a.body.push(a.inputs['ear'][4], 1j)
-        a.advance(.6)
-        sr, first = a.voice()
-        a.advance(.8)
-        _, second = a.voice()
-        trim = sr // 20
-        self.assertGreater(np.linalg.norm(first), 0)
-        np.testing.assert_allclose(first[sr//5 + trim:-trim], second[trim:-sr//5-trim], atol=1e-7)
-
-    def test_delayed_signals_cancel_at_the_boundary_without_replaying_any_future(self):
-        from body.anatomy import BodyStream
-        a = BodyStream()
-        x = np.ones((32, 24), complex)
-        a.sound(x)
-        a.sound(-x)
-        a.advance(.050)
-        self.assertEqual(sum(a.body.energy().values()), 0)
-        a.sense(dict(g_lat=1., g_lon=-1., gravity=10.), True)
-        a.advance(.0713)
-        a.body.push(a.inputs['heart'], 1.)
-        b = BodyStream.from_snapshot(a.snapshot())
-        for t in (.073, .100, .250):
-            a.advance(t)
-            b.advance(t)
-            self.assertEqual(a.body.time, b.body.time)
-            self.assertEqual(a.body.snapshot(), b.body.snapshot())
-            for name in a.outputs:
-                np.testing.assert_equal(a.window(name, .001), b.window(name, .001))
 
 
 class OrderTests(TestCase):
@@ -244,8 +139,8 @@ class OrderTests(TestCase):
         from memory.crystal import CrystalBody, crystal, proper_ticks
         for r in (1.3, 1.5):
             body = CrystalBody(2, radius=r)
-            body.advance(3.)
-            before = body.time, body.snapshot()
+            next(body)
+            before = body.time, body._site
             events = crystal([(0., 24.)] + [(-2., 2.)]*3, r)
             rho = np.pi**2 * r**4 / 50
             for site in (body.contact(0, 0, 0), body.contact(2, 1, 1)):
@@ -257,7 +152,7 @@ class OrderTests(TestCase):
                     np.testing.assert_equal(t, events[ids, 0])
                     ticks = proper_ticks(events, ids[:-1], ids[1:])
                     np.testing.assert_allclose(np.diff(tau), ticks * (12/(np.pi*rho))**.25)
-            self.assertEqual(before, (body.time, body.snapshot()))
+            self.assertEqual(before, (body.time, body._site))
             self.assertRaises(ValueError, next, body.proper_clock(0, 0))
             self.assertRaises(IndexError, next, body.proper_clock(-1))
 
@@ -432,346 +327,6 @@ class OrderTests(TestCase):
         self.assertGreater(float((out[23, 0, -2] - out[23, 1, -2]).norm()), 0.)
         torch.testing.assert_close(out[24:, 0], out[24:, 1])
 
-    def test_history_delay_matches_two_finite_lossless_turns(self):
-        from body.anatomy import Anatomy
-        from memory.crystal import CrystalBody
-        from scripts.bench_stream import history_response
-        body = CrystalBody(5, probes=7)
-        a = Anatomy(body)
-        rng = np.random.default_rng(123)
-        ear, eye = [np.exp(2j*np.pi*rng.random((2, len(a.inputs[k]))))/np.sqrt(len(a.inputs[k]))
-                    for k in ('ear', 'eye')]
-        expected = history_response(ear, eye, start=17, pause=60)
-        step = 1e-5
-        ports = []
-        for site in np.concatenate(list(a.outputs.values())):
-            body.outlet(site, lambda t, z: ports.append(z))
-        mass = np.zeros(len(body.xyz))
-        body.advance(17)
-        for i, stop in enumerate((127, 187)):
-            for k, pair in [('ear', ear), ('eye', eye)]:
-                body.push(a.inputs[k], pair[i, :, None]*[1, 1, 0, 0, 0, 0, k == 'ear'])
-            while body.time < stop:
-                _, ids = body.step()
-                # Грани перпендикулярны. Независимо от разложения по нормалям
-                # можно выделить смешанный член отдельным проходом одного входа.
-                total, sound = body.read(ids)[:, [0, 6]].T
-                mass[ids] += 2*(sound.conj()*(total-sound)).real
-        ports.clear()
-        body.push(a.inputs['ear'], (ear[0]-ear[1])[:, None]*[0, 1, 1, 1, 1, 0, 0])
-        body.push(a.inputs['eye'], (eye[0]-eye[1])[:, None]*[0, 0, 0, 0, 0, 1, 0])
-        end = body.time + 125
-        while body.time < end:
-            _, ids = body.step()
-            body._field[ids, 3:5] *= np.exp(-1j*step*mass[ids, None]*[1, -1])
-        out = np.stack(ports)
-        full = np.vstack((out, body.read(), body.flight))
-        # В неизменной геометрии вычитание остатка даёт ровно чистую пробу.
-        np.testing.assert_allclose(full[:, 1]-full[:, 0], full[:, 2], atol=1e-13)
-        np.testing.assert_allclose(np.linalg.norm(full[:, 2:5], axis=0), np.linalg.norm(ear[0]-ear[1]))
-        self.assertGreater(abs(expected[0, 3]), 1e-8)
-        for z, score in zip((full, out), expected[:, 3]):
-            slope = (z[:, 3]-z[:, 4])/(2*step)
-            self.assertAlmostEqual(-np.vdot(z[:, 5], slope).imag, score, places=8)
-
-    def test_slice_matches_single_events_including_flight_and_outlets(self):
-        from body import wire
-        from memory.crystal import CrystalBody
-        a, b = CrystalBody(), CrystalBody()
-        received = [], []
-        for body, samples in zip((a, b), received):
-            p = wire(body, ear=[1j, 1, -1j], eye=[-.5], voice=lambda t, z, dst=samples: dst.append((t, z)))
-            body.push([p.skin, p.skin], [1j, 2])
-            self.assertFalse(body.read().any())
-        next(a)
-        a.advance(48)
-        while b.time < 48:
-            next(b)
-        np.testing.assert_equal(a.read(), b.read())
-        np.testing.assert_equal(a.flight, b.flight)
-        np.testing.assert_equal(a._sent, b._sent)
-        np.testing.assert_equal(received[0], received[1])
-        self.assertRaises(ValueError, a.advance, np.inf)
-
-    def test_first_causal_receiver_is_determined_by_the_departure_event(self):
-        from memory.crystal import CrystalBody
-        body = CrystalBody()
-        body.step()
-        seen = np.zeros(len(body.flight), bool)
-        while not seen.all():
-            distance = np.linalg.norm(body.xyz[body._dst] - body.xyz[body._src], axis=1)
-            allowed = body._active[body._dst] & (body.time - body._sent > distance)
-            before = body._sent.copy()
-            t, _ = body.step()
-            np.testing.assert_equal(body._sent, np.where(allowed, t, before))
-            seen |= allowed
-
-    def test_shared_reflection_only_changes_pairs_at_one_event(self):
-        from scripts.bench_stream import scatter_pair
-        rng = np.random.default_rng(37)
-        x = rng.normal(size=(7, 7)) + 1j*rng.normal(size=(7, 7))
-        paths = np.array([4, 1, 3, 0, 6])
-        sites = np.array([2, 1, 1, 2, 1])
-        actual = scatter_pair(x, paths, sites)
-        separate = scatter_pair(x, paths, sites, shared=False)
-        sequential = x
-        for site in (1, 2):
-            p = paths[sites == site]
-            block = np.ix_(p, p)
-            np.testing.assert_allclose(actual[block], 2*x[block].mean()-x[block])
-            separate[block] = actual[block]
-            sequential = scatter_pair(sequential, p, sites[sites == site])
-        np.testing.assert_allclose(actual, separate)
-        np.testing.assert_allclose(actual, sequential)
-        self.assertAlmostEqual(np.linalg.norm(actual), np.linalg.norm(x))
-        np.testing.assert_allclose(scatter_pair(actual, paths, sites), x, atol=1e-13)
-
-    def test_pair_uses_live_routes_and_reverse_capture_is_attainable(self):
-        from memory.crystal import CrystalBody
-        from scripts.bench_stream import pair_layers, scatter_pair
-        body = CrystalBody(1, probes=2)
-        body.advance(40)
-        n = len(body.xyz)
-        fields = np.random.default_rng(38).normal(size=(n, 2))
-        body.push(np.arange(n), fields)
-        x = np.vstack([fields, body.flight])
-        free = np.outer(*x.T)
-        layers = []
-        for _, paths, sites in pair_layers(body, 56):
-            layers.append((paths, sites))
-            free = scatter_pair(free, paths, sites, shared=False)
-            live = np.vstack([body.read(), body.flight])
-            np.testing.assert_allclose(free, np.outer(*live.T), atol=1e-12)
-        center = body.contact(0, 0, 0)
-        back = np.zeros_like(free)
-        back[center, center] = 1.
-        for layer in reversed(layers):
-            back = scatter_pair(back, *layer)
-        block = np.ix_(np.flatnonzero(body.xyz[:, 0] < 0), np.flatnonzero(body.xyz[:, 0] > 0))
-        u, s, vh = np.linalg.svd(back[block], full_matrices=False)
-        self.assertGreater(s[0], 0.)
-        pair = np.zeros_like(back)
-        pair[block] = np.outer(u[:, 0], vh[0])
-        for layer in layers:
-            pair = scatter_pair(pair, *layer)
-        self.assertAlmostEqual(pair[center, center].real, s[0])
-        body.outlet(center, lambda t, z: None)
-        self.assertRaises(ValueError, next, pair_layers(body, 60))
-
-    def test_open_pair_matches_explicit_storage_of_every_departed_wave(self):
-        from scripts.bench_stream import scatter_pair, open_step
-        rng = np.random.default_rng(81)
-        full = rng.normal(size=(5, 5)) + 1j*rng.normal(size=(5, 5))
-        pair = full / np.linalg.norm(full)
-        full = pair.copy()
-        single = (np.zeros_like(full), np.zeros_like(full))
-        emitted = np.zeros(2)
-        for _ in range(8):
-            inside = rng.permutation(5)[:4]
-            sites = np.array([0, 1, 1, 0, 0, 1])
-            # Каждому ушедшему пути даём навсегда отдельный неподвижный канал.
-            new = np.arange(2)+len(full)
-            full = scatter_pair(np.pad(full, ((0, 2),)*2), np.r_[inside, new], sites)
-            pair, single, flux = open_step(pair, single, np.r_[inside, 5, 6], sites)
-            np.testing.assert_allclose(pair, full[:5, :5], atol=1e-13)
-            a, b = full[:5, 5:], full[5:, :5]
-            np.testing.assert_allclose(single[0], a @ a.conj().T, atol=1e-13)
-            np.testing.assert_allclose(single[1], b.T @ b.conj(), atol=1e-13)
-            np.testing.assert_allclose(flux[:, 0], (abs(full[new])**2).sum(1))
-            np.testing.assert_allclose(flux[:, 1], (abs(full[:, new])**2).sum(0))
-            emitted += flux.sum(0)
-            solo = np.array([s.trace().real for s in single])
-            np.testing.assert_allclose(emitted + np.vdot(pair, pair).real + solo, 1., atol=1e-13, rtol=0)
-            self.assertAlmostEqual(1 - np.vdot(pair, pair).real - solo.sum(), (abs(full[5:, 5:])**2).sum())
-
-    def test_third_wave_matches_explicit_joint_reflection_with_empty_exit(self):
-        from scripts.bench_stream import probe_shadow
-        rng = np.random.default_rng(55)
-        x = rng.normal(size=(6, 6)) + 1j*rng.normal(size=(6, 6))
-        y = rng.normal(size=6) + 1j*rng.normal(size=6)
-        ports = np.array([0, 1, 2, 6])
-        both, one = probe_shadow(x, np.outer(y, y.conj()), ports)
-        for state, loss in [(x, both), (y, one)]:
-            # Выход и вход пробы добавляются явно. Вне встречи остальные пути неподвижны.
-            wave = np.zeros((7,)*state.ndim+(4,), complex)
-            wave[..., 0] = np.pad(state, ((0, 1),)*state.ndim)
-            from itertools import product
-            for block in product([ports, [3], [4], [5]], repeat=state.ndim):
-                indices = np.ix_(*block, np.arange(4))
-                wave[indices] = 2*wave[indices].mean()-wave[indices]
-            emitted = (abs(wave[..., -1])**2).sum()
-            self.assertAlmostEqual(emitted, (np.vdot(state, state).real-loss)*4/len(ports)**2)
-
-    def test_cube_symmetry_predicts_survival_and_the_probe_has_a_free_control(self):
-        from memory.crystal import CrystalBody
-        from scripts.bench_stream import protected_fraction, read_history
-        b = CrystalBody(2, probes=2)
-        r = abs(b.xyz).max()
-        outlets = [b.contact(*p) for p in [(0, r, 0), (0, -r, 0), (0, 0, r), (0, 0, -r)]]
-        source = b.contact(-r, 1, 0)
-        self.assertAlmostEqual(protected_fraction(b.xyz, outlets, source), 2/3)
-        self.assertAlmostEqual(protected_fraction(b.xyz, outlets, b.contact(-r, 0, 0)), .5)
-        observed = []
-        b.advance(400.)
-        for site in outlets:
-            b.outlet(site, lambda t, z: observed.append(abs(z)**2))
-        b.push(source, [1j, 0])
-        b.advance(3600.)
-        self.assertAlmostEqual(sum(b.energy().values()), 2/3, places=8)
-        observed.clear()
-        probe = np.zeros(len(b.xyz), complex)
-        probe[b.contact(0, 0, 0)] = 1j
-        result, _ = read_history(b, probe, 3620., shared=False)
-        self.assertGreater(result.sum(), 0.)
-        np.testing.assert_allclose(result, observed, atol=1e-13)
-
-    def test_two_protected_waves_can_escape_together_only_with_even_total_parity(self):
-        from memory.crystal import CrystalBody
-        from scripts.bench_stream import release_trial
-        b = CrystalBody(2)
-        r = abs(b.xyz).max()
-        outlets = [b.contact(*p) for p in [(0, 0, r), (0, 0, -r), (0, r, 0), (0, -r, 0)]]
-        left, right = np.eye(len(b.xyz))[[b.contact(-r, 0, 0), b.contact(r, 0, 0)]]
-        odd, even = (left-right)/np.sqrt(2), (left+right)/np.sqrt(2)
-        _, together, free, both_gone, _ = release_trial(odd, odd, outlets, duration=30)
-        np.testing.assert_allclose(free, 0., atol=1e-25)
-        self.assertTrue((together.sum(0) > 0.001).all())
-        self.assertGreater(both_gone, 0.001)
-        _, mixed, _, gone, _ = release_trial(odd, even, outlets, duration=30)
-        self.assertAlmostEqual(gone, 0.)
-        # На выходах две чётности ортогональны. Фаза меняет их доли без смены контактов.
-        angled = (left+np.exp(1j*np.pi/3)*right)/np.sqrt(2)
-        for probe, share in [(left, .5), (angled, .25)]:
-            _, flux, _, gone, _ = release_trial(odd, probe, outlets, duration=30)
-            np.testing.assert_allclose(flux, (1-share)*mixed+share*together, atol=1e-13)
-            self.assertAlmostEqual(gone, share*both_gone)
-
-    def test_repeated_symmetry_constraints_do_not_change_the_protected_projection(self):
-        from body.anatomy import Anatomy
-        from memory.crystal import CrystalBody
-        from scripts.bench_stream import protected_fraction
-        b = CrystalBody(5)
-        plane = np.flatnonzero(b.xyz[:, 0] == 0)
-        outlets = plane[np.argsort(-(b.xyz[plane]**2).sum(1), kind='stable')[:64]]
-        anatomy = Anatomy(b)
-        source = anatomy.inputs['ear'][13]
-        self.assertAlmostEqual(protected_fraction(b.xyz, outlets, source), .5)
-        self.assertAlmostEqual(protected_fraction(b.xyz, outlets[::-1], source), .5)
-        actual = np.concatenate(list(anatomy.outputs.values()))
-        self.assertAlmostEqual(protected_fraction(b.xyz, actual, source), 0.)
-
-    def test_body_atlas_preserves_mirror_symmetry_without_routing(self):
-        from scripts.bench_stream import body_atlas
-        a = body_atlas(extent=2, duration=16, distributed=False)
-        np.testing.assert_allclose(a.incoming[0].sum(), a.incoming[1].sum())
-        np.testing.assert_allclose(a.outgoing[:, a.inputs[:3]],
-                                   a.outgoing[:, a.inputs[:3]].T, atol=1e-13)
-        self.assertTrue((a.outgoing.sum(1) > 0).all())
-        self.assertLessEqual(a.outgoing.sum(0).max(), 1 + 1e-12)
-
-    def test_external_channel_carries_away_exactly_the_missing_energy(self):
-        from itertools import islice
-        from body import wire
-        from memory.crystal import CrystalBody
-
-        body = CrystalBody()
-        received = [[], [], []]
-
-        def sink(index):
-            return lambda t, value: received[index].append((t, value))
-
-        p = wire(body, ear=[1j], voice=sink(0), motor=sink(1), gaze=sink(2))
-        for _ in islice(body.listen(p.ear, p.voice), 64):
-            pass
-        for channel in received:
-            self.assertTrue(any(value != 0 for _, value in channel))
-            self.assertTrue(all(a[0] < b[0] for a, b in zip(channel, channel[1:])))
-        emitted = sum(abs(value)**2 for channel in received for _, value in channel)
-        moving = np.sum(abs(body.flight)**2)
-        self.assertAlmostEqual(emitted + moving + np.sum(abs(body.read())**2), 1)
-        body.outlet(p.voice, None)
-        count = len(received[0])
-        next(body.listen(p.ear, p.voice))
-        self.assertEqual(len(received[0]), count)
-
-    def test_work_at_one_contact_accounts_for_the_whole_body(self):
-        from itertools import islice
-        from body import wire
-        from memory.crystal import CrystalBody
-
-        def energy():
-            moving = np.sum(abs(body.flight)**2)
-            return moving + np.sum(abs(body.read())**2)
-
-        for sign in (1, -1):
-            body = CrystalBody()
-            p = wire(body, ear=[sign * (1+1j)])
-            listen = body.listen(p.ear, p.ear)
-            local = next(listen)
-            before = energy()
-            pulse = .25j
-            body.connect(p.ear, [pulse])
-            for _ in islice(listen, 32):
-                pass
-            work = energy() - before
-            self.assertAlmostEqual(work, abs(local + pulse)**2 - abs(local)**2)
-            self.assertLess(sign * work, 0)
-
-    def test_touch_reveals_antisymmetric_history_at_opposite_outputs(self):
-        from itertools import islice
-        from body import wire
-        from memory.crystal import CrystalBody
-
-        def observe(history, touch):
-            body = CrystalBody()
-            p = wire(body, ear=[history], eye=[-history])
-            signals = body.listen(p.ear, [p.voice, p.motor, body.contact(0, 0, 0)])
-            for _ in islice(signals, 64):
-                pass
-            body.connect(p.skin, [touch])
-            return np.stack(list(islice(signals, 64)))
-
-        past, probe = observe(1, 0), observe(0, 1)
-        np.testing.assert_allclose(past[:, 2], 0, atol=1e-13)
-        np.testing.assert_allclose(past[:, 0], -past[:, 1], atol=1e-13)
-        np.testing.assert_allclose(probe[:, 0], probe[:, 1], atol=1e-13)
-        plus, minus = observe(1, 1), observe(-1, 1)
-        # Один и тот же вклад касания при разной мощности на выходах.
-        np.testing.assert_allclose(plus - past, probe, atol=1e-13)
-        np.testing.assert_allclose(minus + past, probe, atol=1e-13)
-        a, b = (np.sum(abs(y[:, :2])**2, axis=0) for y in (plus, minus))
-        self.assertNotAlmostEqual(a[0], a[1])
-        np.testing.assert_allclose(a, b[::-1])
-
-    def test_contacts_share_the_full_slice_without_feeding_the_outputs_back(self):
-        from itertools import groupby, islice
-        from body import wire
-        from memory.crystal import CrystalBody
-        a, b = CrystalBody(), CrystalBody()
-        inputs = dict(ear=[1j, 2], eye=[-1], skin=[2j, 1], balance=[3], heart=[1, 0, 1])
-        ports = wire(a, **inputs)
-        wire(b, **inputs)
-        self.assertEqual(len(set(vars(ports).values())), 8)
-        shots = list(islice(a.listen(ports.ear, slice(None)), 32))
-        # Собираем те же срезы из одиночных событий, включая соседей после уха.
-        field = np.zeros(len(b.xyz), complex)
-        index = 0
-        for _, events in groupby(b, lambda event: event[0]):
-            layer = {site: wave for _, site, wave in events}
-            field[list(layer)] = list(layer.values())
-            if ports.ear in layer:
-                np.testing.assert_array_equal(shots[index], field)
-                index += 1
-                if index == len(shots):
-                    break
-        for name in inputs:
-            self.assertNotEqual(shots[0][getattr(ports, name)], 0)
-        for site in (ports.voice, ports.motor, ports.gaze):
-            self.assertEqual(shots[0][site], 0)
-            self.assertTrue(any(row[site] != 0 for row in shots))
-        with self.assertRaises(IndexError):
-            next(a.listen(-1, ports.voice))
-
     def test_body_enumerates_the_same_crystal_without_a_frame_clock(self):
         from memory.crystal import CrystalBody, crystal
         body = CrystalBody(extent=2., radius=1.5)
@@ -783,21 +338,21 @@ class OrderTests(TestCase):
             actual.append([t, *body.xyz[site]])
         np.testing.assert_allclose(actual, expected)
 
-    def test_body_contacts_are_local_and_reading_is_passive(self):
+    def test_inputs_only_mark_their_own_events(self):
+        from itertools import islice
         from memory.crystal import CrystalBody
-        body = CrystalBody()
-        ear = body.contact(-2, 0, 0)
-        mouth = body.contact(2, 0, 0)
-        body.connect(ear, iter([1j]))
-        distance = np.linalg.norm(body.xyz[ear] - body.xyz[mouth])
-        for t, site, wave in body:
-            if t > distance:
-                break
-            self.assertEqual(body.read(mouth), 0j)
-            if site == ear and t == 0:
-                self.assertNotEqual(wave, 0j)
-                body.read()[:] = 0
-                self.assertEqual(body.read(ear), wave)
+        bare, driven = CrystalBody(), CrystalBody()
+        site = driven.contact(-2, 0, 0)
+        driven.connect(site, [1j, -1j])
+        values = []
+        for (t, i, _), (u, j, value) in islice(zip(bare, driven), 10 * len(bare.xyz)):
+            self.assertEqual((t, i), (u, j))
+            if i == site:
+                values.append(value)
+            else:
+                self.assertEqual(value, 0)
+        self.assertEqual(values[:2], [1j, -1j])
+        self.assertFalse(any(values[2:]))
 
     def test_direction_matches_retarded_minus_advanced_on_each_prefix(self):
         from scripts.bench_stream import OrderEcho
@@ -1349,14 +904,12 @@ class StreamTests(TestCase):
         x = np.r_[sound, np.zeros(int(.55*sr)), sound, .2]
         full, packets = SoundStream(self.bc), SoundStream(self.bc)
         grains, marks = full.listen(x, final=True)
-        parts, saved, contacts = [], [], []
+        parts, saved = [], []
         for packet in [*np.array_split(x, 37), []]:
             waves, closures = packets.listen(packet, final=not len(packet))
-            contacts.append(packets.contacts)
             saved.extend((len(parts)+i, z, wav) for i, z, wav in closures)
             parts.extend(waves)
         self.assertEqual(len(parts), len(grains))
-        np.testing.assert_allclose(np.concatenate(contacts), full.contacts, atol=1e-6)
         self.assertEqual(len(saved), len(marks))
         self.assertEqual(sum(z is not None for _, z, _ in marks), 2)
         for (i, z, wav), (j, y, audio) in zip(marks, saved):

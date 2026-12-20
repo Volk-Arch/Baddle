@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-from house.laws import BODY_HZ, MOMENT_S
+from house.laws import MOMENT_S
 from house.substrate import Substrate
 from speech.language import LLMConfig, LLMGateway
 
@@ -90,8 +90,6 @@ class Runtime(PersistenceMixin):
         сессия записи держит его целиком, рот зовётся вне его."""
         import threading
         self._core = threading.RLock()
-        from body.anatomy import BodyStream
-        self.surface = BodyStream()
         from body.acts import Acts
         from body.path import Cone
         from body.self_motion import Body, Head
@@ -127,7 +125,6 @@ class Runtime(PersistenceMixin):
         t0 = self.heart.beat(bc, self.acts.tone)
         self.at(self.heart.t_next, self._heartbeat)
         self.heart.systole(bc, t0)
-        self.surface.body.push(self.surface.inputs['heart'], 1.)
 
     # ── двери чувств: тело и свет ──
 
@@ -142,8 +139,6 @@ class Runtime(PersistenceMixin):
                              "(`Runtime.see`)")
         self._fed_at = self._clock                      # дверь кормится — дом бодрствует (Moruzzi & Magoun 1949)
         lived_moment(self, law, dt, bool(touch))
-        with self._core:
-            self.surface.sense(law, touch)
         self.body.sense(law, dt)
         self.law = law
         return motor_moment(self, law, dt)
@@ -189,7 +184,6 @@ class Runtime(PersistenceMixin):
             bc = self.substrate.belief_core
             while True:
                 t = min(self._night_at, self._due[0][0] if self._due else float("inf"), self._clock)
-                self.surface.advance(t)
                 for settled in self.thought.moment(bc.live_to(t, self._pressure)):
                     self._settled(settled)
                 if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
@@ -475,14 +469,8 @@ class Runtime(PersistenceMixin):
                 echo.onset(bc, source, r, start=bc._k - round(len(wav)/(SR*GRAIN_S)))
                 self.cortex.imprint(key, phase, wav=wav)
 
-            def arrive(z, a, contacts):
-                self.surface.sound(contacts)
-                bc.incident(z, a, stream=source)
-
-            width = round(BODY_HZ * GRAIN_S)
             for i, (wave, strength) in enumerate(grains):
-                rows = stream.contacts[i*width:(i+1)*width]
-                self.at((k + i) * GRAIN_S, lambda z=wave, a=strength, r=rows: arrive(z, a, r))
+                self.at((k + i) * GRAIN_S, lambda z=wave, a=strength: bc.incident(z, a, stream=source))
             for i, wave, wav in marks:
                 if not grains and end <= self._clock:
                     store(wave, wav)

@@ -54,7 +54,6 @@ def verify_radio() -> None:
         print(f"8) Единый тракт «Радио» (0 текста!): событий={st_r['events_heard']}, чанков={n_chunks_r}, "
               f"bc._labels={len(bc_r._labels)}, обратная кохлея={len(wav_rw)/sr_rw:.2f} с", flush=True)
         assert not bc_r._labels and rt_rad.cortex._has_aud and np.any(wav_rw)
-        assert all(rt_rad.surface.window(k, energy=True).sum() > 0 for k in rt_rad.surface.outputs)
 
 
 def main() -> None:
@@ -101,7 +100,6 @@ def main() -> None:
         bc2 = rt2.substrate.belief_core
         print(f"5) Загружено в чистый Runtime: ok={ld['ok']}, err={ld.get('error')}, bc._labels={len(bc2._labels)} (НОЛЬ ТЕКСТА!)", flush=True)
         assert ld["ok"] and len(bc2._labels) == 0
-        assert rt2.surface.snapshot() == rt.surface.snapshot()
 
         # Способ 1 после рестарта:
         out_dir = ROOT / "demo"
@@ -167,7 +165,6 @@ def main() -> None:
     run_city.stop()
     print(f"7) MiniStreetRun (8 с живого вождения): {st_city['stats']}  (ошибки: {st_city.get('error')})", flush=True)
     assert not st_city.get("error") and st_city["stats"]["dist"] > 5.0
-    assert np.any(run_city.rt.surface.movement(.05))
 
     verify_radio()
 
@@ -235,13 +232,6 @@ def main() -> None:
     r_cr = client.get("/api/mind/crystal.jpg")
     r_im = client.get("/api/mind/imagery.jpg")
     assert r_ms["ok"] and r_cr.status_code == 200 and r_im.status_code == 200
-    before = rt_api.surface.snapshot()
-    body = client.get("/api/mind/body?layout=1").get_json()
-    assert len(body["amplitude"]) == len(body["xyz"]) and max(body["amplitude"]) > 0
-    assert all(sum(v) > 0 for v in body["outputs"].values())
-    wave = client.post("/api/voice/body")
-    assert wave.mimetype == "audio/wav" and np.any(np.frombuffer(wave.data[44:], dtype="<i2"))
-    assert before == rt_api.surface.snapshot()
     print(f"   ✓ UI API (/api/mind/state, crystal.jpg={len(r_cr.data)} б, imagery.jpg={len(r_im.data)} б) OK", flush=True)
 
     # Возвращаем дефолт в runtime_config.json

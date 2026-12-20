@@ -20,8 +20,7 @@ async function playCortexAudio(endpoint, opts) {
   const gain = volSlider ? (+volSlider.value / 100) : 0.8;
   if (gain <= 0) return;
   const slot = document.getElementById('response-meta-slot');
-  const body = endpoint === '/api/voice/body';
-  if (opts.force && slot) slot.textContent = body ? 'Снимаю звук с голосовых контактов…' : endpoint.includes('wave') ? '〰 снимаю звук с живой 10D волны H(t)…' : '🗣 разворачиваю 10D кристалл MC_ph в фонемы…';
+  if (opts.force && slot) slot.textContent = endpoint.includes('wave') ? '〰 снимаю звук с живой 10D волны H(t)…' : '🗣 разворачиваю 10D кристалл MC_ph в фонемы…';
   if (opts.skipIfBusy) _voicePending = true;
   try {
     let url;
@@ -34,7 +33,7 @@ async function playCortexAudio(endpoint, opts) {
         return;
       }
       const ph = r.headers.get('X-Phonemes');
-      if (opts.force && slot) slot.textContent = body ? 'Голосовые контакты за последнюю секунду' : ph ? `фонемы из MC_ph: /${ph}/` : '〰 звучит живая волна H(t)';
+      if (opts.force && slot) slot.textContent = ph ? `фонемы из MC_ph: /${ph}/` : '〰 звучит живая волна H(t)';
       url = URL.createObjectURL(await r.blob());
     }
     const a = new Audio(url);
