@@ -1274,14 +1274,21 @@ def history_check(folder, seeds):
           f"| single / {2*len(seeds)} {(direct > 0).sum(1) + (swapped < 0).sum(1)}")
 
 
+def pair_channels(body):
+    """Пути встречи. Последние каналы — новые пустые выходы текущего среза."""
+    n = len(body.xyz)
+    legs = np.flatnonzero((body._due < body.time) & body._active[body._dst])
+    exits = np.flatnonzero(body._active & body._open)
+    paths = np.r_[body._sites, n+legs, n+len(body.flight)+np.arange(len(exits))]
+    return paths, np.r_[body._sites, body._dst[legs], exits]
+
+
 def pair_layers(body, stop):
     """Группы приходов из штатного порядка. Обратное чтение требует закрытого тела."""
     if body._open.any():
         raise ValueError("Открытый выход уносит часть парной амплитуды")
     while body.time < stop:
-        legs = np.flatnonzero((body._due < body.time) & body._active[body._dst])
-        paths = np.r_[body._sites, len(body.xyz)+legs]
-        sites = np.r_[body._sites, body._dst[legs]]
+        paths, sites = pair_channels(body)
         t, _ = body.step()
         yield t, paths, sites
 
@@ -1307,6 +1314,198 @@ def scatter_pair(pair, paths, sites, *, shared=True):
         np.add.at(total, group, pair[row, col])
         result[row, col] = 2*total[group]/count[group]**2 - pair[row, col]
     return result
+
+
+def open_step(pair, single, paths, sites, *, shared=True):
+    """Амплитуда двух оставшихся волн и матрица плотности одной. Выходы не возвращаются."""
+    n = len(pair)
+    extra = max(0, paths.max()+1-n)
+    if extra:
+        pair = np.pad(pair, ((0, extra),)*2)
+        single = np.pad(single, ((0, extra),)*2)
+    pair = scatter_pair(pair, paths, sites, shared=shared)
+    single = scatter_pair(single, paths, sites, shared=False)
+    # Выход любой из двух волн. Если вышли обе, в балансе две единицы.
+    flux = (abs(pair[n:])**2).sum(1) + (abs(pair[:, n:])**2).sum(0) + single.diagonal()[n:].real
+    if extra:
+        a, b = pair[:n, n:], pair[n:, :n]
+        single = single[:n, :n] + a @ a.conj().T + b.T @ b.conj()
+    return pair[:n, :n], single, flux
+
+
+def protected_fraction(xyz, outlets, source):
+    """Нижняя граница доли, невидимой всем выходам, из симметрий куба."""
+    from itertools import permutations, product
+    orbit = (np.sort(abs(xyz), axis=1) == np.sort(abs(xyz[source]))).all(1)
+    points = xyz[orbit]
+    index = {tuple(x): i for i, x in enumerate(points)}
+    rows = []
+    for port in xyz[outlets]:
+        # У каждого выхода свои перестановки осей и знаков, оставляющие его на месте.
+        equal = np.zeros((len(points), len(points)))
+        for axes in permutations(range(3)):
+            for signs in product((-1, 1), repeat=3):
+                if np.array_equal(port[list(axes)]*signs, port):
+                    ids = [index[tuple(x)] for x in points[:, axes]*signs]
+                    equal[np.arange(len(ids)), ids] = 1
+        rows.append(equal)
+    # Замкнутая эволюция сохраняет нулевые суммы по каждой группе. Такому полю
+    # открытие контактов ничего не меняет, поскольку из них и так ничего не выходит.
+    if not rows:
+        return 1.
+    sums = np.unique(np.vstack(rows), axis=0)
+    i = index[tuple(xyz[source])]
+    visible = np.linalg.lstsq(sums, sums[:, i], rcond=None)[0]
+    return 1-visible[i]
+
+
+def read_history(body, probe, until, *, shared=True):
+    """Первая колонка уже прожита, во вторую входит единичная проба.
+    В самом теле продолжается контроль без взаимодействия, отдельно считаем общий выход.
+    """
+    old = np.r_[body._field[:, 0], body.flight[:, 0]]
+    q = np.zeros(len(old))
+    q[probe] = 1.
+    if not old.imag.any():
+        old = old.real
+    weight = np.vdot(old, old).real
+    if weight > 1 + 1e-12:
+        raise ValueError("Начальная история должна иметь единичную норму")
+    body.push(probe, [0., 1.])
+    pair = np.outer(old, q)
+    # Если первая волна уже ушла, проба всё равно приходит.
+    single = max(0., 1-weight)*np.outer(q, q)
+    received = []
+    while body.time < until:
+        paths, sites = pair_channels(body)
+        pair, single, flux = open_step(pair, single, paths, sites, shared=shared)
+        received.extend(flux)
+        body.step()
+    received = np.asarray(received)
+    balance = received.sum() + 2*np.vdot(pair, pair).real + single.trace().real
+    np.testing.assert_allclose(balance, 1+weight, rtol=1e-10)
+    return received
+
+
+def probe_shadow(pair, single, ports):
+    """Доля подавления выхода третьей волны за одну встречу. Пустой выход входит в d.
+    Когда хотя бы один прошлый путь поперечен общей моде, знак уже меняется
+    на всём блоке. Проба остаётся на своём канале. Считаем объединение проекций.
+    """
+    ids = ports[ports < len(pair)]
+    q = np.eye(len(ids)) - 1/len(ports)
+    a, b = pair[ids], pair[:, ids]
+    block = a[:, ids]
+    both = np.vdot(a, q @ a) + np.vdot(b, b @ q) - np.vdot(block, q @ block @ q)
+    return both.real, np.trace(q @ single[np.ix_(ids, ids)]).real
+
+
+def open_check():
+    """С двух сторон входят независимые волны. Читаем третьей на выходе +z."""
+    from memory.crystal import CrystalBody
+    b = CrystalBody(2)
+    b.advance(400)
+    r = abs(b.xyz).max()
+    outlets = [b.contact(*p) for p in [(0, 0, r), (0, 0, -r), (0, r, 0), (0, -r, 0)]]
+    for k in outlets:
+        b.outlet(k, lambda t, z: None)
+    n = len(b.xyz)+len(b.flight)
+    pair = np.zeros((n, n))
+    pair[b.contact(-r, 0, 0), b.contact(r, 0, 0)] = 1.
+    single = np.zeros_like(pair)
+    emitted = 0.
+    print("ms | both inside, one inside, both gone | probe loss from pair, single")
+    for wait in (100, 300, 900, 1800):
+        loss = np.zeros(2)
+        empty = 0.
+        while b.time < 400+wait:
+            paths, sites = pair_channels(b)
+            ports = paths[sites == outlets[0]]
+            if len(ports):
+                # Независимые пробы из местного канала. Каждая читает свой срез один раз.
+                power = 4/len(ports)**2
+                loss += power*np.array(probe_shadow(pair, single, ports))
+                empty += power
+            pair, single, flux = open_step(pair, single, paths, sites)
+            emitted += flux.sum()
+            b.step()
+        p, s = np.vdot(pair, pair), single.trace()
+        np.testing.assert_allclose(2*p+s+emitted, 2., atol=1e-10, rtol=0)
+        print(wait, np.round([p, s, 1-p-s], 7), (loss/empty).round(9), flush=True)
+
+    print("coherent inputs | retained | output Y-Z shared, independent | half L1 over events")
+    for name, sources, signs in [
+            ('opposite', [(-r, 0, 0), (r, 0, 0)], [1, -1]),
+            ('equal', [(-r, 0, 0), (r, 0, 0)], [1, 1]),
+            ('Y', [(-r, 1, 0)], [1]), ('Z', [(-r, 0, 1)], [1])]:
+        b = CrystalBody(2, probes=2)
+        b.advance(400)
+        free = []
+        for k in outlets:
+            b.outlet(k, lambda t, z, k=k: free.append((k, np.vdot(z, z).real)))
+        b.push([b.contact(*p) for p in sources], np.outer(signs, [1., 0.])/np.linalg.norm(signs))
+        b.advance(2200)
+        free.clear()
+        retained = sum(b.energy().values())
+        measured = read_history(b, b.contact(0, 0, 0), 2500)
+        where, baseline = np.array(free).T
+        axis = np.where(np.isin(where, outlets[2:]), 1., -1.)
+        diff = [axis @ measured, axis @ baseline]
+        print(name, retained, np.round(diff, 9), abs(measured-baseline).sum()/2, flush=True)
+
+
+def symmetry_check():
+    """Обычное линейное тело. Независимые импульсы считаются по колонкам."""
+    from body.anatomy import Anatomy
+    from memory.crystal import CrystalBody
+    for extent, layout in [(2, 'axes'), (2, 'shifted'), (5, 'plane'), (5, 'organs')]:
+        b = CrystalBody(extent)
+        if extent == 2:
+            src = np.arange(len(b.xyz))
+            r = abs(b.xyz).max()
+            out = [b.contact(*p) for p in [(0, 0, r), (0, 0, -r), (0, r, 0),
+                                           (int(layout == 'shifted'), -r, 0)]]
+        else:
+            organs = Anatomy(b)
+            src = organs.inputs['ear']
+            out = np.concatenate(list(organs.outputs.values()))
+            if layout == 'plane':
+                plane = np.flatnonzero(b.xyz[:, 0] == 0)
+                out = plane[np.argsort(-(b.xyz[plane]**2).sum(1), kind='stable')[:len(out)]]
+        predicted = np.array([protected_fraction(b.xyz, out, i) for i in src])
+        b = CrystalBody(extent, probes=len(src))
+        b.advance(400)
+        for i in out:
+            b.outlet(i, lambda t, z: None)
+        b.push(src, np.eye(len(src)))
+        b.advance(6800)
+        held = (abs(b.read())**2).sum(0) + (abs(b.flight)**2).sum(0)
+        print(layout, "sources, mean held, max gap to bound", len(src), held.mean(),
+              abs(held-predicted).max(), flush=True)
+        if extent == 5:
+            # Крайние собственные значения — границы энергии для любой единичной
+            # суперпозиции 24 одновременных входов, включая относительные фазы.
+            state = np.vstack((b.read(), b.flight))
+            inside = np.linalg.eigvalsh(state.conj().T @ state)
+            for i in out[:len(src)]:
+                b.outlet(i, None)
+            energy = np.zeros((len(src), len(src)))
+            gram = np.zeros_like(energy, dtype=complex)
+            shifted, previous = np.zeros_like(gram), np.zeros_like(gram)
+
+            def record(k, z):
+                energy[k] += abs(z)**2
+                gram[:] += np.outer(z.conj(), z)
+                shifted[:] += np.outer(previous[k].conj(), z)
+                previous[k] = z
+
+            for k, i in enumerate(organs.outputs['voice']):
+                b.outlet(i, lambda t, z, k=k: record(k, z))
+            b.advance(7100)
+            print("energy bounds | inside, voice", inside[[0, -1]], np.linalg.eigvalsh(gram)[[0, -1]])
+            hits = [(abs(x).argmax(0) == np.arange(len(src))).sum() for x in (energy, gram, shifted)]
+            print("voice | peak, adjoint, shifted by one event, mean energy", *hits,
+                  energy.sum(0).mean(), flush=True)
 
 
 def pair_check():
@@ -1357,6 +1556,8 @@ def pair_check():
             probe = scatter_pair(probe, *layer, shared=shared)
         print("shared" if shared else "free", back[center, center]**2,
               np.max(block**2), s[0]**2, probe[center, center]**2)
+    open_check()
+    symmetry_check()
 
 
 def body_atlas(extent=5, start=0, duration=64, pulse=(1.,), *, distributed=True):
@@ -2067,7 +2268,7 @@ def main():
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
     study = parser.add_mutually_exclusive_group()
-    study.add_argument("--pair", action="store_true", help="Удержание пары и захват из разных половин тела")
+    study.add_argument("--pair", action="store_true", help="Удержание пары, открытые выходы и чтение следа")
     study.add_argument("--transfer", nargs="+", type=int, metavar="SEED",
                        help="Перенос прогноза на другие записи ESC-50 по группам источников")
     study.add_argument("--next", nargs="+", type=int, metavar="SEED",
