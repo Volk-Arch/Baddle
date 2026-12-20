@@ -9,6 +9,46 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_stream_matches_explicit_growing_modes_and_energy_balance(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        events = np.array([[0, 0], [0, 2], [2, -1], [2, 1], [5, 0], [5, 2]], float)
+        field = OrderEcho(events, np.array([[0], [1]]))
+        self.assertEqual(field.depth, 2)
+        # В эталоне храним поле на каждом ребре за все прошедшие такты.
+        frames = torch.tensor([[1, 1j], [2j, -1], [-1j, 1], [1, 0], [0, 0], [2, 1j]],
+                              device=dev, dtype=torch.complex128).repeat(3, 1)[:, None, :, None]
+        sent, received = [], []
+
+        def modes(path, ends):
+            h = torch.stack(path)
+            basis = torch.nn.functional.one_hot(ends, field.size)
+            p = (basis * (h - h.mean(0)).conj()[:, None]).flatten(0, 1)
+            return p / p.norm(dim=0).clamp_min(1e-12)
+
+        wave = frames.new_zeros(0)
+        forward = frames.new_zeros(field.size)
+        p = q = frames.new_zeros(0, field.size)
+        outputs = []
+        for frame, actual in zip(frames, field.stream(frames), strict=True):
+            x = forward.clone()
+            x[field.ports] += frame[0]
+            back = p.mH @ wave
+            sent.append(x)
+            received.append(field.walk(x-back))
+            power = wave.norm().square() + (p @ x).norm().square()
+            wave = wave + p @ (x-back)
+            forward = q.mH @ wave
+            wave = q @ forward - wave
+            torch.testing.assert_close(wave.norm().square() + forward.norm().square()
+                                       + back.norm().square(), power)
+            wave = torch.nn.functional.pad(wave, (0, len(field.i)))
+            p, q = modes(sent, field.i), modes(received, field.j)
+            torch.testing.assert_close(q.mH @ wave, torch.zeros_like(forward))
+            torch.testing.assert_close(actual[0], (p.mH @ wave)[field.ports], atol=1e-6, rtol=1e-6)
+            outputs.append(actual)
+        self.assertGreater(float(torch.stack(outputs)[3, 0, 1, 0].abs()), 0.)
+
     def test_record_matches_centered_lagged_correlation(self):
         from scripts.bench_stream import OrderEcho
         torch, dev = torch_device()

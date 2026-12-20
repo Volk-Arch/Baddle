@@ -328,8 +328,34 @@ def changes(frames):
         yield quadrants(delta)
 
 
+class EdgeHistory:
+    """Сжатые разности по всем парам тактов a < b. Одни часы для всей среды."""
+
+    def __init__(self, order):
+        self.i, self.j = order.i, order.j
+        self.ticks = 0
+        self.mean = self.energy = self.cross = 0
+
+    def extend(self, sent, received):
+        # Сумма Δy·conj(Δx) по парам равна T × сумме центрированных произведений.
+        # Множитель T сокращается. Считаем за один проход, без списка пар.
+        torch, _ = torch_device()
+        self.ticks += 1
+        delta = torch.stack((sent, received)) - self.mean
+        self.mean = self.mean + delta / self.ticks
+        weight = (self.ticks - 1) / self.ticks
+        self.energy = self.energy + weight * delta.abs().square()
+        self.cross = self.cross + weight * delta[1, :, self.j] * delta[0, :, self.i].conj()
+
+    def overlap(self):
+        if not self.ticks:
+            raise ValueError("Нужен хотя бы один кадр входа")
+        scale = (self.energy[0, :, self.i] * self.energy[1, :, self.j]).sqrt()
+        return self.cross / scale.masked_fill(scale == 0, 1)
+
+
 class OrderEcho:
-    """Один такт на прямое следствие. Запись не вмешивается в ход по порядку."""
+    """Волны на прямых следствиях причинного порядка."""
 
     def __init__(self, events, ports, links="all"):
         from memory.crystal import _covers
@@ -385,25 +411,35 @@ class OrderEcho:
         return self.overlap(self.fields(frames)).imag.contiguous()
 
     def overlap(self, pairs):
-        """Перекрытие разностей по всем парам тактов a < b. Мнимая часть даёт ток."""
-        torch, _ = torch_device()
-        mean = 0
-        ticks = 0
-        for ticks, (old, h) in enumerate(pairs, 1):
-            if ticks == 1:
-                energy = self.w.new_zeros(2, *h.shape)
-                overlap = h.new_zeros(len(h), len(self.i))
-            # Сумма Δy·conj(Δx) по парам равна T × сумме центрированных произведений.
-            # Множитель T сокращается. Считаем за один проход, без списка пар.
-            delta = torch.stack((old, h)) - mean
-            mean = mean + delta / ticks
-            weight = (ticks - 1) / ticks
-            energy += weight * delta.abs().square()
-            overlap += weight * delta[1, :, self.j] * delta[0, :, self.i].conj()
-        if not ticks:
-            raise ValueError("Нужен хотя бы один кадр входа")
-        scale = (energy[0, :, self.i] * energy[1, :, self.j]).sqrt()
-        return overlap / scale.masked_fill(scale == 0, 1)
+        history = EdgeHistory(self)
+        for sent, received in pairs:
+            history.extend(sent, received)
+        return history.overlap()
+
+    def stream(self, frames):
+        """Обмен на движущихся модах истории. Один отклик на каждый кадр."""
+        history = EdgeHistory(self)
+        forward = back = previous = 0
+        transfer = self.w.new_zeros(self.w.shape)
+        for frame in frames:
+            incident = frame.new_zeros(len(frame), self.size)
+            incident.index_add_(-1, self.ports.flatten(), frame.flatten(1))
+            incident += forward
+            change = incident - back
+
+            # B = Q†P известен до прихода кадра. Приёмник забирает проекцию Q
+            # и передаёт её на следующий такт. Обратно идёт отражённый остаток.
+            forward = self.walk(change, transfer=transfer)
+            back = self.walk(forward, reverse=True, transfer=transfer) - incident
+
+            # Новый отсчёт дополняет историю на обоих концах. Старое поле
+            # ортогонально новому направлению, переносим его в новый базис P.
+            history.extend(incident, self.walk(change))
+            energy = history.energy[0]
+            back *= (previous / energy.masked_fill(energy == 0, 1)).sqrt()
+            previous = energy
+            transfer = self.w * history.overlap()
+            yield back[:, self.ports]
 
     def circulate(self, frames, overlap=None):
         """Внешняя волна входит на отправлении. После её прекращения ход обратим."""
@@ -692,6 +728,45 @@ def order_trial(channel, x, seed, encode=phases):
               f"| same/new {wins(expected)} of {n*n} | other {wins(expected.roll(-1, 0))}", flush=True)
 
 
+def changing_surround(channel, scenes, cues, center, ids):
+    """Один поток. После первой серии меняем центры первого кольца на противоположные."""
+    torch, _ = torch_device()
+    n = ids.shape[1]
+    rng = np.random.default_rng(34002)
+    changed = scenes.clone()
+    changed[:, :4, 1] = scenes[:, :4, 1].roll(2, 1)
+    new = ids.clone()
+    new[:, :4] = ids[:, :4].roll(2, 1)
+    series = (scenes, cues) + (changed, cues) * 3
+    schedule = [(torch.as_tensor(rng.permutation(n), device=ids.device),
+                 rng.permutation(np.arange(3, 3 + n)).tolist()) for _ in series]
+
+    def frames():
+        for pictures, (order, lengths) in zip(series, schedule):
+            for frame, length in zip(pictures[:, order].unbind(1), lengths):
+                for _ in range(length):
+                    yield frame
+
+    replies = channel.stream(frames())
+    result = []
+    for index, (order, lengths) in enumerate(schedule):
+        # Границы знает только измеритель. В оценку входят все такты показа.
+        response = torch.stack([sum(next(replies)[:, 1] for _ in range(k)) for k in lengths], 1)
+        if index % 2 == 0:
+            continue
+        scores = (response[:, order.argsort()] @ center.conj().T).real
+
+        def hits(s, labels):
+            best = s.gather(2, labels[..., None]).squeeze(2)
+            rival = s.scatter(2, labels[..., None], -torch.inf).amax(2)
+            return int((best > rival).sum())
+
+        labels = ids if index == 1 else new
+        result.append((hits(scores[:, :4], ids[:, :4]), hits(scores[:, :4], new[:, :4]),
+                       hits(scores[:, 4:], ids[:, 4:]), hits(scores, labels.roll(1, 0))))
+    return result
+
+
 def surround_check(core, folder, seeds):
     """Три участка одного глаза. Узнать пропущенную середину по её окружению."""
     from memory.crystal import cut
@@ -762,6 +837,8 @@ def surround_check(core, folder, seeds):
                     return counts
 
                 cue = torch.stack((a, torch.zeros_like(a), b), 2)
+                print("  stream (old, new, unchanged, other)", changing_surround(channel, triplets, cue, center, ids),
+                      flush=True)
                 overlap = channel.overlap(channel.circulate(train.unbind(1)))
                 rest = channel.overlap(channel.circulate(quadrants(train).unbind(1)))
                 delta = channel.overlap(channel.circulate(changes(train.unbind(1))))
