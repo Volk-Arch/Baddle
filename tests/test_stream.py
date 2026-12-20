@@ -9,6 +9,50 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
+    def test_reflection_swaps_two_incident_waves_and_preserves_external_degree(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        # Третья точка не подключена к глазу, но участвует в весе общего узла.
+        points = np.array([[0, -1], [0, 1], [0, 0], [2, 0]], dtype=float)
+        field = OrderEcho(points, np.array([[0, 1]]))
+        self.assertEqual(field.depth, 1)
+        self.assertEqual(len(field.i), 2)
+        torch.testing.assert_close(field.w, torch.full_like(field.w, 1/np.sqrt(3)))
+        x = torch.tensor([[1, 2j]], device=dev)
+        path = field.reflections(x, 5)
+        for t, wave in enumerate(path.unbind(1)):
+            torch.testing.assert_close(wave, x.flip(1) if t % 2 else x)
+
+    def test_echo_of_static_cue_is_flat_away_from_its_edges(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        # До последнего события можно дойти напрямую из правой точки
+        # и через посредника из левой. Длины путей отличаются на такт.
+        points = np.array([[0, -1], [0, 1], [1, -1], [3, 0]], dtype=float)
+        field = OrderEcho(points, np.array([[0], [1]]))
+        self.assertEqual(field.depth, 2)
+        # При одинаковом следе на обеих ветвях отклики в середине взаимно гасятся.
+        trace = (field.i == field.ports[1, 0]).float()[None]
+        cue = torch.zeros(1, 9, 2, 1, device=dev, dtype=torch.complex64)
+        cue[:, :, 0] = 1
+        reply = field.echo(trace, cue)[0, 0, :, 1, 0]
+        self.assertGreater(float(reply[4].abs()), 0.)
+        torch.testing.assert_close(reply[1:-1], reply[4].expand(7))
+        cue[:, 1:-1] = 0
+        self.assertFalse(field.echo(trace, cue)[0, 0, 2:-2, 1, 0].any())
+
+    def test_lag_scores_do_not_wrap_and_preserve_the_zero_lag(self):
+        from scripts.bench_stream import lag_scores
+        torch, dev = torch_device()
+        sound = torch.tensor([[[0j], [1j], [0j], [2j]]], device=dev)
+        reply = torch.tensor([[[[1j], [0j], [2j], [0j]]]], device=dev)
+        scores = lag_scores(reply, sound)
+        self.assertEqual(scores.shape, (1, 1, 1, 7))
+        self.assertEqual(int(scores.argmax()), 4)
+        self.assertEqual(float(scores.max()), 5.)
+        self.assertEqual(float(scores[..., 0]), 0.)
+        self.assertEqual(float(scores[..., 3]), 0.)
+
     def test_changes_only_keep_direction_and_return_to_silence(self):
         from scripts.bench_stream import changes
         torch, dev = torch_device()

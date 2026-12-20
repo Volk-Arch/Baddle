@@ -317,21 +317,51 @@ class OrderEcho:
     def __init__(self, events, ports, links="all"):
         from memory.crystal import _covers
         torch, dev = torch_device()
-        site, copies, i, j, depth = _covers(events)
-        self.size, self.depth = len(copies), int(depth.max())
+        site, copies, i, j, _ = _covers(events)
+        self.size = len(copies)
         contacts = site[ports]
         self.ports = torch.as_tensor(contacts, device=dev)
         if links != "all":
             direct = np.isin(i, contacts) & np.isin(j, contacts)
             select = {"direct": direct, "indirect": ~direct}[links]
             i, j = i[select], j[select]
-        self.i, self.j = (torch.as_tensor(k, device=dev) for k in (i, j))
         w = 1 / np.sqrt(np.bincount(i)[i] * np.bincount(j)[j])
-        self.w = torch.as_tensor(w, dtype=torch.float32, device=dev)
+        # Убираем недостижимые рёбра только после нормировки. Они не лежат
+        # ни на одном пути от контакта, в том числе при сопряжённом чтении.
+        active = np.zeros(self.size, bool)
+        active[contacts] = True
+        reached = active.copy()
+        self.depth = 0
+        while active[i].any():
+            following = j[active[i]]
+            active.fill(False)
+            active[following] = True
+            reached |= active
+            self.depth += 1
+        keep = reached[i]
+        self.i, self.j = (torch.as_tensor(k[keep], device=dev) for k in (i, j))
+        self.w = torch.as_tensor(w[keep], dtype=torch.float32, device=dev)
         if links == "direct":
             # Остаются только сдвинутые на такт корреляции самих входов.
             self.w.zero_()
             self.depth = 0
+
+    def reflections(self, pulse, ticks):
+        """Один импульс глаза. На каждом конце ребра отражаем относительно среднего."""
+        torch, _ = torch_device()
+        # У каждого провода собственный вход даже при совпадении проекций.
+        src, slot = torch.where(self.ports[0, :, None] == self.i)
+        dst = self.j[slot]
+        degree = torch.bincount(src, minlength=pulse.shape[-1]).clamp_min(1).float()
+        incoming = torch.bincount(dst, minlength=self.size).clamp_min(1).float()
+        edge = pulse[:, src] / degree[src].sqrt()
+        path = []
+        for _ in range(ticks):
+            path.append(torch.zeros_like(pulse).index_add_(1, src, edge) / degree.sqrt())
+            for node, count in ((dst, incoming), (src, degree)):
+                total = edge.new_zeros(len(edge), len(count)).index_add_(1, node, edge)
+                edge = 2 * (total / count)[:, node] - edge
+        return torch.stack(path, 1)
 
     def walk(self, h, reverse=False):
         i, j = (self.j, self.i) if reverse else (self.i, self.j)
@@ -381,7 +411,20 @@ class OrderEcho:
         return torch.stack(result[::-1], 2)
 
 
-def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
+def lag_scores(reply, sound):
+    """Ненормированная корреляция с нулём вне окна. В центре нет сдвига."""
+    torch, _ = torch_device()
+    length = sound.shape[1]
+    scores = []
+    for lag in range(1-length, length):
+        left, right = max(-lag, 0), max(lag, 0)
+        r = reply[:, :, left:length-right].flatten(2)
+        s = sound[:, right:length-left].flatten(1)
+        scores.append((r @ s.conj().T).real)
+    return torch.stack(scores, -1)
+
+
+def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None, offsets=None):
     """Каждое фото встречается с каждым звуком ровно в одной из независимых историй."""
     torch, dev = torch_device()
     n = len(x)
@@ -432,6 +475,12 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
                     r = reply.unflatten(2, (x.shape[1], x.shape[-1]))
                     inside = (r[:, :, 1:-1].flatten(2) @ x[:, 1:-1, dst].flatten(1).conj().T).real
                     controls += f"| inside {int(wins(inside)[1].sum())} "
+                    if lat.depth == 3:
+                        # Два такта с каждого края могут нести отклик на границы.
+                        a, b = r[:, :, 3:-3], sound[expected][:, :, 3:-3]
+                        gap = (a * (b-b.flip(2)).conj()).real.sum((2, 3))
+                        gap /= (a.norm(dim=(2, 3))*b.norm(dim=(2, 3))).clamp_min(1e-10)
+                        controls += f"| order/ties {int((gap>1e-5).sum())}/{int((gap.abs()<=1e-5).sum())} "
             print(f"  {label} {src}→{dst} | strict top 1 {int(hits.sum())}/{n*n} "
                   f"{controls}| first {int(by_view[:, first].sum())}/{n*len(first)} "
                   f"| mean cosine {float((target / norm.clamp_min(1e-12)).mean()):.3f}", flush=True)
@@ -452,6 +501,18 @@ def echo_check(lat, sites, x, pause=32, seed=314, novel=None, *, study=None):
     if study == "order":
         trace = lat.record(frames())
         measure("order", lambda p: lat.echo(trace, p))
+        if offsets is not None:
+            for delay, eye in offsets.items():
+                probe = torch.zeros_like(x)
+                probe[:, :-1, 0] = eye
+                scores = lag_scores(lat.echo(trace, probe)[:, :, :, 1], sound)
+                best, where = scores.max(-1)
+                center = sound.shape[1]-1
+                hit = best.argmax(2) == pairs
+                found = where.gather(2, pairs[..., None]).squeeze(-1) == center + delay
+                fixed, aligned = (scores[..., k].argmax(2) == pairs for k in (center, center + delay))
+                print(f"  delay {delay} | fixed {int(fixed.sum())} known {int(aligned.sum())} "
+                      f"any {int(hit.sum())} joint {int((hit & found).sum())}", flush=True)
     else:
         current = phase_record(lat, sites, frames(), keep)
         echo("echo", current)
@@ -612,11 +673,41 @@ def order_check(core, x, novel, seeds):
         ports = rng.permutation(core.n)[:fixed.size].reshape(fixed.shape)
         simultaneous = rng.permutation(np.flatnonzero(time == 0))[:fixed.size].reshape(fixed.shape)
 
-        def run(label, coords, contact, drive=events, check=None, *, links="all"):
+        def run(label, coords, contact, drive=events, check=None, *, links="all", delays=()):
             channel = OrderEcho(np.column_stack((time, coords)), contact, links)
             print(f"seed {seed} {label} | sites {channel.size} edges {len(channel.i)} depth {channel.depth}", flush=True)
-            echo_check(channel, contact, drive, pause=32 + x.shape[1] - drive.shape[1],
-                       seed=seed, novel=check, study="order")
+
+            def measure(mode, inputs, novel=None, offsets=None):
+                print(f"  {mode}", flush=True)
+                # После последнего достижимого слоя дальнейшая тишина ничего не меняет.
+                echo_check(channel, contact, inputs, pause=max(1, channel.depth), seed=seed,
+                           novel=novel, study="order", offsets=offsets)
+
+            if not delays:
+                measure("input", drive, check)
+                return
+            # Одинаковая энергия вида, один импульс и естественный ход на его рёбрах.
+            length = x.shape[1]
+            path = channel.reflections(events[:, 0, 0], length + max(delays))
+            energy = events[:, :, 0].norm(dim=(1, 2), keepdim=True)
+            probes = {}
+            for k in delays:
+                y = path[:, k:k+length]
+                probes[k] = y * (energy / y.norm(dim=(1, 2), keepdim=True).clamp_min(1e-12))
+            moving = held.clone()
+            moving[:, :-1, 0] = probes[0]
+            if unseen is not None:
+                # Отдельная запись четырёх пар с идентичными краями. Внутри каждой
+                # пары различается только порядок уже спроецированных изменений.
+                ids = np.random.default_rng([seed, 2]).permutation(len(unseen))[:4]
+                twins = unseen[ids].repeat_interleave(2, dim=0)
+                twins[1::2, 3:-3] = twins[1::2, 3:-3].flip(1)
+            for mode, inputs in (("edges", events), ("held", held), ("reflected", moving)):
+                measure(mode, inputs, check, probes if mode == "reflected" and len(delays) > 1 else None)
+                if unseen is not None:
+                    other = inputs.clone()
+                    other[:, :, 1] = twins
+                    measure(mode+" twins", other)
 
         run("3+1 fixed", points[:, 1:4], fixed)
         run("3+1", points[:, 1:4], ports)
@@ -627,13 +718,10 @@ def order_check(core, x, novel, seeds):
         run("direct", s, ports, links="direct")
         run("indirect", s, ports, links="indirect")
         # Все входы на одном срезе. Прямых причинных рёбер между ними нет.
-        run("slice 3+1", points[:, 1:4], simultaneous)
-        run("slice shadow", s, simultaneous)
-        run("slice unscaled", shadow[:, 1:], simultaneous)
-        run("slice five", five, simultaneous)
-        run("slice random", shadow[:, 1:] @ rotation, simultaneous)
-        run("slice ico", mixed, simultaneous, events, unseen)
-        run("slice held", mixed, simultaneous, held, unseen)
+        for name, coords in (("3+1", points[:, 1:4]), ("shadow", s), ("unscaled", shadow[:, 1:]),
+                             ("five", five), ("random", shadow[:, 1:] @ rotation), ("ico", mixed)):
+            run("slice "+name, coords, simultaneous, events, unseen if name == "ico" else None,
+                delays=(0, 1, 2, 4, 8) if name == "ico" else (0,))
 
 
 def scan_atlas(folder, trials=1, *, seeds=None, study="mirror"):
