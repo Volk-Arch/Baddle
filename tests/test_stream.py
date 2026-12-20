@@ -9,19 +9,25 @@ from memory.field import BeliefCore, GRAIN_S, THING
 
 
 class OrderTests(TestCase):
-    def test_reflection_swaps_two_incident_waves_and_preserves_external_degree(self):
+    def test_whole_recording_does_not_seek_to_the_loudest_sample(self):
+        from unittest.mock import patch
+        from scripts import bench_stream
+        pcm = np.arange(1200, dtype=np.int16)
+        with patch.object(bench_stream.wavfile, "read", return_value=(1000, pcm)), \
+                patch.object(bench_stream, "SoundStream") as ear:
+            ear.return_value.feed.return_value = []
+            list(bench_stream.sound_frames(None, "sample.wav", whole=True))
+            np.testing.assert_array_equal(ear.return_value.feed.call_args.args[0], pcm/32768.)
+
+    def test_reachable_edges_keep_external_degree(self):
         from scripts.bench_stream import OrderEcho
-        torch, dev = torch_device()
-        # Третья точка не подключена к глазу, но участвует в весе общего узла.
+        # Третья точка не подключена, но участвует в весе общего узла.
         points = np.array([[0, -1], [0, 1], [0, 0], [2, 0]], dtype=float)
-        field = OrderEcho(points, np.array([[0, 1]]))
+        field = OrderEcho(points, np.array([[0], [1]]))
         self.assertEqual(field.depth, 1)
         self.assertEqual(len(field.i), 2)
+        torch, _ = torch_device()
         torch.testing.assert_close(field.w, torch.full_like(field.w, 1/np.sqrt(3)))
-        x = torch.tensor([[1, 2j]], device=dev)
-        path = field.reflections(x, 5)
-        for t, wave in enumerate(path.unbind(1)):
-            torch.testing.assert_close(wave, x.flip(1) if t % 2 else x)
 
     def test_echo_of_static_cue_is_flat_away_from_its_edges(self):
         from scripts.bench_stream import OrderEcho
@@ -41,25 +47,76 @@ class OrderTests(TestCase):
         cue[:, 1:-1] = 0
         self.assertFalse(field.echo(trace, cue)[0, 0, 2:-2, 1, 0].any())
 
-    def test_lag_scores_do_not_wrap_and_preserve_the_zero_lag(self):
-        from scripts.bench_stream import lag_scores
+    def test_stream_matches_adjoint_and_only_waits_for_causal_depth(self):
+        from scripts.bench_stream import OrderEcho
         torch, dev = torch_device()
-        sound = torch.tensor([[[0j], [1j], [0j], [2j]]], device=dev)
-        reply = torch.tensor([[[[1j], [0j], [2j], [0j]]]], device=dev)
-        scores = lag_scores(reply, sound)
-        self.assertEqual(scores.shape, (1, 1, 1, 7))
-        self.assertEqual(int(scores.argmax()), 4)
-        self.assertEqual(float(scores.max()), 5.)
-        self.assertEqual(float(scores[..., 0]), 0.)
-        self.assertEqual(float(scores[..., 3]), 0.)
+        field = OrderEcho(np.array([[0, -1], [0, 1], [1, -1], [3, 0]], float),
+                          np.array([[0], [1]]))
+        trace = torch.arange(1, 1+len(field.i), device=dev).float()[None]
+        x = torch.tensor([[1, 2j], [0, 1j], [2j, 1], [1j, 0]], device=dev)[:, None, :, None]
+        frames = list(x) + [torch.zeros_like(x[0])] * (field.depth + 1)
+        fields = [h for _, h in field.fields(frames)]
+        g = torch.zeros_like(fields[0])
+        expected = []
+        for t in reversed(range(len(fields)-1)):
+            g = field.walk(g, reverse=True)
+            if t:
+                g.index_add_(-1, field.j, 1j*trace*fields[t-1][:, field.i])
+            g.index_add_(-1, field.i, -1j*trace*fields[t+1][:, field.j])
+            if t < len(x):
+                expected.append(g[:, field.ports])
+        consumed = []
 
-    def test_changes_only_keep_direction_and_return_to_silence(self):
-        from scripts.bench_stream import changes
+        def source():
+            for frame in frames:
+                consumed.append(frame)
+                yield frame
+
+        for i, wave in enumerate(field.read(trace, source())):
+            self.assertEqual(len(consumed), i + field.depth + 2)
+            torch.testing.assert_close(wave[0], expected.pop())
+        self.assertFalse(expected)
+
+    def test_translating_input_translates_reply_without_a_new_clock(self):
+        from scripts.bench_stream import OrderEcho, phases
         torch, dev = torch_device()
-        x = torch.tensor([[3+2j, 3-4j, 1-4j]], device=dev)
-        expected = x.new_tensor([[1+1j, -1j, -1, -1+1j]])
-        torch.testing.assert_close(changes(x), expected)
-        torch.testing.assert_close(changes(7*x), expected)
+        field = OrderEcho(np.array([[0, -1], [0, 1], [1, -1], [3, 0]], float),
+                          np.array([[0], [1]]))
+        trace = (field.i == field.ports[1, 0]).float()[None]
+        x = torch.tensor([[[1], [2j]]], device=dev)
+        zero = torch.zeros_like(x)
+
+        def reply(frames):
+            return torch.stack(list(field.read(trace, phases(frames))))
+        stream = [x, x, -x, 2*x, x] + [zero]*8
+        original = reply(stream)
+        self.assertTrue(original.any())
+        for wait in (1, 7):
+            torch.testing.assert_close(reply([zero]*wait + stream)[wait:], original)
+
+    def test_phase_is_local_but_changes_encode_the_predecessor(self):
+        from scripts.bench_stream import changes, phases
+        torch, dev = torch_device()
+        x = torch.tensor([3+4j, 3-4j, 0j], device=dev)
+        expected = x.new_tensor([.6+.8j, .6-.8j, 0j])
+        torch.testing.assert_close(torch.stack(list(phases(x))), expected)
+        torch.testing.assert_close(torch.stack(list(phases(7*x[1:]))), expected[1:])
+        torch.testing.assert_close(torch.stack(list(changes(x))), x.new_tensor([1+1j, -1j, -1+1j]))
+
+    def test_per_history_streams_match_independent_reads(self):
+        from scripts.bench_stream import OrderEcho
+        torch, dev = torch_device()
+        field = OrderEcho(np.array([[0, -1], [0, 1], [2, 0]], float), np.array([[0], [1]]))
+        frame = torch.tensor([[[1], [1j]], [[2j], [1]]], device=dev)
+        trace = field.record([frame, None])
+        probes = frame[:, None, None].repeat(1, 2, 4, 1, 1)
+        probes[..., 1, :] = 0
+        probes[:, 1, 1:3] *= -1
+        joint = field.echo(trace, probes)
+        self.assertEqual(joint.shape, (2, 2, 4, 2, 1))
+        for i in range(len(trace)):
+            separate = field.echo(trace[i:i+1], probes[i])
+            torch.testing.assert_close(joint[i], separate[0])
 
     def test_order_echo_requires_a_shared_future_on_one_slice(self):
         from scripts.bench_stream import OrderEcho
