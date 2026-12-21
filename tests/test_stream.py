@@ -343,6 +343,58 @@ class OrderTests(TestCase):
                 arrived |= bool(z.any())
         self.assertTrue(arrived)
 
+    def test_circulation_balances_internal_and_external_motion(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import Circulation
+        b = CrystalBody(1., 1.5, inner=1.)
+        cell = Circulation(b)
+        xyz, _ = b.projection
+        events = [(0., i) for i in b.central]
+        for t, sites, _, links in islice(b.links(events), 20):
+            before = (cell.motion**2).sum()
+            twice = cell.scatter(t, sites, links)
+            after = (cell.motion**2).sum()
+            for s, source, dst in links:
+                incoming = (xyz[dst] - b.xyz[source]) / (t - s)
+                before += (incoming**2).sum()
+                after += ((twice[dst] - incoming)**2).sum()
+            self.assertAlmostEqual(before, after)
+
+    def test_circulation_moves_in_silence_and_changes_the_same_probe(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import Circulation
+        b = CrystalBody(1., 1.5, inner=1.)
+        src = b.contact(-1, 0, 0)
+        visits = [(t, src) for k, (t, i) in enumerate(islice(b._layers(), 90))
+                  if src in i and (k < 10 or k >= 75)]
+        history, free, blank = (Circulation(b) for _ in range(3))
+        xyz, point = b.projection
+        moved = changed = False
+        for k, (t, sites, _, links) in enumerate(islice(b.links(visits), 95)):
+            history.scatter(t, sites, links)
+            if k == 34:
+                saved = history.motion.copy()
+                free.motion[:] = saved
+            elif 35 <= k < 75:
+                self.assertFalse(links)
+                moved |= not np.allclose(history.motion, saved)
+                # Сохраняются две величины в каждой точке, даже если часть линий скрыта.
+                delta = np.zeros((len(xyz), 4))
+                np.add.at(delta, point, np.c_[history.motion - saved,
+                          (history.motion**2 - saved**2).sum(axis=1)])
+                np.testing.assert_allclose(delta, 0., atol=1e-12)
+                free.scatter(t, sites, [])
+            elif k >= 75:
+                free.scatter(t, sites, [])
+                blank.scatter(t, sites, links)
+                changed |= not np.allclose(history.motion - free.motion, blank.motion)
+                # Различие двух состояний может выйти через общую пробу.
+                self.assertLessEqual(np.linalg.norm(history.motion - blank.motion),
+                                     np.linalg.norm(saved) + 1e-12)
+        self.assertTrue(moved and changed)
+
     def test_output_sums_only_coincident_lines_without_merging_internal_paths(self):
         from itertools import islice
         from types import SimpleNamespace

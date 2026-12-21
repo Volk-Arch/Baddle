@@ -849,7 +849,7 @@ def path_response(organs, inputs, events=None):
     joint = np.zeros((len(groups), len(groups)))
     forward = np.zeros_like(joint)
     body = organs.body
-    _, point = np.unique(body.xyz, axis=0, return_inverse=True)
+    _, point = body.projection
     outputs = {name: np.sort(ports) for name, ports in organs.outputs.items()}
     for t, sites, x, y in body.propagate(events, inputs=groups):
         joint += y.T @ y
@@ -863,6 +863,33 @@ def path_response(organs, inputs, events=None):
             common = ports[present[point[ports]]]
             signals[name] = common, field[point[common]]
         yield t, signals, joint.copy(), forward - forward.T
+
+
+class Circulation:
+    """Стенд замкнутых линий. В каждом месте встречаются его доступные
+    внутренние линии и прямые приходы от входов. Внешние ветви уходят,
+    внутренние несут своё движение до следующего события той же линии."""
+
+    def __init__(self, body):
+        self.body = body
+        self.motion = np.zeros_like(body.xyz)
+
+    def scatter(self, t, sites, links):
+        """Отражение относительно общего движения сохраняет сумму векторов
+        и сумму квадратов. Возвращает удвоенное среднее в точках проекции."""
+        xyz, point = self.body.projection
+        here = point[sites]
+        degree = np.bincount(here, minlength=len(xyz))
+        total = np.zeros_like(xyz)
+        np.add.at(total, here, self.motion[sites])
+        for s, source, direct in links:
+            total[direct] += (xyz[direct] - self.body.xyz[source]) / (t - s)
+            degree[direct] += 1
+        twice = np.zeros_like(xyz)
+        present = degree > 0
+        twice[present] = 2 * total[present] / degree[present, None]
+        self.motion[sites] = twice[here] - self.motion[sites]
+        return twice
 
 
 def incidence_check(folder):

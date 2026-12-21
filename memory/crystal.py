@@ -17,6 +17,7 @@ import os
 import threading
 from bisect import bisect_left
 from collections import deque
+from functools import cached_property
 from heapq import heappop, heappush
 from itertools import count
 from pathlib import Path
@@ -308,6 +309,14 @@ class CrystalBody:
         for t, _, sites in self._slabs():
             yield t, sites
 
+    @cached_property
+    def projection(self):
+        """Различные положения в 3D и номер положения каждой линии."""
+        xyz, point = np.unique(self.xyz, axis=0, return_inverse=True)
+        xyz.setflags(write=False)
+        point.setflags(write=False)
+        return xyz, point
+
     def propagate(self, events=None, *, inputs=None):
         """Импульсы X и X + L X, где L — непосредственные связи порядка 3+1.
         Без events читаем органы, иначе проигрываем (t, место) с начала.
@@ -327,35 +336,45 @@ class CrystalBody:
                         or (columns[ids] >= 0).any()):
                     raise ValueError("Нужны непересекающиеся группы входов")
                 columns[ids] = k
-        xyz, point = np.unique(self.xyz, axis=0, return_inverse=True)
-        front = []
-        for t, sites, rows in self._driven(events):
+        xyz, point = self.projection
+        for t, sites, rows, links in self.links(events):
             x = np.zeros((len(sites), width))
             cols = columns[sites[rows]]
             if (cols < 0).any():
                 raise ValueError("Вход вне групп измерения")
             x[rows, cols] = 1
+            arrivals = np.zeros((len(xyz), width))
+            for _, source, direct in links:
+                arrivals[direct, columns[source]] += 1
+            yield t, sites, x, x + arrivals[point[sites]]
+
+    def links(self, events=None):
+        """Срез, строки импульсов и прямые связи от прежних импульсов.
+        Связь задаётся временем и линией источника и номерами точек в проекции."""
+        xyz, point = self.projection
+        front = []
+        for t, sites, rows in self._driven(events):
             here = point[sites]
             live = np.zeros(len(xyz), bool)
             live[here] = True
-            arrivals = np.zeros((len(xyz), width))
+            links = []
             remaining = []
-            for s, dist, col, limit in front:
+            for s, dist, source, limit in front:
                 # u ≺ v, пока нет посредника w с u ≺ w ≺ v. Достаточно
                 # ближайших по порядку w, остальные лежат в их будущем.
                 direct = np.flatnonzero(live & (t - s > dist) & (t <= limit))
                 if len(direct):
-                    arrivals[direct, col] += 1
+                    links.append((s, source, direct))
                     # Строгий конус w исключает события позже t_w + |x − x_w|.
                     nearest = distance.cdist(xyz[direct], xyz).min(axis=0)
                     np.minimum(limit, t + nearest, out=limit)
                 if limit.max() > t:
-                    remaining.append((s, dist, col, limit))
+                    remaining.append((s, dist, source, limit))
             front = remaining
             for row in dict.fromkeys(rows):
                 dist = np.linalg.norm(xyz - xyz[here[row]], axis=1)
-                front.append((t, dist, columns[sites[row]], np.full(len(xyz), np.inf)))
-            yield t, sites, x, x + arrivals[here]
+                front.append((t, dist, sites[row], np.full(len(xyz), np.inf)))
+            yield t, sites, rows, links
 
     def _driven(self, events):
         if events is None:
