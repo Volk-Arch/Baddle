@@ -9,6 +9,58 @@ from hearing.stream import Cochlea
 from vision.eye import ORIENTS, VIEW_PARTS, cell_dirs, default_eye, view_at
 
 
+class EventPort:
+    """Обратимый вход для целых уровней PCM или пикселей. Первый контакт
+    принадлежит источнику, далее у каждой компоненты пара мест роста и спада."""
+
+    def __init__(self, body, contacts, shape=()):
+        self.body, self.shape = body, tuple(shape)
+        sites = np.asarray(contacts)
+        if (sites.ndim != 1 or sites.dtype.kind not in 'iu' or len(sites) < 3
+                or any(not isinstance(d, (int, np.integer)) or d < 1 for d in self.shape)
+                or len(sites) != 1 + 2*np.prod(self.shape, dtype=int)
+                or np.any(sites < 0) or np.any(sites >= len(body.xyz))
+                or np.unique(sites).size != sites.size):
+            raise ValueError("Нужен источник и пара разных мест на каждую компоненту")
+        self.sites = tuple(sites.tolist())
+
+    def encode(self, frames):
+        """Поток (t, место). Каждая единица изменения занимает одно событие."""
+        def branches():
+            previous = np.zeros(self.shape, dtype=np.int64)
+            for frame in frames:
+                x = np.asarray(frame)
+                if x.shape != self.shape or x.dtype.kind not in 'iu' or x.dtype.itemsize > 2:
+                    raise ValueError("Нужны 8- или 16-битные уровни заданной формы")
+                x = x.astype(np.int64)
+                delta = (x - previous).ravel()
+                previous = x
+                i = np.flatnonzero(delta)
+                addresses = 2*i + (delta[i] < 0)
+                yield zip(addresses.tolist(), np.abs(delta[i]).tolist())
+        return self.body.exchange(self.sites, branches())
+
+    def decode(self, events):
+        """Достаточно порядка мест. Чужие цепочки в общем потоке не мешают."""
+        source, *ports = self.sites
+        address = {site: (i//2, 1 if i%2 == 0 else -1) for i, site in enumerate(ports)}
+        level = np.zeros(len(ports)//2, dtype=np.int64)
+        started = pending = False
+        for _, site in events:
+            if site == source:
+                if started:
+                    yield level.reshape(self.shape).copy()
+                started, pending = True, False
+            elif site in address:
+                if not started:
+                    raise ValueError("Нет начала обмена")
+                i, step = address[site]
+                level[i] += step
+                pending = True
+        if not started or pending:
+            raise ValueError("Незавершённый обмен")
+
+
 def turns(frames):
     """Начало движения или разворот любой квадратуры на рецепторе.
     Момент события — первый отсчёт в новом направлении. Плато его не меняет."""

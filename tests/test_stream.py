@@ -22,6 +22,50 @@ class AnatomyTests(TestCase):
         for n in range(1, len(rows)+1):
             np.testing.assert_equal(list(turns(iter(rows[:n] * [7, .5]))), expected[:n])
 
+    def test_pcm_and_video_return_from_the_same_order_without_timestamps(self):
+        from heapq import merge
+        from body.anatomy import EventPort
+        audio = EventPort(self.body, self.organs.inputs['ear'][:3])
+        eye = EventPort(self.body, self.organs.inputs['eye'][:13], (1, 2, 3))
+        wave = np.array([0, 0, -12, -12, 9, -4, 0, 0], np.int16)
+        frames = np.array([[[[255, 1, 0], [0, 0, 1]]], [[[1, 2, 3], [4, 5, 6]]]], np.uint8)
+        frames = np.repeat(frames, 2, axis=0)
+        events = list(merge(audio.encode(wave), eye.encode(frames)))
+        self.assertEqual(len(events), len(set(events)))
+        only_places = [(None, i) for _, i in events]
+        np.testing.assert_equal(list(audio.decode(only_places)), wave)
+        np.testing.assert_equal(list(eye.decode(only_places)), frames)
+        self.assertEqual(list(audio.decode(audio.encode([]))), [])
+        self.assertRaises(ValueError, list, audio.decode(list(audio.encode(wave[:3]))[:-1]))
+
+    def test_exchange_occupies_first_available_events_inside_each_cone(self):
+        from body.anatomy import EventPort
+        b = self.body
+        port = EventPort(b, self.organs.inputs['eye'][:5], (2,))
+        src, up, down, right, left = port.sites
+        rows = np.array([[3, -2], [3, -2], [1, 1]], np.int16)
+        actual = list(port.encode(rows))
+        dist = np.linalg.norm(b.xyz - b.xyz[src], axis=1)
+        layers = b._layers()
+        start = next(t for t, sites in layers if src in sites)
+        expected = [(start, src)]
+        for needed in ({up: 3, left: 2}, {}, {down: 2, right: 3}):
+            packet = []
+            for t, sites in layers:
+                if not any(needed.values()) and src in sites and all(t-s > dist[i] for s, i in packet):
+                    break
+                for i in needed:
+                    if needed[i] and t-start > dist[i] and i in sites:
+                        packet.append((t, i))
+                        needed[i] -= 1
+            expected.extend(packet)
+            expected.append((t, src))
+            start = t
+        self.assertEqual(actual, expected)
+        arrivals = [len(seen) for _, seen in b.arrivals(actual, src)]
+        self.assertEqual(arrivals, [0, 5, 0, 5])
+        self.assertEqual(self.body.time, 0)
+
     def test_static_sight_does_not_keep_firing(self):
         from types import SimpleNamespace
         a = self.organs

@@ -382,6 +382,44 @@ class CrystalBody:
         """Место тела, ближайшее к заданной точке."""
         return int(np.argmin(np.linalg.norm(self.xyz - (x, y, z), axis=1)))
 
+    def exchange(self, contacts, packets):
+        """Вложить ветви (адрес, длина) в порядок тела с начала мира.
+        На выходе только (t, место), как в impulses(). Итератор тела не движем."""
+        source, *ports = contacts
+        distances = np.linalg.norm(self.xyz[ports] - self.xyz[source], axis=1).tolist()
+        shadow = self._spatial.tolist()
+        r2 = self._radius**2
+        line = _future(self._radius)
+        start = next(t for t, w in line if shadow[source] + w*w <= r2)
+        yield start, source
+        for branches in packets:
+            active = {}
+            for i, n in branches:
+                if not 0 <= i < len(ports) or ports[i] in active or not isinstance(n, int) or n <= 0:
+                    raise ValueError("Нужны разные адреса и положительные длины ветвей")
+                active[ports[i]] = distances[i], n
+            # Первые доступные события каждого места в будущем источника.
+            last, radius = start, 0.
+            for t, w in line:
+                if not active:
+                    # Следующий отсчёт — первое общее будущее на линии источника.
+                    if t-last > radius and shadow[source] + w*w <= r2:
+                        break
+                    continue
+                for site in list(active):
+                    distance, left = active[site]
+                    if t-start <= distance or shadow[site] + w*w > r2:
+                        continue
+                    yield t, site
+                    if left == 1:
+                        del active[site]
+                        if t + distance > last + radius:
+                            last, radius = t, distance
+                    else:
+                        active[site] = distance, left-1
+            start = t
+            yield start, source
+
     def proper_clock(self, site, span=1):
         """Пассивные часы неподвижного узла с начала кристалла. Пары (t, τ)
         через span местных шагов. Ромб ограничен телом. Чтение не продвигает итератор."""
