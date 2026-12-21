@@ -866,30 +866,42 @@ def path_response(organs, inputs, events=None):
 
 
 class Circulation:
-    """Стенд замкнутых линий. В каждом месте встречаются его доступные
-    внутренние линии и прямые приходы от входов. Внешние ветви уходят,
-    внутренние несут своё движение до следующего события той же линии."""
+    """Два узла в одной точке. Осевые петли встречают внешний поток,
+    смешанные замкнуты на втором узле. Центральная линия соединяет их."""
 
     def __init__(self, body):
         self.body = body
-        self.motion = np.zeros_like(body.xyz)
+        xyz, point = body.projection
+        n, size = len(point), len(xyz)
+        mixed = np.count_nonzero(body.places[:, 3:], axis=1) > 1
+        # Одно направление соединения уже есть, добавляем только обратное.
+        back = n + point[body.central]
+        self.node = np.r_[point + size * mixed, size + np.arange(size)]
+        self.partner = np.arange(n + size)
+        self.partner[body.central] = back
+        self.partner[back] = body.central
+        self.motion = np.zeros((n + size, 3))
 
     def scatter(self, t, sites, links):
         """Отражение относительно общего движения сохраняет сумму векторов
         и сумму квадратов. Возвращает удвоенное среднее в точках проекции."""
-        xyz, point = self.body.projection
-        here = point[sites]
-        degree = np.bincount(here, minlength=len(xyz))
-        total = np.zeros_like(xyz)
-        np.add.at(total, here, self.motion[sites])
+        xyz, _ = self.body.projection
+        other = self.partner[sites]
+        legs = np.r_[sites, other[other != sites]]
+        here = self.node[legs]
+        degree = np.bincount(here, minlength=2*len(xyz))
+        total = np.zeros((len(degree), 3))
+        np.add.at(total, here, self.motion[legs])
         for s, source, direct in links:
             total[direct] += (xyz[direct] - self.body.xyz[source]) / (t - s)
             degree[direct] += 1
-        twice = np.zeros_like(xyz)
+        twice = np.zeros_like(total)
         present = degree > 0
         twice[present] = 2 * total[present] / degree[present, None]
-        self.motion[sites] = twice[here] - self.motion[sites]
-        return twice
+        # Оба узла читают старые приходы. На другом конце результат доступен
+        # только при следующем событии центральной линии.
+        self.motion[self.partner[legs]] = twice[here] - self.motion[legs]
+        return twice[:len(xyz)]
 
 
 def incidence_check(folder):

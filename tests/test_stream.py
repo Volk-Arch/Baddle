@@ -343,6 +343,22 @@ class OrderTests(TestCase):
                 arrived |= bool(z.any())
         self.assertTrue(arrived)
 
+    def test_two_loops_and_one_connection_form_a_four_step_orbit(self):
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import Circulation
+        b = CrystalBody(1., 1.5, inner=1.)
+        cell = Circulation(b)
+        # Оставляем по одной петле с каждой стороны центральной линии.
+        center = np.flatnonzero(~b.xyz.any(axis=1))
+        rank = np.count_nonzero(b.places[center, 3:], axis=1)
+        link, outer, inner = (center[rank == k][0] for k in range(3))
+        sites = np.array([link, outer, inner])
+        cell.motion[outer, 0] = 1.
+        for t, target in enumerate((cell.partner[link], inner, link, outer)):
+            cell.scatter(t, sites, [])
+            np.testing.assert_equal(np.flatnonzero(cell.motion[:, 0]), [target])
+            self.assertEqual(cell.motion[target, 0], 1.)
+
     def test_circulation_balances_internal_and_external_motion(self):
         from itertools import islice
         from memory.crystal import CrystalBody
@@ -370,7 +386,8 @@ class OrderTests(TestCase):
         visits = [(t, src) for k, (t, i) in enumerate(islice(b._layers(), 90))
                   if src in i and (k < 10 or k >= 75)]
         history, free, blank = (Circulation(b) for _ in range(3))
-        xyz, point = b.projection
+        xyz, _ = b.projection
+        point = history.node % len(xyz)
         moved = changed = False
         for k, (t, sites, _, links) in enumerate(islice(b.links(visits), 95)):
             history.scatter(t, sites, links)
