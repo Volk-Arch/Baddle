@@ -841,6 +841,87 @@ def peak_orders(folder, seeds):
         print('peaks', kind, ' '.join(f'{p:.3f}/{b:.3f}/{e:.3f}' for p, b, e in stats), flush=True)
 
 
+def incidence_check(folder):
+    """Один поток через физические контакты. Имена WAV знает только измеритель."""
+    from itertools import groupby
+    from body.anatomy import Anatomy, turns
+    from hearing.cochlea import PICKUP_HZ
+    from memory.crystal import CrystalBody, Incidence, OrderedFlux
+
+    records = [wavfile.read(folder/(name+'.wav')) for name in [s for s, _ in FILES] + CHECK]
+    sr = records[0][0]
+    n, period = sr//8, PICKUP_HZ/sr
+    waves = [np.trim_zeros(p, 'f')[:n] / 32768. for _, p in records]
+    assert all(rate == sr and len(x) == n for (rate, _), x in zip(records, waves))
+    repeats = [*range(8), *range(7, -1, -1), 3, 6, 1, 4, 7, 2, 5, 0]
+
+    def play(reverse, swap):
+        order = repeats if reverse else [*repeats, *range(8, len(waves))]
+        b = CrystalBody(5)
+        a = Anatomy(b, sr)
+        ear, skin = a.inputs['ear'], a.inputs['skin']
+        pairing = np.arange(8)[::-1] if swap else np.arange(8)
+        touch = np.zeros((len(order), len(skin)))
+        touch[np.arange(8), pairing] = 1
+        if reverse:
+            # Прямой и обратный порядок одних и тех же разворотов после улитки.
+            clips = [np.stack(list(turns(np.stack(list(a.cochlea.bands(p)), 1))))
+                     for p in waves[:4]]
+            events = (v for i in order for v in clips[i//2][::1 if i%2 == 0 else -1])
+        else:
+            pcm = np.concatenate([waves[i] for i in order])
+            events = turns(np.stack(list(a.cochlea.bands(pcm)), 1))
+        rows = (np.concatenate((v, touch[k//n])) for k, v in enumerate(events))
+        a.drive(('ear', 'skin'), rows, period=period)
+        sections = b.sections(b.contact(0, 0, 0), np.r_[ear, skin[:8]])
+        memories = [Incidence(len(ear), 8) for _ in range(2)]
+        trace = OrderedFlux((8, len(ear)))
+        stream = OrderedFlux(len(ear))
+        prefix = deepcopy(stream)
+        scores = np.zeros((2, len(order), 8))
+        count = np.zeros((len(order), 8))
+        directions = np.zeros((len(order), len(ear)))
+        row = 0
+        for _, received in groupby(sections, key=lambda item: item[0]):
+            # Один момент наблюдателя не содержит порядка внутри себя.
+            batch = list(received)
+            x, y = np.split(sum(item[3].real for item in batch), [len(ear)])
+            present = np.logical_or.reduce([item[2][-8:] for item in batch])
+            active = y != 0
+            index = int(max(item[1] for item in batch)/period)//n
+            index = min(len(order)-1, max(index, row))
+            if index != row:
+                directions[row] = stream.since(prefix)
+                prefix = deepcopy(stream)
+                row = index
+            stream.add(x)
+            trace.add(active[:, None]*x)
+            count[row] += present
+            for k, signal in enumerate((x != 0, x)):
+                scores[k, row] += memories[k].read(signal, present, active)
+        directions[row] = stream.since(prefix)
+        target = pairing[order[8:24]]
+        def won(reply):
+            best = reply.max(1)
+            return ((best > 0) & (reply.argmax(1) == target) &
+                    ((reply == best[:, None]).sum(1) == 1))
+
+        for key, score in zip(('occupied', 'flux'), scores/count):
+            reply = score[8:24]
+            hit = won(reply)
+            print(key, 'hits', hit.sum(), '/', len(hit))
+            if not reverse:
+                print('unknown rejected', (score[24:].max(1) <= 0).sum(), '/', len(CHECK))
+        # Границы проб и оценка направления доступны только измерителю.
+        turn = directions[8:24] @ (trace.turn/np.linalg.norm(trace.turn, axis=1)[:, None]).T
+        print('order, supplied intervals', won(turn).sum(), '/', len(target), flush=True)
+
+    for reverse in (False, True):
+        for swap in (False, True):
+            print('reversed pairs', reverse, 'swap', swap, flush=True)
+            play(reverse, swap)
+
+
 def causal_mass(energy, distance):
     """Масса пар событий s→t в строгом конусе, по двум контактам. Время в отсчётах."""
     past = np.vstack([np.zeros(energy.shape[1]), energy.cumsum(0)])
@@ -1743,6 +1824,8 @@ def main():
     parser.add_argument("--atlas", nargs="?", type=int, const=1, metavar="N",
                         help="Свободная карта отклика, N порядков контрольных импульсов")
     study = parser.add_mutually_exclusive_group()
+    study.add_argument("--incidence", action="store_true",
+                       help="Повторы и обращение порядка после совместного звука и касания")
     study.add_argument("--transfer", nargs="+", type=int, metavar="SEED",
                        help="Перенос прогноза на другие записи ESC-50 по группам источников")
     study.add_argument("--next", nargs="+", type=int, metavar="SEED",
@@ -1755,6 +1838,8 @@ def main():
                        help="Пропущенный центр и связь вида со звуком на разных проекциях порядка")
     args = parser.parse_args()
     host_threads()
+    if args.incidence:
+        return incidence_check(args.folder)
     if args.transfer:
         return transfer_check(args.folder, args.transfer)
     if args.next:

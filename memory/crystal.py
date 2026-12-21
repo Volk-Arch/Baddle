@@ -129,6 +129,53 @@ class _Chains:
             self.front.append((t, level, cKDTree(self.xyz[sites[h == level]])))
 
 
+class Incidence:
+    """Средние рисунки входа при наличии и при возбуждении каждого контакта."""
+
+    def __init__(self, inputs, contacts):
+        self.mean = np.zeros((2, contacts, inputs))
+        self.n = np.zeros((2, contacts), dtype=np.int64)
+
+    def read(self, x, present, active):
+        """Насколько совместный рисунок объясняет x лучше обычного, до записи x."""
+        mask = np.stack((present, active)).astype(bool)
+        x = np.asarray(x, dtype=float)
+        if mask.shape != self.n.shape or x.shape != self.mean.shape[2:]:
+            raise ValueError("Нужен один отсчёт на каждый вход и контакт")
+        if np.any(mask[1] & ~mask[0]):
+            raise ValueError("Нет события на возбуждённом контакте")
+        delta = x - self.mean
+        usual, joint = np.sum(delta**2, axis=-1)
+        response = np.where(mask[0] & (self.n[1] > 0), usual - joint, 0.)
+        self.n += mask
+        self.mean[mask] += delta[mask] / self.n[mask, None]
+        return response
+
+
+class OrderedFlux:
+    """Поток и направленность на линии наблюдателя. Для каждой полосы
+    считаем пары «раньше минус позже» со всем потоком, без матрицы пар."""
+
+    def __init__(self, shape):
+        self.mass = np.zeros(shape)
+        self.turn = np.zeros(shape)
+
+    @staticmethod
+    def _area(a, b):
+        return a * b.sum(axis=-1, keepdims=True) - b * a.sum(axis=-1, keepdims=True)
+
+    def add(self, wave):
+        wave = np.asarray(wave, dtype=float)
+        if wave.shape != self.mass.shape:
+            raise ValueError("Ожидается весь срез потока")
+        self.turn += self._area(self.mass, wave)
+        self.mass += wave
+
+    def since(self, prefix):
+        """Вычесть префикс и все пары через границу, не сбрасывая поток."""
+        return self.turn - prefix.turn - self._area(prefix.mass, self.mass - prefix.mass)
+
+
 class CrystalBody:
     """События в 3+1. На выходе (время, место, отсчёт внешнего входа)."""
 
@@ -153,14 +200,47 @@ class CrystalBody:
         for t, star in _future(self._radius):
             yield t, np.flatnonzero(self._spatial + star**2 <= self._radius**2)
 
-    def _read_layer(self):
+    def _read_layer(self, samples=None):
         t, sites, impulses = self.time, [], []
         while self.time == t:
             _, i, value = next(self)
             if value:
                 impulses.append(len(sites))
+                if samples is not None:
+                    samples[i] = value
             sites.append(i)
         return t, np.asarray(sites), impulses
+
+    def sections(self, observer, contacts):
+        """Срезы границы в порядке поступления к наблюдателю. Видны и покой,
+        и сумма импульсов. Выдаём время приёма, время среза, наличие и отсчёты."""
+        contacts = np.asarray(contacts)
+        if (contacts.ndim != 1 or not len(contacts) or contacts.dtype.kind not in 'iu'
+                or np.any(contacts < 0) or np.any(contacts >= len(self.xyz))
+                or not isinstance(observer, (int, np.integer)) or not 0 <= observer < len(self.xyz)):
+            raise ValueError("Нужны места наблюдателя и контактов тела")
+        dist = np.linalg.norm(self.xyz[contacts] - self.xyz[observer], axis=1)
+        pending = []
+        samples = np.zeros(len(self.xyz), complex)
+        available = np.zeros(len(self.xyz), bool)
+        while self._sources or pending:
+            live = bool(self._sources)
+            samples.fill(0)
+            t, sites, _ = self._read_layer(samples)
+            available.fill(False)
+            available[sites] = True
+            if observer in sites:
+                waiting = []
+                for s, radius, present, values in pending:
+                    if t - s > radius:
+                        yield t, s, present, values
+                    else:
+                        waiting.append((s, radius, present, values))
+                pending = waiting
+            if live:
+                present = available[contacts]
+                if present.any():
+                    pending.append((t, dist[present].max(), present, samples[contacts]))
 
     def returns(self):
         """На каждом импульсе — (t, место, впервые достигшие его соседи).

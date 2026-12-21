@@ -208,6 +208,57 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_slice_reaches_observer_only_after_every_exposed_contact(self):
+        from memory.crystal import CrystalBody
+        b = CrystalBody(2)
+        observer = b.contact(2, 0, 0)
+        sites = [b.contact(0, 0, 0), b.contact(-2, 0, 0)]
+        b.connect(sites[0], [7j, 2, 3, 0])
+        arrivals = list(b.sections(observer, sites))
+        self.assertTrue(arrivals)
+        dist = np.linalg.norm(b.xyz[sites] - b.xyz[observer], axis=1)
+        first = {}
+        for now, s, present, values in arrivals:
+            first[s] = values[0]
+            expected = next(t for t, layer in b._layers()
+                            if observer in layer and np.all(t - s > dist[present]))
+            self.assertEqual(now, expected)
+            self.assertEqual(values[1], 0)
+        self.assertEqual(len(first), len(arrivals))
+        self.assertEqual([first[t] for t in sorted(first) if first[t]], [7j, 2, 3])
+        self.assertGreater(arrivals[0][0], 0)
+
+    def test_repeated_read_keeps_the_joint_pattern_and_uses_only_the_past(self):
+        from memory.crystal import Incidence
+        state = Incidence(2, 2)
+        both = [True, True]
+        np.testing.assert_equal(state.read([4, 1], both, [1, 0]), [0, 0])
+        np.testing.assert_equal(state.read([1, 4], both, [0, 1]), [0, 0])
+        for _ in range(3):
+            response = state.read([4, 1], both, [0, 0])
+            self.assertGreater(response[0], 0)
+            self.assertLess(response[1], 0)
+        np.testing.assert_equal(state.mean[1], [[4, 1], [1, 4]])
+        self.assertRaises(ValueError, state.read, [0, 0], [0, 0], [1, 0])
+
+    def test_ordered_flux_matches_all_strict_pairs_after_any_prefix(self):
+        from copy import deepcopy
+        from memory.crystal import OrderedFlux
+        x = np.random.default_rng(45).integers(0, 9, (13, 2, 5))
+        state = OrderedFlux(x.shape[1:])
+        prefixes = []
+        for row in x:
+            prefixes.append(deepcopy(state))
+            state.add(row)
+        for k, prefix in enumerate(prefixes):
+            m = np.einsum('tki,ts,skj->kij', x[k:], np.triu(np.ones((len(x)-k,)*2), 1), x[k:])
+            np.testing.assert_equal(state.since(prefix), m.sum(2) - m.sum(1))
+        reverse = OrderedFlux(x.shape[1:])
+        for row in reversed(x):
+            reverse.add(row)
+        np.testing.assert_equal(state.mass, reverse.mass)
+        np.testing.assert_equal(state.turn, -reverse.turn)
+
     def test_return_uses_the_first_common_future_even_on_a_busy_contact(self):
         from memory.crystal import CrystalBody
         b = CrystalBody(2)
