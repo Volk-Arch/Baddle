@@ -867,7 +867,8 @@ def path_response(organs, inputs, events=None):
 
 class Circulation:
     """Два узла в одной точке. Осевые петли встречают внешний поток,
-    смешанные замкнуты на втором узле. Центральная линия соединяет их."""
+    смешанные замкнуты на втором узле. На выходе из второго узла две
+    направленные друг к другу ветви могут обменяться местами."""
 
     def __init__(self, body):
         self.body = body
@@ -881,12 +882,50 @@ class Circulation:
         self.partner[body.central] = back
         self.partner[back] = body.central
         self.motion = np.zeros((n + size, 3))
+        self.last = np.full(size, np.nan)
+
+    @staticmethod
+    def _pairs(x, motion, elapsed):
+        """Ищем взаимно ближайшие продолжения внутри строгих конусов.
+        При равенстве лучших вариантов нет выделенного направления."""
+        from scipy.spatial import cKDTree
+        path = motion * elapsed[:, None]
+        # Дальше 2|path| продолжение заведомо хуже собственной точки.
+        radius = np.minimum(elapsed, 2 * np.linalg.norm(path, axis=1))
+        ids = np.flatnonzero(radius > 0)
+        if not len(ids):
+            return ids, ids
+        choices = cKDTree(x).query_ball_point(x[ids], radius[ids])
+        i = np.repeat(ids, [len(row) for row in choices])
+        j = np.concatenate(choices)
+        d = x[j] - x[i]
+        d2 = np.einsum('ij,ij->i', d, d)
+        # |path|² − |path − d|². Остаться на месте даёт ноль.
+        gain = 2 * np.einsum('ij,ij->i', path[i], d) - d2
+        gain[d2 >= elapsed[i]**2] = 0.
+        best = np.zeros(len(x))
+        np.maximum.at(best, i, gain)
+        win = (gain == best[i]) & (gain > 0)
+        i, j = i[win], j[win]
+        unique = np.bincount(i, minlength=len(x))[i] == 1
+        index = np.arange(len(x))
+        mate = index.copy()
+        mate[i[unique]] = j[unique]
+        u = np.flatnonzero((mate[mate] == index) & (mate > index))
+        return u, mate[u]
 
     def scatter(self, t, sites, links):
         """Отражение относительно общего движения сохраняет сумму векторов
         и сумму квадратов. Возвращает удвоенное среднее в точках проекции."""
-        xyz, _ = self.body.projection
+        xyz, point = self.body.projection
         other = self.partner[sites]
+        ports = sites[other != sites]
+        at = point[ports]
+        u, v = self._pairs(xyz[at], self.motion[ports], t - self.last[at])
+        self.last[at] = t
+        self.contacts = at[u], at[v]
+        left, right = ports[u], ports[v]
+        self.motion[left], self.motion[right] = self.motion[right], self.motion[left]
         legs = np.r_[sites, other[other != sites]]
         here = self.node[legs]
         degree = np.bincount(here, minlength=2*len(xyz))

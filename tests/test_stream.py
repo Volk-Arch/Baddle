@@ -359,6 +359,38 @@ class OrderTests(TestCase):
             np.testing.assert_equal(np.flatnonzero(cell.motion[:, 0]), [target])
             self.assertEqual(cell.motion[target, 0], 1.)
 
+    def test_exchange_requires_two_unique_choices_in_strict_future(self):
+        from scripts.bench_stream import Circulation
+        x = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+        v = np.array([[.5, 0., 0.], [-.5, 0., 0.], [0., -.5, 0.]])
+
+        def pairs(times):
+            return list(zip(*Circulation._pairs(x, v, np.array(times))))
+
+        self.assertEqual(pairs([2., 2., 2.]), [(0, 1)])
+        v[1, 0] = -1.
+        self.assertFalse(pairs([2., 1., 2.]))  # граница второго конуса
+        v[0, 1] = .5
+        self.assertFalse(pairs([2., 2., 2.]))  # два равноправных продолжения
+        v[0, 0] = 0.
+        self.assertEqual(pairs([2., 2., 2.]), [(0, 2)])
+
+    def test_circulation_exchanges_only_existing_motion_between_cells(self):
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import Circulation
+        b = CrystalBody(1., 1.5, inner=1.)
+        cells = Circulation(b)
+        x, y = b.contact(0, 0, 0), b.contact(1, 0, 0)
+        sites = np.array([x, y])
+        cells.scatter(0., sites, [])
+        cells.motion[sites, 0] = [.5, -.5]
+        cells.scatter(2., sites, [])
+        self.assertEqual(len(cells.contacts[0]), 1)
+        np.testing.assert_equal(cells.motion[cells.partner[sites], 0], [-.5, .5])
+        self.assertEqual((cells.motion**2).sum(), .5)
+        cells.scatter(4., sites, [])
+        self.assertEqual(len(cells.contacts[0]), 0)
+
     def test_circulation_balances_internal_and_external_motion(self):
         from itertools import islice
         from memory.crystal import CrystalBody
@@ -394,10 +426,12 @@ class OrderTests(TestCase):
             if k == 34:
                 saved = history.motion.copy()
                 free.motion[:] = saved
+                free.last[:] = history.last
             elif 35 <= k < 75:
                 self.assertFalse(links)
                 moved |= not np.allclose(history.motion, saved)
-                # Сохраняются две величины в каждой точке, даже если часть линий скрыта.
+                # Без обмена обе величины сохраняются и локально.
+                self.assertFalse(len(history.contacts[0]))
                 delta = np.zeros((len(xyz), 4))
                 np.add.at(delta, point, np.c_[history.motion - saved,
                           (history.motion**2 - saved**2).sum(axis=1)])
@@ -407,7 +441,7 @@ class OrderTests(TestCase):
                 free.scatter(t, sites, [])
                 blank.scatter(t, sites, links)
                 changed |= not np.allclose(history.motion - free.motion, blank.motion)
-                # Различие двух состояний может выйти через общую пробу.
+                # На этом малом примере вклад прошлого частично уходит в пробу.
                 self.assertLessEqual(np.linalg.norm(history.motion - blank.motion),
                                      np.linalg.norm(saved) + 1e-12)
         self.assertTrue(moved and changed)
