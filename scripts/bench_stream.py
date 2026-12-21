@@ -841,6 +841,23 @@ def peak_orders(folder, seeds):
         print('peaks', kind, ' '.join(f'{p:.3f}/{b:.3f}/{e:.3f}' for p, b, e in stats), flush=True)
 
 
+def path_response(organs, inputs, events=None):
+    """Два чтения одного прохода через тело. В каждом префиксе A = YᵀY,
+    E = XᵀY − YᵀX, где Y = GX. Ничего не записываем обратно на входы."""
+    groups = [organs.inputs[name] for name in inputs]
+    joint = np.zeros((len(groups), len(groups)))
+    forward = np.zeros_like(joint)
+    outputs = organs.outputs
+    for t, sites, x, y in organs.body.propagate(events, inputs=groups):
+        joint += y.T @ y
+        forward += x.T @ y
+        signals = {}
+        for name, ports in outputs.items():
+            common, _, rows = np.intersect1d(ports, sites, assume_unique=True, return_indices=True)
+            signals[name] = common, y[rows]
+        yield t, signals, joint.copy(), forward - forward.T
+
+
 def incidence_check(folder):
     """Один непрерывный поток. Границы известны источнику касаний и измерителю."""
     from itertools import groupby

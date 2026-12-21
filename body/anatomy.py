@@ -84,7 +84,7 @@ def _faces(xyz):
     for z, x, y in xyz:
         if z > max(abs(x), abs(y)):
             tips[x, y] = max(z, tips.get((x, y), 0.))
-    axis = np.unique([x for x, y in tips if y == 0])
+    axis = np.unique([x for x, y in tips if x == y])
     while len(axis) and any((x, y) not in tips for x in axis for y in axis):
         axis = axis[1:-1]
     if len(axis)**2 < CHANNELS:
@@ -118,7 +118,8 @@ def _spiral(face):
 class Anatomy:
     def __init__(self, body, sr=SR):
         self.body, self.cochlea = body, Cochlea(sr)
-        ear, eye, skin, voice, motor, gaze = _faces(body.xyz)
+        ear, eye, skin, voice, motor, gaze = (
+            body.central[face] for face in _faces(body.xyz[body.central]))
         c = len(eye)//2
         retina = default_eye()
         # Расстояние вдоль сетчатки измеряем кольцами, сохраняя увеличение в фовее.

@@ -1,6 +1,6 @@
 """Золотой 10D квазикристалл Z[τ]¹⁰ (4 толстых + 6 тонких осей) — единая физическая среда памяти (`memory/core`, `memory/field`).
 
-CrystalBody перечисляет события 3+1 в ограниченной области и читает входы на них.
+CrystalBody перечисляет события того же сечения потоком. Конус строится в 3+1.
 
 Формула мира (cut-and-project над полем Q(τ), τ = (1 + √5)/2, τ′ = −1/τ):
     координаты события — числа a + bτ; тень — a + bτ′; событие есть ⟺ |тень| ≤ r.
@@ -264,39 +264,175 @@ class Recurrence:
 
 
 class CrystalBody:
-    """События в 3+1. На выходе (время, место, отсчёт внешнего входа)."""
+    """Неподвижные линии кристалла. Место включает все нетемпоральные оси."""
 
-    def __init__(self, extent=2., radius=1.5):
-        if not (math.isfinite(extent) and math.isfinite(radius) and extent > 0 and radius > 0):
+    @classmethod
+    def wavecore(cls, n=N_UNITS):
+        """Продолжение конечного сечения WaveCore вдоль оси времени."""
+        r, L = (1.62, 1.7) if n <= 2000 else ((1.82, 2.4) if n <= 8000 else ((1.98, 3.2) if n <= 18000 else (2.06, 3.5)))
+        while True:
+            body = cls(L, r, inner=1.)
+            if sum(len(i) for _, _, i in body._window()) >= n:
+                return body
+            r += 0.12
+            L += 0.35
+
+    def __init__(self, extent=2., radius=1.5, *, inner=0.):
+        if not (math.isfinite(extent) and math.isfinite(radius) and extent > 0 and radius > 0
+                and math.isfinite(inner) and inner >= 0):
             raise ValueError("Нужны положительные конечные размеры тела и окна")
-        p, star = crystal([(0., 0.)] + [(-extent, extent)] * 3, radius, shadow=True)
-        self.xyz = p[:, 1:]
-        self.xyz.setflags(write=False)
+        box = [(0., 0.)] + [(-extent, extent)] * 3 + [(-inner, inner)] * (6 if inner else 0)
+        p, star = crystal(box, radius, shadow=True)
+        self.extent = extent
+        self.places = p[:, 1:]
+        self.places.setflags(write=False)
+        self.xyz = self.places[:, :3]
+        self.central = np.flatnonzero(~self.places[:, 3:].any(1))
         self.shadow = star[:, 1:]
         self.shadow.setflags(write=False)
         self._radius = radius
-        self._spatial = (self.shadow ** 2).sum(1)
+        # Перестановка тонких осей не должна менять округление на краю окна.
+        self._spatial = (self.shadow[:, :3]**2).sum(1) + np.sort(self.shadow[:, 3:]**2, axis=1).sum(1)
         self._sources = {}
         self._input_paths = _Chains(self.xyz)
         self._input_layers = {}
         self._visits = {}
-        self._events = ((t, int(i)) for t, sites in self._layers() for i in sites)
-        self.time, self._site = next(self._events)
+        self._slices = self._layers()
+        self._advance()
+
+    def _slabs(self):
+        for t, star in _future(self._radius):
+            yield t, star, np.flatnonzero(self._spatial + star**2 <= self._radius**2)
 
     def _layers(self):
-        for t, star in _future(self._radius):
-            yield t, np.flatnonzero(self._spatial + star**2 <= self._radius**2)
+        for t, _, sites in self._slabs():
+            yield t, sites
+
+    def _orbits(self, inputs):
+        """Перестановки и отражения незадействованных осей сохраняют весь вход.
+        У каждой орбиты одна история, даже если в ней много физических мест."""
+        fixed = self.places[inputs, 3:].any(0)
+        if fixed.all():
+            ids = np.arange(len(self.xyz))
+            return ids, ids
+        inner = self.places[:, 3:]
+        key = np.column_stack((self.xyz, inner[:, fixed], np.sort(abs(inner[:, ~fixed]), axis=1)))
+        _, rep, orbit = np.unique(key, axis=0, return_index=True, return_inverse=True)
+        return rep, orbit
+
+    def _routes(self, rep, orbit):
+        """Соседние линии вдоль каждой оси и собственная линия.
+        Длину для конуса измеряем только в трёх видимых координатах."""
+        p = self.places
+        axes = np.arange(p.shape[1])
+        edges = [np.arange(len(p))[None, :].repeat(2, axis=0)]
+        for axis in axes:
+            # После сортировки вдоль оси соседи стоят подряд на одной прямой.
+            rest = p[:, axes != axis]
+            order = np.lexsort((p[:, axis], *rest.T))
+            pairs = np.stack((order[:-1], order[1:]))
+            adjacent = pairs[:, (rest[pairs[0]] == rest[pairs[1]]).all(1)]
+            edges.extend((adjacent, adjacent[::-1]))
+        i, j = np.concatenate(edges, axis=1)
+        degree = np.bincount(i)
+        # Суммируем все входящие пути одного представителя с исходной кратностью.
+        keep = rep[orbit[j]] == j
+        i, j = i[keep], j[keep]
+        length = np.linalg.norm(self.xyz[i] - self.xyz[j], axis=1)
+        for d in np.unique(length):
+            src, dst = i[length == d], j[length == d]
+            yield d, sparse.csr_matrix((1. / degree[src], (orbit[dst], orbit[src])), shape=(len(rep), len(rep)))
+
+    def propagate(self, events=None, *, inputs=None):
+        """Поток от подключённых органов или независимый повтор (t, место) с нуля.
+        Выдаём t, места, присутствие импульсов X и сумму путей G X. После конца
+        входа тело продолжает ход. Группы inputs разделяют столбцы для измерения."""
+        columns = np.zeros(len(self.xyz), dtype=int)
+        width = 1
+        if inputs is not None:
+            columns.fill(-1)
+            width = len(inputs)
+            if not width:
+                raise ValueError("Нет групп входа")
+            for k, group in enumerate(inputs):
+                ids = np.atleast_1d(group)
+                if (ids.ndim != 1 or not len(ids) or ids.dtype.kind not in 'iu'
+                        or (ids < 0).any() or (ids >= len(columns)).any()
+                        or (columns[ids] >= 0).any()):
+                    raise ValueError("Нужны непересекающиеся группы входов")
+                columns[ids] = k
+        rep, orbit = self._orbits(columns >= 0)
+        pending = np.zeros((len(rep), width))
+        routes = [(d, matrix, deque()) for d, matrix in self._routes(rep, orbit)]
+        for t, sites, rows in self._driven(events):
+            x = np.zeros((len(sites), width))
+            cols = columns[sites[rows]]
+            if (cols < 0).any():
+                raise ValueError("Вход вне групп измерения")
+            x[rows, cols] = 1
+            # Достигшие конуса вклады ждут первого события на своей линии.
+            for d, matrix, queue in routes:
+                while queue and t - queue[0][0] > d:
+                    pending += matrix @ queue.popleft()[1]
+            ids = orbit[sites]
+            y = pending[ids] + x
+            pending[ids] = 0
+            if y.any():
+                sent = np.zeros_like(pending)
+                sent[ids] = y
+                for _, _, queue in routes:
+                    queue.append((t, sent))
+            yield t, sites, x, y
+
+    def _driven(self, events):
+        if events is None:
+            while True:
+                yield self._read_layer()
+        events = iter(events)
+        event = next(events, None)
+        for t, sites in self._layers():
+            rows = []
+            while event is not None and event[0] <= t:
+                s, i = event
+                row = np.searchsorted(sites, i)
+                if s != t or row == len(sites) or sites[row] != i:
+                    raise ValueError("Нарушен порядок или событие вне сечения")
+                rows.append(row)
+                event = next(events, None)
+            yield t, sites, rows
+
+    def _window(self):
+        """Симметричное окно для конечной сети. Отражается и тень времени."""
+        positive = []
+        for t, star, sites in self._slabs():
+            if t > self.extent:
+                break
+            positive.append((t, star, sites))
+        for t, star, sites in reversed(positive[1:]):
+            yield -t, -star, sites
+        yield from positive
+
+    def _advance(self):
+        self.time, self._sites = next(self._slices)
+        self._index = 0
+
+    @property
+    def _site(self):
+        return int(self._sites[self._index])
 
     def _read_layer(self, samples=None):
-        t, sites, impulses = self.time, [], []
-        while self.time == t:
-            _, i, value = next(self)
+        t, sites, impulses = self.time, self._sites[self._index:], []
+        for i in sorted(self._sources):
+            row = np.searchsorted(sites, i)
+            if row == len(sites) or sites[row] != i:
+                continue
+            value = self._sample(t, i)
             if value:
-                impulses.append(len(sites))
+                impulses.append(row)
                 if samples is not None:
                     samples[i] = value
-            sites.append(i)
-        return t, np.asarray(sites), impulses
+        self._advance()
+        return t, sites, impulses
 
     def sections(self, observer, contacts):
         """Срезы границы в порядке поступления к наблюдателю. Видны и покой,
@@ -379,8 +515,8 @@ class CrystalBody:
             yield t, reached
 
     def contact(self, x, y, z):
-        """Место тела, ближайшее к заданной точке."""
-        return int(np.argmin(np.linalg.norm(self.xyz - (x, y, z), axis=1)))
+        """Ближайшее место на центральном сечении внутренних координат."""
+        return int(self.central[np.argmin(np.linalg.norm(self.xyz[self.central] - (x, y, z), axis=1))])
 
     def exchange(self, contacts, packets):
         """Вложить ветви (адрес, длина) в порядок тела с начала мира.
@@ -432,7 +568,9 @@ class CrystalBody:
         radii, shadows = dist[order].tolist(), self._spatial[order].tolist()
         # Объём четырёхмерного окна тени / объём ячейки (√5)⁴.
         r2 = self._radius**2
-        rho = math.pi**2 * r2**2 / 50
+        # Каждой тонкой копии достаётся свой радиус четырёхмерного окна.
+        inner = self.shadow[~self.xyz.any(1), 3:]
+        rho = math.pi**2 * np.sum((r2 - (inner**2).sum(1))**2) / 50
         tau, layers = 0., []
         events = _future(self._radius)
         start = next(t for t, star in events if self._spatial[site] + star*star <= r2)
@@ -489,8 +627,7 @@ class CrystalBody:
     def __iter__(self):
         return self
 
-    def __next__(self):
-        t, site = self.time, self._site
+    def _sample(self, t, site):
         source = self._sources.get(site)
         value = 0j
         if source is not None:
@@ -498,19 +635,25 @@ class CrystalBody:
                 value = source(t) if callable(source) else next(source)
             except StopIteration:
                 del self._sources[site]
-        self.time, self._site = next(self._events)
+        return value
+
+    def __next__(self):
+        t, site = self.time, self._site
+        value = self._sample(t, site)
+        self._index += 1
+        if self._index == len(self._sites):
+            self._advance()
         return t, site, value
 
 
 def cut(n: int):
     """Те же узлы, что в среде, и их сопряжённые координаты до центрирования."""
-    r, L = (1.62, 1.7) if n <= 2000 else ((1.82, 2.4) if n <= 8000 else ((1.98, 3.2) if n <= 18000 else (2.06, 3.5)))
-    while True:
-        pts, stars = crystal([(-L, L)] * 4 + [(-1.0, 1.0)] * 6, r, shadow=True)
-        if len(pts) >= n:
-            break
-        r += 0.12
-        L += 0.35
+    body = CrystalBody.wavecore(n)
+    window = list(body._window())
+    ids = np.concatenate([i for _, _, i in window])
+    lengths = [len(i) for _, _, i in window]
+    pts = np.column_stack((np.repeat([t for t, _, _ in window], lengths), body.places[ids]))
+    stars = np.column_stack((np.repeat([s for _, s, _ in window], lengths), body.shadow[ids]))
     ix = np.argsort(np.linalg.norm(pts, axis=1))[:n]
     return pts[ix], stars[ix]
 

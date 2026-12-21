@@ -276,6 +276,119 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_wavecore_is_a_window_of_the_stream_including_shadow(self):
+        from memory.crystal import CrystalBody, crystal, cut, N_UNITS
+        from body.anatomy import Anatomy
+        body = CrystalBody.wavecore()
+        p, star = crystal([(-3.2, 3.2)]*4 + [(-1., 1.)]*6, 1.98, shadow=True)
+        rank = np.argsort(np.linalg.norm(p, axis=1))[:N_UNITS]
+        actual, shadow = cut(N_UNITS)
+        np.testing.assert_array_equal(actual, p[rank])
+        np.testing.assert_array_equal(shadow, star[rank])
+        for t, sites in body._layers():
+            if t > 3.2:
+                break
+            np.testing.assert_array_equal(body.places[sites], p[p[:, 0] == t, 1:])
+        organs = Anatomy(body)
+        contacts = np.concatenate([*organs.inputs.values(), *organs.outputs.values()])
+        self.assertEqual(len(np.unique(contacts)), len(contacts))
+        self.assertFalse(body.places[contacts, 3:].any())
+        self.assertEqual(len(body.central), 565)
+
+    def test_transport_matches_explicit_first_successors_on_each_axis(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody
+        b = CrystalBody(1., 1.1, inner=1.)
+        source = b.contact(0, 0, 0)
+        layers = list(islice(b._layers(), 18))
+        # Независимо строим исходящие ветви каждого события, включая свою линию.
+        points = [(t, j) for t, sites in layers for j in sites]
+        y = np.zeros(len(points))
+        y[points.index((0., source))] = 1.
+        for k, (t, i) in enumerate(points):
+            delta = b.places - b.places[i]
+            neighbours = [i]
+            for axis in range(delta.shape[1]):
+                col = delta[:, axis]
+                for sign in (-1, 1):
+                    ids = np.flatnonzero((sign*col > 0) & (np.count_nonzero(delta, axis=1) == 1))
+                    if len(ids):
+                        neighbours.append(ids[np.argmin(abs(col[ids]))])
+            for j in neighbours:
+                d = np.linalg.norm(b.xyz[j] - b.xyz[i])
+                for m, (s, dest) in enumerate(points):
+                    if dest == j and s-t > d:
+                        y[m] += y[k]/len(neighbours)
+                        break
+        for inputs in (None, [source]):
+            actual = list(islice(b.propagate([(0., source)], inputs=inputs), len(layers)))
+            np.testing.assert_allclose(np.concatenate([v[:, 0] for _, _, _, v in actual]), y)
+
+    def test_internal_symmetry_preserves_paths_and_breaks_at_a_driven_copy(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody
+        b = CrystalBody.wavecore(256)
+        c = b.contact(0, 0, 0)
+        other = np.flatnonzero(~b.xyz.any(1) & b.places[:, 3:].any(1))[0]
+        first = [(0., c), (0., other)]
+        scalar = b.propagate(first)
+        split = b.propagate(first, inputs=[c, other])
+        internal = False
+        for (t, i, _, y), (s, j, _, z) in islice(zip(scalar, split), 30):
+            self.assertEqual(t, s)
+            np.testing.assert_array_equal(i, j)
+            np.testing.assert_allclose(y[:, 0], z.sum(1), atol=1e-14)
+            if t == 0:
+                np.testing.assert_array_equal(z[i == other], [[0, 1]])
+            internal |= bool(z[i == other, 0].any())
+        self.assertTrue(internal)
+
+    def test_joint_paths_and_direction_from_one_pass_through_the_organs(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody
+        from body.anatomy import Anatomy
+        from scripts.bench_stream import path_response
+        body = CrystalBody.wavecore()
+        a = Anatomy(body)
+        ear, eye = a.inputs['ear'][0], a.inputs['eye'][len(a.inputs['eye'])//2]
+        times = [t for t, i in islice(body._layers(), 32) if ear in i and eye in i]
+
+        def read(first, second, gap):
+            events = [(0., first), (gap, second)]
+            response = path_response(a, ('ear', 'eye'), events)
+            for t, outputs, joint, direction in islice(response, 32):
+                np.testing.assert_equal(direction, -direction.T)
+            return joint[0, 1], direction[0, 1]
+
+        # Две ветви уже встретились, но ни один вход не был в прошлом другого.
+        overlap, turn = read(ear, eye, times[1])
+        self.assertGreater(overlap, 0.)
+        self.assertEqual(turn, 0.)
+        overlap, turn = read(ear, eye, times[16])
+        self.assertGreater(overlap, 0.)
+        self.assertLess(turn, 0.)
+        np.testing.assert_allclose(read(eye, ear, times[16]), [overlap, -turn])
+
+    def test_live_input_and_replayed_crossings_share_the_same_propagator(self):
+        from itertools import islice
+        from body.anatomy import EventPort
+        from memory.crystal import CrystalBody
+        b = CrystalBody.wavecore(256)
+        sites = b.central[:3]
+        port = EventPort(b, sites)
+        events = list(port.encode(np.array([1, -2, 0], np.int16)))
+        emitted = set(events)
+        for site in sites:
+            b.connect(site, lambda t, i=site: (t, i) in emitted)
+        replay = b.propagate(events)
+        live = b.propagate(inputs=[sites])
+        for (t, ids, x, y), (s, js, u, v) in islice(zip(replay, live), 80):
+            self.assertEqual(t, s)
+            np.testing.assert_array_equal(ids, js)
+            np.testing.assert_array_equal(x, u)
+            np.testing.assert_allclose(y, v, atol=1e-14)
+        self.assertGreater(t, events[-1][0])
+
     def test_slice_reaches_observer_only_after_every_exposed_contact(self):
         from memory.crystal import CrystalBody
         b = CrystalBody(2)
