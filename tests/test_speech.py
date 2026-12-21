@@ -642,6 +642,20 @@ class SpeechTests(TestCase):
             self.assertFalse(hasattr(rt, 'surface'))
             rt.live(.100)
 
+    def test_same_spectral_path_at_another_speed_keeps_its_order(self):
+        t = np.arange(64)[:, None] / 64
+        f = np.arange(24)
+        env = np.exp(-(f-6-4*np.sin(7*t))**2/3) + np.exp(-(f-12-6*t)**2/10)
+        wave = Ear._bank(env)
+
+        def similarity(x):
+            other = Ear._bank(x)
+            return np.vdot(wave, other) / (np.linalg.norm(wave) * np.linalg.norm(other))
+
+        self.assertGreater(similarity(np.repeat(env, 2, axis=0)), .99)
+        self.assertLess(similarity(env[::-1]), .5)
+        np.testing.assert_allclose(wave, Ear._bank(env * 3), atol=1e-12)
+
     def test_repeated_word_keeps_its_code_and_duration_after_reload(self):
         from speech import mouth
         t = np.arange(4410) / 22050

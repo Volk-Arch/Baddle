@@ -13,6 +13,7 @@ from collections import OrderedDict
 from threading import Lock
 
 import numpy as np
+from scipy.linalg import helmert
 
 from hearing.cochlea import FRAME_S, envelope_frames
 from house.laws import stein, unit, unit_rows
@@ -108,17 +109,18 @@ class Ear:
 
     @staticmethod
     def _bank(E: np.ndarray) -> np.ndarray:
-        """Клетки времени Поста (Shankar & Howard 2012, Eq. 5: w_k(t) ∝ (t/τ_k)^n·exp(−n·t/τ_k)) от начала и от конца слова
-        поверх латерального торможения улитки (Δf — форманты) и движения во времени (Δt — переходы согласных); пул каждой
-        клетки нормирован делительно (Carandini & Heeger 2012): шёпот и крик — одно слово. → (K, 4·каналы−2)."""
-        t = np.arange(E.shape[0]) * FRAME_S + 0.5 * FRAME_S
+        """Клетки Поста от обоих краёв слова. Спектр и ход огибающей имеют независимые нормы."""
+        # Положение внутри звука. Длительность отдельно задаёт его экспозицию в среде.
+        t = (np.arange(len(E)) + .5) * (_TAU[-1] / len(E))
         u = t[None, :] / _TAU[:, None]
         W = (u ** _ORDER) * np.exp(-_ORDER * (u - 1.0))
         W[0] = np.exp(-t / _TAU[0])
-        Ef = np.diff(E, axis=1)
+        # Ортогональные контрасты отделяют общий уровень без усиления
+        # высоких пространственных частот. Переходы сохраняют относительную силу.
+        Ef = E @ helmert(E.shape[1]).T
         Et = np.diff(E, axis=0)
         return np.concatenate([unit_rows(W @ Ef), unit_rows(W @ Ef[::-1]),
-                               unit_rows(W[:, 1:] @ unit_rows(Et)), unit_rows(W[:, 1:] @ unit_rows(Et[::-1]))], axis=1)
+                               unit_rows(W[:, 1:] @ Et), unit_rows(W[:, 1:] @ Et[::-1])], axis=1)
 
     def _learn_from_mouth(self, words: list) -> int:
         """Рот говорит партию, ухо кладёт код и время звука каждого: звучащее короче зерна уха не различается; свой голос
