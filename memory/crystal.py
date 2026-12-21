@@ -195,14 +195,14 @@ class OrderedFlux:
         self.middle -= (n - s)*cross + 3*n*self.turn
 
     def profile(self):
-        """Доли полос и отклонения от них для первой, средней и последней
-        позиций в тройке независимо выбранных импульсов, упорядоченной по приходу."""
+        """Проекция состава потока на первые три ортонормированных полинома
+        по доле прошедшей массы u. Внутри среза состав постоянен."""
         total = self.mass.sum(axis=-1, keepdims=True)
         if np.any(total <= 0):
             raise ValueError("Пустой интервал")
-        a = self.turn / total**2
-        b = self.middle / total**3
-        return self.mass / total, np.stack(((3*a-b)/2, b, (-3*a-b)/2))
+        # 1, √3 (1−2u), √5 (6u(1−u)−1) на [0,1].
+        return np.stack((self.mass / total, math.sqrt(3)*self.turn / total**2,
+                         math.sqrt(5)*self.middle / total**3))
 
 
 class Recurrence:
@@ -222,8 +222,8 @@ class Recurrence:
         self.path.middle.fill(0)
 
     def _profile(self):
-        mass, order = self.path.profile()
-        return mass + order, np.sum(order**2)
+        profile = self.path.profile()
+        return profile, np.sum(profile[1:]**2)
 
     def read(self, wave, touch):
         """touch=None, если у места нет события. Возвращает число непустых

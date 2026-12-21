@@ -141,12 +141,22 @@ class Anatomy:
         for k, site in enumerate(sites):
             self.body.connect(site, lambda t, k=k: sample(t, k))
 
+    def ear_events(self, packets):
+        """Развороты |z|² и |Δz|² на каждой полосе. Обе величины не зависят
+        от выбора нулевой фазы. На стыке пакетов шаг продолжается."""
+        def energies():
+            previous = 0.
+            for pcm in packets:
+                z = np.stack(list(self.cochlea.bands(pcm)), axis=1)
+                if len(z):
+                    step = np.diff(z, axis=0, prepend=previous)
+                    previous = z[-1:].copy()
+                    yield from np.abs(z)**2 + 1j*np.abs(step)**2
+        return turns(energies())
+
     def hear(self, packets, **timing):
         """Поток пакетов моно PCM. Если источник задаёт период, он относится к отсчёту."""
-        def bands():
-            for pcm in packets:
-                yield from np.stack(list(self.cochlea.bands(pcm)), axis=1)
-        self.drive('ear', turns(bands()), **timing)
+        self.drive('ear', self.ear_events(packets), **timing)
 
     def see(self, sights, **timing):
         self.drive('eye', turns(map(self.retina, sights)), **timing)

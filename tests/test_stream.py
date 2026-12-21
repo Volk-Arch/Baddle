@@ -194,6 +194,30 @@ class AnatomyTests(TestCase):
         x = np.sin(np.arange(32))
         self.assertEqual(run([x]), run([x[:3], [], x[3:19], x[19:]]))
 
+    def test_ear_events_are_independent_of_each_bands_phase_and_gain(self):
+        from unittest.mock import patch
+        rng = np.random.default_rng(64)
+        z = rng.normal(size=(2, 48, 5))
+        wave = z[0] + 1j*z[1]
+        scale = np.exp(rng.normal(size=5) + 1j*rng.uniform(-np.pi, np.pi, 5))
+
+        def read(packets):
+            with patch.object(self.organs.cochlea, 'bands', lambda x: x.T):
+                return np.array(list(self.organs.ear_events(packets)))
+
+        baseline = read([wave])
+        self.assertTrue(baseline.any() and not baseline.all())
+        np.testing.assert_equal(read(np.split(wave*scale, [1, 15, 15, 39])), baseline)
+
+    def test_ear_ringdown_does_not_keep_firing_in_silence(self):
+        sr = self.organs.cochlea.sr
+        tone = np.sin(2*np.pi*440*np.arange(sr//10)/sr)
+        silence = np.zeros(sr//2)
+        events = np.array(list(self.organs.ear_events([tone, silence])))
+        self.assertTrue(events[:len(tone)].any())
+        self.assertTrue(events[len(tone):].any())
+        self.assertFalse(events[-sr//4:].any())
+
     def test_high_tone_survives_in_its_own_carrier_frame(self):
         from hearing.stream import Cochlea
         from hearing.cochlea import PICKUP_HZ
@@ -274,11 +298,25 @@ class OrderTests(TestCase):
             for triple in product(events, repeat=3):
                 for j, (_, i) in enumerate(sorted(triple, key=lambda e: e[0])):
                     counts[j, i] += 1
-            mass, order = state.profile()
+            mass, direction, middle = state.profile()
+            a, b = direction / np.sqrt(3), middle / np.sqrt(5)
+            order = np.stack(((3*a-b)/2, b, (-3*a-b)/2))
             np.testing.assert_allclose(mass + order, counts / len(events)**3, atol=1e-14)
             state.remove_first(row)
         for v in (state.mass, state.turn, state.middle):
             np.testing.assert_equal(v, 0)
+
+    def test_profile_integrates_each_slice_over_its_share_of_mass(self):
+        from memory.crystal import OrderedFlux
+        rows = np.array([[2, 3], [4, 0], [0, 1]])
+        path = OrderedFlux(2)
+        self.assertRaises(ValueError, path.profile)
+        for row in rows:
+            path.add(row)
+        u = np.r_[0, rows.sum(1).cumsum()] / rows.sum()
+        integral = np.stack((u, np.sqrt(3)*(u-u**2), np.sqrt(5)*(3*u**2-2*u**3-u)))
+        expected = np.diff(integral) @ (rows / rows.sum(1, keepdims=True))
+        np.testing.assert_allclose(path.profile(), expected, atol=1e-14)
 
     def test_recurrence_distinguishes_abba_from_baab_without_probe_boundaries(self):
         from memory.crystal import Recurrence

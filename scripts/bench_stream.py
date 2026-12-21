@@ -844,11 +844,11 @@ def peak_orders(folder, seeds):
 def incidence_check(folder):
     """Один непрерывный поток. Границы известны источнику касаний и измерителю."""
     from itertools import groupby
-    from body.anatomy import Anatomy, turns
+    from body.anatomy import Anatomy
     from hearing.cochlea import PICKUP_HZ
     from memory.crystal import CrystalBody, Incidence, OrderedFlux, Recurrence
 
-    def play(paths, reverse, swap=False, rng=None):
+    def play(paths, reverse, swap=False, rng=None, *, vary_speed=False):
         records = [wavfile.read(path) for path in paths]
         sr = records[0][0]
         period = PICKUP_HZ/sr
@@ -869,15 +869,24 @@ def incidence_check(folder):
         ear, skin = a.inputs['ear'], a.inputs['skin']
         touch = np.zeros((len(order), len(skin)))
         touch[np.arange(8), pairing] = 1
+        rates = np.ones(len(order))
+        if vary_speed:
+            # По одному ускоренному и замедленному повтору каждого звука.
+            # Чужие записи остаются неизменными. Улитка работает непрерывно.
+            for i in range(8):
+                first, second = np.flatnonzero(np.array(order) == i)[1:]
+                rates[first], rates[second] = (1.05, .95) if i % 2 else (.95, 1.05)
         if reverse:
             # Четыре пары содержат одни и те же события после улитки.
-            clips = [np.stack(list(turns(np.stack(list(a.cochlea.bands(p)), 1)))) for p in waves]
+            clips = [np.stack(list(a.ear_events([p]))) for p in waves]
             waves = [clips[i//2][::1 if i%2 == 0 else -1] for i in range(8)] + clips[8:]
             events = (v for i in order for v in waves[i])
+            sizes = [len(waves[i]) for i in order]
         else:
-            pcm = np.concatenate([waves[i] for i in order])
-            events = turns(np.stack(list(a.cochlea.bands(pcm)), 1))
-        sizes = [len(waves[i]) for i in order]
+            clips = [p if r == 1 else np.interp(np.arange(0, len(p), r), np.arange(len(p)), p)
+                     for p, r in zip((waves[i] for i in order), rates)]
+            sizes = list(map(len, clips))
+            events = a.ear_events(clips)
         rows = (np.concatenate((v, touch[j])) for v, j in zip(events, np.repeat(np.arange(len(order)), sizes)))
         a.drive(('ear', 'skin'), rows, period=period)
         sections = b.sections(b.contact(0, 0, 0), np.r_[ear, skin[:8]])
@@ -890,7 +899,7 @@ def incidence_check(folder):
         count = np.zeros((len(order), 8))
         directions = np.zeros((len(order), len(ear)))
         edges = np.r_[0, np.cumsum(sizes)*period]
-        times, hits, extra, row = [], {}, 0, 0
+        times, hits, extra, foreign, row = [], {}, 0, 0, 0
         for _, received in groupby(sections, key=lambda item: item[0]):
             # Внутри события наблюдателя нет порядка.
             batch = list(received)
@@ -916,6 +925,7 @@ def incidence_check(folder):
                     hits[j] = overlap[j]
                 else:
                     extra += 1
+                    foreign += order[j] >= 8
 
             # Прежние контроли с известными границами.
             index = min(len(order)-1, max(np.searchsorted(edges, s, side='right')-1, row))
@@ -944,10 +954,16 @@ def incidence_check(folder):
                 print('unknown rejected', (score[unknown].max(1) <= 0).sum(), '/', len(unknown))
         turn = directions[known] @ (trace.turn/np.linalg.norm(trace.turn, axis=1)[:, None]).T
         print('order, supplied intervals', won(turn).sum(), '/', len(target))
-        print('free stream', len(hits), '/', len(known), 'extra', extra,
+        print('free stream', len(hits), '/', len(known), 'extra', extra, 'on unknown', foreign,
               'median IoU', round(np.median(list(hits.values())), 3) if hits else None, flush=True)
+        if vary_speed:
+            for r in (.95, 1.05):
+                probes = np.flatnonzero(rates == r)
+                print('PCM', r, sum(j in hits for j in probes), '/', len(probes), flush=True)
 
     paths = [folder/(name+'.wav') for name in [s for s, _ in FILES] + CHECK]
+    print('variable PCM speed', flush=True)
+    play(paths, False, vary_speed=True)
     for reverse in (False, True):
         for swap in (False, True):
             print('reversed pairs', reverse, 'swap', swap, flush=True)
@@ -955,6 +971,8 @@ def incidence_check(folder):
     fresh = sorted((folder/'esc-fresh').glob('*.wav'))
     if len(fresh) >= 36:
         for seed, inputs in [(305, paths[8:16]+fresh[:14]), (733, fresh[14:36])]:
+            print('variable PCM speed, seed', seed, flush=True)
+            play(inputs, False, rng=np.random.default_rng(seed), vary_speed=True)
             rng = np.random.default_rng(seed)
             for reverse in (False, True):
                 print('variable, seed', seed, 'reversed pairs', reverse, flush=True)
