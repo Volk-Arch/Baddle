@@ -15,6 +15,80 @@ class AnatomyTests(TestCase):
         self.body = CrystalBody(5)
         self.organs = Anatomy(self.body)
 
+    def test_turns_are_local_and_confirmed_without_looking_ahead(self):
+        from body.anatomy import turns
+        rows = np.array([[0, 0], [1, 0], [2, 1j], [2, 1j], [3, -1j], [1, 0]])
+        expected = [[0, 0], [1, 0], [0, 1], [0, 0], [0, 1], [1, 1]]
+        for n in range(1, len(rows)+1):
+            np.testing.assert_equal(list(turns(iter(rows[:n] * [7, .5]))), expected[:n])
+
+    def test_static_sight_does_not_keep_firing(self):
+        from types import SimpleNamespace
+        a = self.organs
+        z = np.zeros((*a.pixel.shape, 1), complex)
+        z[0, 0] = 1
+        sight = SimpleNamespace(z=z, seen=np.ones(a.pixel.shape, bool), fine=None)
+        a.see([sight]*10)
+        self.assertEqual(list(self.body.impulses()), [(0., a.inputs['eye'][a.pixel[0, 0]])])
+
+    def test_same_cue_after_a_different_past_on_every_ear_eye_pair(self):
+        from memory.crystal import _covers
+        b, a = self.body, self.organs
+        ear, eye = a.inputs['ear'], a.inputs['eye']
+        gaze = a.outputs['gaze'][len(a.outputs['gaze'])//2]
+        visits = {i: [] for i in [*ear, *eye, gaze]}
+        for t, i, _ in b:
+            if t > 120:
+                break
+            if i in visits:
+                visits[i].append((t, i))
+
+        def after(i, event):
+            t, j = event
+            d = np.linalg.norm(b.xyz[i] - b.xyz[j])
+            return next(p for p in visits[i] if p[0] - t > d)
+
+        def depths(events):
+            # Только подмножество входов и одна точка чтения на выходе.
+            points = np.array([[t, *b.xyz[i]] for t, i in events])
+            sites, _, _, _, depth = _covers(points)
+            return depth[sites].ravel().tolist()
+
+        for x in ear:
+            mid = len(visits[x])//2
+            late, repeat = visits[x][mid:mid+2]
+            tail = [late, repeat, after(gaze, repeat)]
+            for y in eye:
+                before = visits[y][0]
+                sound = after(x, before)
+                # Один ранний вход в том же месте или на другой грани.
+                # Сколько добавляет звук к глубине одного и того же выхода?
+                for cue, expected in ((visits[x][1], [1, 0]), (sound, [1, 1])):
+                    out = max(after(gaze, before), after(gaze, cue))
+                    gain = [depths([h, cue, out])[-1] - depths([h, out])[-1]
+                            for h in (visits[x][0], before)]
+                    self.assertEqual(gain, expected)
+
+                # Зрительное событие либо до первого звука, либо после.
+                between = after(y, sound)
+                first = after(x, between)
+                for image, new in ((before, set()), (between, {between})):
+                    history = sorted([image, sound])
+                    self.assertEqual(depths(history + tail), [0, 1, 2, 3, 4])
+                    for cue in (first, late):
+                        heard = list(b.arrivals(history + [cue, repeat], x))
+                        self.assertEqual(heard[-2:], [(cue[0], new), (repeat[0], set())])
+                    # Непрерывный наблюдатель видит ровно то же событие раньше.
+                    all_visits = sorted([image, *visits[x]])
+                    seen = [(t, s) for t, s in b.arrivals(all_visits, x) if s]
+                    self.assertEqual(seen, [(after(x, image)[0], {image})])
+                # Два несравнимых события. Сортировка по t не даёт причинности.
+                for k in (0, 1):
+                    image = visits[y][k]
+                    history = sorted([image, visits[x][1-k]])
+                    self.assertEqual(list(b.arrivals(history + [late], x))[-1][1], {image})
+                    self.assertEqual(depths(history + tail), [0, 0, 1, 2, 3])
+
     def test_contacts_preserve_neighbours_and_do_not_overlap(self):
         a, xyz = self.organs, self.body.xyz
         self.assertEqual(self.body.shadow.shape, xyz.shape)

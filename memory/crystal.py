@@ -164,6 +164,32 @@ class CrystalBody:
             raise IndexError(site)
         self._sources[site] = samples if callable(samples) else iter(samples)
 
+    def impulses(self):
+        """Подпорядок входа до исчерпания источников. Одно место и одно
+        событие даже при нескольких импульсах, пришедших к нему вместе."""
+        while self._sources:
+            t, site, value = next(self)
+            if value:
+                yield t, site
+
+    def arrivals(self, events, site):
+        """Разность прошлых конусов двух соседних посещений site, без самой
+        линии site. Поток (t, место) по возрастанию t задаёт и посещения.
+        До первого посещения прошлое считаем пустым."""
+        if not isinstance(site, (int, np.integer)) or not 0 <= site < len(self.xyz):
+            raise IndexError(site)
+        dist = np.linalg.norm(self.xyz - self.xyz[site], axis=1)
+        pending = []
+        for t, i in events:
+            if i != site:
+                pending.append((t, i))
+                continue
+            seen, waiting = [], []
+            for s, j in pending:
+                (seen if t - s > dist[j] else waiting).append((s, j))
+            pending = waiting
+            yield t, frozenset(seen)
+
     def __iter__(self):
         return self
 

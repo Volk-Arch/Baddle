@@ -9,6 +9,21 @@ from hearing.stream import Cochlea
 from vision.eye import ORIENTS, VIEW_PARTS, cell_dirs, default_eye, view_at
 
 
+def turns(frames):
+    """Начало движения или разворот любой квадратуры на рецепторе.
+    Момент события — первый отсчёт в новом направлении. Плато его не меняет."""
+    previous = direction = 0
+    for frame in frames:
+        z = np.asarray(frame, complex)
+        current = np.stack((z.real, z.imag))
+        step = np.sign(current - previous)
+        moving = step != 0
+        changed = np.any(moving & (step != direction), axis=0)
+        direction = np.where(moving, step, direction)
+        previous = current
+        yield changed
+
+
 def _faces(xyz):
     """Квадрат в проекции. На каждом луче берём крайний узел тела."""
     sites = {tuple(row): i for i, row in enumerate(xyz)}
@@ -131,7 +146,7 @@ class Anatomy:
         def bands():
             for pcm in packets:
                 yield from np.stack(list(self.cochlea.bands(pcm)), axis=1)
-        self.drive('ear', bands(), **timing)
+        self.drive('ear', turns(bands()), **timing)
 
     def see(self, sights, **timing):
-        self.drive('eye', map(self.retina, sights), **timing)
+        self.drive('eye', turns(map(self.retina, sights)), **timing)
