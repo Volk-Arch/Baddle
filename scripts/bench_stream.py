@@ -943,6 +943,90 @@ class Circulation:
         return twice[:len(xyz)]
 
 
+def repeated_contacts(folder):
+    """Один и тот же набор впечатлений. Контроль меняет пары в середине.
+    Счётчики и копии состояния принадлежат только измерителю."""
+    from collections import Counter
+    from copy import copy
+    from itertools import islice
+    from body.anatomy import Anatomy, turns
+    from hearing.cochlea import PICKUP_HZ
+    from memory.crystal import CrystalBody
+    from scripts.render import look
+    from vision.optics import frames
+
+    def sample(stem, name):
+        sr, pcm = wavfile.read(folder / (stem + '.wav'))
+        x = pcm / 32768.
+        n = sr // 50
+        start = np.clip(abs(x).argmax() - n//2, 0, len(x)-n)
+        fr = frames(cv2.imread(str(folder / name)), planes='BGR', fov_deg=10.)
+        gaze = [(0., 0.), (.03, 0.), (0., .03), (-.03, 0.), (0., -.03), (0., 0.)]
+        return sr, x[start:start+n], [look(default_eye(), fr, g) for g in gaze]
+
+    def stream(offset=0):
+        organ = Anatomy(CrystalBody.wavecore(), sr)
+        for _ in range(offset):
+            organ.body._read_layer()
+        return organ, organ.body.links()
+
+    def show(source, sound=None, picture=None, length=64):
+        organ, flow = source
+        if sound is not None:
+            organ.hear([sound], period=PICKUP_HZ/sr)
+        if picture is not None:
+            organ.drive('eye', picture, period=3.)
+        data = list(islice(flow, length))
+        assert not organ.body._sources and not data[-1][3]
+        return data
+
+    def watch(cell, data):
+        count = Counter()
+        for t, sites, _, links in data:
+            cell.scatter(t, sites, links)
+            i, j = cell.contacts
+            count.update(zip(np.minimum(i, j), np.maximum(i, j)))
+        return count
+
+    def fork(cell):
+        other = copy(cell)
+        other.motion, other.last = cell.motion.copy(), cell.last.copy()
+        return other
+
+    def overlap(a, b):
+        # Общая доля двух распределений при разном числе встреч.
+        m, n = sum(a.values()), sum(b.values())
+        return sum(min(a[k]/m, b[k]/n) for k in a.keys() & b.keys())
+
+    for pair in range(0, len(FILES), 2):
+        rates, sounds, scans = zip(*(sample(*f) for f in FILES[pair:pair+2]))
+        sr = rates[0]
+        assert sr == rates[1]
+        sources = [stream(), stream()]
+        organ = sources[0][0]
+        pics = [np.stack(list(turns(map(organ.retina, scan)))) for scan in scans]
+        cells = [Circulation(organ.body) for _ in range(4)]
+        initial = [[], []]
+        for k, flip in enumerate((0, 1, 1, 0)*2, 1):
+            for cue in range(2):
+                scenes = [show(s, sounds[cue], pics[cue ^ m]) for m, s in enumerate(sources)]
+                for w, cell in enumerate(cells):
+                    count = watch(cell, scenes[(w % 2) ^ (flip if w >= 2 else 0)])
+                    if k == 1 and w < 2:
+                        initial[w].append(count)
+            if k in (1, 4, 8):
+                gap = show(stream(128*k), length=128)
+                tests = [show(stream(128*k+128), sound) for sound in sounds]
+                for w, cell in enumerate(cells):
+                    state = fork(cell)
+                    watch(state, gap)
+                    for cue, probe in enumerate(tests):
+                        hits = watch(fork(state), probe)
+                        own = overlap(hits, initial[w % 2][cue])
+                        swapped = overlap(hits, initial[1-w % 2][cue])
+                        yield pair//2, k, w, cue, sum(hits.values()), own, swapped
+
+
 def incidence_check(folder):
     """Один непрерывный поток. Границы известны источнику касаний и измерителю."""
     from itertools import groupby
