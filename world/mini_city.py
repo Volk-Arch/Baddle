@@ -126,15 +126,18 @@ def road_sensory_features(left_rgb: np.ndarray) -> np.ndarray:
     # над горизонтом не путались с тёмным асфальтом!
     low = arr[int(h * 0.68): int(h * 0.94), :, :]
     mid = arr[int(h * 0.56): int(h * 0.68), :, :]
-    feats = []
+    feats, spans = [], []
     for band in (low, mid):
-        for c in np.array_split(band, 5, axis=1):
-            r, g, b = c[..., 0], c[..., 1], c[..., 2]
-            lum = (r + g + b) / 3.0
-            sat = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
-            # Доля пикселей тёмного нейтрального асфальта в этом секторе ∈ [0, 1]!
-            is_asphalt = (lum > 0.16) & (lum < 0.40) & (sat < 0.06)
-            feats.append(float(is_asphalt.mean()))
+        r, g, b = band[..., 0], band[..., 1], band[..., 2]
+        lum = (r + g + b) / 3.0
+        sat = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+        road = (lum > 0.16) & (lum < 0.40) & (sat < 0.06)
+        feats.extend(float(c.mean()) if c.size else 0. for c in np.array_split(road, 5, axis=1))
+        # Одинаковые доли асфальта могут соответствовать сплошной дороге и разрывам.
+        # Нули на краях замыкают каждую полосу отдельно, даже у границы кадра.
+        edges = np.diff(road.astype(np.int8), axis=1, prepend=np.int8(0), append=np.int8(0))
+        widths = np.nonzero(edges < 0)[1] - np.nonzero(edges > 0)[1]
+        spans.append(float(widths.max(initial=0)) / max(1, road.shape[1]))
     f_low, f_mid = feats[:5], feats[5:10]
     # В кадре сектор 0 = лево, сектор 4 = право; в _MiniCity rx=(-sin,cos) => право в кадре = +psi (steer > 0)!
     feats.extend([
@@ -142,8 +145,7 @@ def road_sensory_features(left_rgb: np.ndarray) -> np.ndarray:
         (f_mid[3] + f_mid[4]) - (f_mid[0] + f_mid[1]),
         f_mid[2] - 0.5 * (f_mid[0] + f_mid[4]),
         f_low[2] - 0.5 * (f_low[0] + f_low[4]),
-        float(np.mean(f_mid)),
-        float(np.mean(f_low)),
+        spans[1], spans[0],
     ])
     return np.asarray(feats, dtype=np.float32)
 

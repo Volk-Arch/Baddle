@@ -6,6 +6,46 @@ import numpy as np
 from memory.field import BeliefCore, GRAIN_S, THING, WORD
 
 
+class BodyTests(TestCase):
+    def test_road_width_distinguishes_breaks_at_equal_coverage(self):
+        from world.mini_city import road_sensory_features
+        images = np.zeros((2, 100, 100, 3), np.uint8)
+        images[0, :, 40:50] = 72
+        images[1, :, 40:60:2] = 72
+        solid, stripes = map(road_sensory_features, images)
+        np.testing.assert_array_equal(solid[:14], stripes[:14])
+        np.testing.assert_allclose(solid[14:], .1)
+        np.testing.assert_allclose(stripes[14:], .01)
+
+    def test_credit_is_computed_before_combining_edges(self):
+        from house.laws import Meaning, FATIGUE_KEEP
+
+        def learn(edges, hurt=True):
+            m = Meaning(["край"], innate=[.5, .5])
+            m.lay(edges, 1.)
+            np.testing.assert_array_equal(m.weights(), [.5, .5])
+            if hurt:
+                m.pain(1., 1.)
+            else:
+                m.fade(1., 1., 1.)
+            return m
+
+        # Слева риск был нулевым, справа удар уже полностью ожидался.
+        m = learn([[-1.], [1.]])
+        correction = (1. - FATIGUE_KEEP) / 4
+        np.testing.assert_allclose(m.weights(), [.5 + correction, .5 - correction])
+        np.testing.assert_allclose(learn([[1.], [-1.]] * 2).weights(), m.weights())
+        self.assertGreater(learn([[0.]]).weights()[1], m.weights()[1])
+        self.assertLess(learn([[1.]], False).weights()[1], .5)
+        before = m.weights()
+        m.pain(2., 1.)
+        np.testing.assert_array_equal(m.weights(), before)
+        m.lay([[-1.]], 1.)
+        m.restore(m.to_dict())
+        m.pain(3., 1.)
+        np.testing.assert_array_equal(m.weights(), before)
+
+
 class PresenceTests(TestCase):
     def setUp(self):
         self.bc = BeliefCore(n_units=512, k_bonds=16)
@@ -186,6 +226,21 @@ class PresenceTests(TestCase):
         bc.live_to(.30)
         self.assertAlmostEqual(bc._views[bc._r(key)][0], .30)
         self.assertTrue(bc.now().labile(key))
+
+    def test_two_independent_companions_keep_their_response(self):
+        phases = np.random.default_rng(112).uniform(-np.pi, np.pi, (3, 2048))
+
+        def response(count):
+            bc = BeliefCore(2048, k_bonds=32)
+            for i, z in enumerate(phases[:count+1]):
+                bc.input(WORD, z, 0, GRAIN_S, key=f"слово:{i}")
+            bc.live_to(GRAIN_S)
+            y = bc._bond_read(bc._MA_tot, bc._z(phases[0]))
+            return [float((bc._z(z).conj() @ y).real / bc.n) for z in phases[1:count+1]]
+
+        single, = response(1)
+        self.assertGreater(single, 0)
+        np.testing.assert_allclose(response(2), single, rtol=.15)
 
     def test_two_copies_in_one_grain_are_not_a_repeat(self):
         for batched in (True, False):

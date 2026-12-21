@@ -92,10 +92,19 @@ class SoundStream:
         out = []
         if len(edges) < 2:
             return out
-        env = np.empty((len(edges)-1, len(self.cochlea.hz)))
+        # Координата отсчёта внутри кадра. Квадратура различает атаку и спад
+        # даже при одинаковой экспозиции. Границы пакетов на неё не влияют.
+        width = np.diff(edges)
+        pos = np.arange(edges[-1]) - np.repeat(edges[:-1], width)
+        offset_s = ((pos + .5) / np.repeat(width, width) - .5) * FRAME_S
+        moment = np.sin(self.core._lat.omega * offset_s)
+        env = np.empty((len(width), len(self.cochlea.hz)))
+        turn = np.empty_like(env)
         coherence = np.empty_like(env)
         for i, y in enumerate(self.cochlea.bands(x[:edges[-1]])):
-            env[:, i] = np.add.reduceat(np.abs(y), edges[:-1]) / np.diff(edges)
+            amplitude = np.abs(y)
+            env[:, i] = np.add.reduceat(amplitude, edges[:-1]) / width
+            turn[:, i] = np.add.reduceat(amplitude * moment, edges[:-1]) / width
             # Насколько волна согласна со своей копией зерно назад при любом общем сдвиге фазы.
             delayed = np.concatenate((self.lag[i], y))
             self.lag[i] = delayed[len(y):]
@@ -103,10 +112,10 @@ class SoundStream:
             cross = np.add.reduceat(y * past.conj(), edges[:-1])
             power = np.add.reduceat(np.abs(y)**2 + np.abs(past)**2, edges[:-1])
             coherence[:, i] = cancellation_gain(2*np.abs(cross), power)
-        # Одна согласованность возбуждает те же моды на любой высоте. Усредняем по полосам,
-        # чтобы один устойчивый тон не складывался на всех каналах с полной амплитудой.
-        modes = (env[:, :, None] * np.cos(coherence[:, :, None] * self.modes)).mean(1)
-        modes *= np.sqrt(2 / self.core.n)
+        # Согласованность общая для всех высот. В квадратуре каждая полоса
+        # возвращает собственное движение огибающей до сложения на кристалле.
+        shared = (env[:, :, None] * np.cos(coherence[:, :, None] * self.modes)).mean(1)
+        modes = (shared + 1j * turn) * np.sqrt(2 / self.core.n)
         root = np.sqrt(env)
         delta = np.diff(root, axis=0, prepend=self.previous[None])
         self.previous = root[-1].copy()

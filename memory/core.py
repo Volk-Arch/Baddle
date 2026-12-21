@@ -1022,11 +1022,10 @@ class Core:
         rows = weights.nonzero().flatten()
         if rows.numel() == 0 or not len(cues):
             return np.ones(len(cues))
-        # В шаблоне снимаем общий фон всех доступных образов, включая сейчас молчащие.
-        pop = self.live[:self._m] & (self.area[:self._m] == area)
-        ax = self.Z[:self._m][pop].mean(0) if int(pop.sum()) > 1 else self._axes()[rows[0]]
-        T = (weights[rows].to(self.Z.dtype)[:, None] * (self.Z[rows] - ax)).sum(0)
-        C = torch.exp(1j * torch.as_tensor(cues, device=self.Z.device).double()).to(self.Z.dtype) - ax
+        # Тот же фон области и уровня, что и при возбуждении сборок.
+        background = self._axes()[rows]
+        T = weights[rows].to(self.Z.dtype) @ (self.Z[rows] - background)
+        C = torch.exp(1j * torch.as_tensor(cues, device=self.Z.device).double()).to(self.Z.dtype)
         g = (C.conj() @ T).real / (torch.linalg.vector_norm(C, dim=1) * torch.linalg.vector_norm(T)).clamp_min(1e-12)
         s = 1.0 - torch.prod(1.0 - weights[rows].clamp(0.0, 1.0))
         return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
@@ -1325,12 +1324,19 @@ class Core:
         forecast = prediction * (released.sqrt() / total.norm().clamp_min(1e-12))
         # Все встречные токи зерна видят одну подвижность быстрого слоя.
         delta = None
+        power = sum(w*w for _, w in waves)
         for (z, a), y, u in zip(waves, prior, sources):
             rest = strength - a
             if not external or rest <= 0:
                 continue
             step = -np.expm1(-GRAIN_S * a * rest / (strength * TAU_S))
-            error = (total - a * z) / rest - y
+            # Независимые входы складывают мощности. Совпавшие волны дают
+            # не более одного полного образа, противофаза остаётся погашенной.
+            other = total - a * z
+            scale = rest
+            if len(waves) > 2:
+                scale = (other.norm() * self.x_min).clamp_min(np.sqrt(max(1e-24, power - a*a)))
+            error = other / scale - y
             current = timewaves.bond_current(u, error * step, self._lat.nbr)
             delta = current if delta is None else delta + current
         if delta is not None:

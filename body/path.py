@@ -10,7 +10,7 @@
 не тормозят); куда идти, решает фиксация взгляда, тело поворачивается за головой (цепь звеньев — `body.acts`); ни веера дуг,
 ни аргмакса, ни минимума, ни защёлки курса.
 ИСХОД СВОЕГО АКТА учит смысл края обоими знаками, без учителя (Gandhi, Pinto & Gupta 2017; Kahn и др. 2018, 2021): края на
-дуге, по которой тело идёт, ложатся в СЛЕД ПРИГОДНОСТИ (`Eligible`), боль снизу — третий фактор; показ не учит — учитель
+дуге, по которой тело идёт, ложатся в СЛЕД ПРИГОДНОСТИ (`Meaning`), боль снизу — третий фактор; показ не учит — учитель
 прячет боль своего акта. Путь — показание `reading`: его читают звенья и взгляд. Тело живёт мир лишь с отолитами (`lives`):
 без них нет ни седока, ни пути. Входы — позой и часами тела, законом источника (кузов, оптика), головой (`face`), дугой, по
 которой тело идёт (`Acts.arc`); рядом ничьих органов путь не трогает.
@@ -137,46 +137,6 @@ def reader(grid, step, q, mu) -> tuple:
     return row, out["lines"].float()
 
 
-class Eligible:
-    """СЛЕД ПРИГОДНОСТИ того, что прочитано, пока шёл мой акт: копится чтениями (вес — мигов в меру темпа акта), тает законом
-    картины (`FATIGUE_KEEP` за миг); каждая его доля кончается раз — болью (третий фактор: Izhikevich 2007; Frey & Morris
-    1997) или истаяв на своём ходу без боли («прошёл»; истаявшее стоя забыто, не прожито); смысл (`Meaning`) учится средним
-    чтением следа, полный след (`1 / (1 − FATIGUE_KEEP)` мигов) — одно событие."""
-
-    __slots__ = ("x", "m")
-
-    def __init__(self, n: int):
-        self.x = np.zeros(int(n))
-        self.m = 0.0
-
-    def lay(self, X, w: float) -> None:
-        """Чтения `X` (строки) — в след весом `w`."""
-        X = np.atleast_2d(np.asarray(X, dtype=float))
-        if X.size and w > 0.0:
-            self.x += float(w) * X.mean(axis=0)
-            self.m += float(w)
-
-    def fade(self, meaning, at: float, moments: float, going: float, share: float = 1.0) -> None:
-        """Тает за `moments` мигов к часу тела `at`: истаявшее в меру своего хода `going` (0…1) — «прошёл», в доле исхода
-        `share`."""
-        out = 1.0 - FATIGUE_KEEP ** float(moments)
-        lesson = out * self.m * (1.0 - FATIGUE_KEEP) * float(going) * float(share)
-        if lesson > 0.0:
-            meaning.learn([self.x / self.m], False, at, lesson)
-        self.x *= 1.0 - out
-        self.m *= 1.0 - out
-
-    def pain(self, meaning, at: float, share: float) -> None:
-        """Боль в час тела `at` — всё, что в следе, учит «больно» в доле, которой не объяснило другое (`share`)."""
-        if self.m > 0.0:
-            meaning.learn([self.x / self.m], True, at, self.m * (1.0 - FATIGUE_KEEP) * float(share))
-        self.clear()
-
-    def clear(self) -> None:
-        self.x[:] = 0.0
-        self.m = 0.0
-
-
 class Cone:
     """Пространство тела в одометрии и всё, что о нём прожито: `stand` — (X · Y · ниже глаза · когда видели), `edges` — края
     последнего взгляда (X · Y · чтения); `reading` — путь, как его читают звенья и взгляд: {loom, flow, open, way, rays,
@@ -191,7 +151,6 @@ class Cone:
         self._far = np.zeros(dist_cells().size)   # карта дали линий (`horizon`)
         self._witness = None             # точность хода и глаз ⊕ узор пары
         self._meaning = Meaning(READINGS)  # чем край грозит — прожито исходом акта
-        self._trace = Eligible(len(READINGS))      # края на моей дуге — ждут исхода
         self._back = False               # голова назад (`face`): глаза у зада кузова
         self._ahead = 0.0                # куда идёт тело в системе головы, рад (`Head.feel`)
         self._seen = None                # что прочёл последний взгляд: {loom, flow}; None — не читал
@@ -267,11 +226,11 @@ class Cone:
         with self._lock:
             eyes, t = self._eyes(odo, law), float(odo[3]) + float(dt)       # исход — на конце такта
             if not hands(law) or (hurt and not below):
-                self._trace.clear()                         # в чужих руках исход не мой; удар о тело краю не урок
+                self._meaning.clear_trace()                         # в чужих руках исход не мой; удар о тело краю не урок
             elif hurt:
-                self._trace.pain(self._meaning, t, 1.0 - self._under(eyes, float(odo[3]), law))
+                self._meaning.pain(t, 1.0 - self._under(eyes, float(odo[3]), law))
             else:
-                self._trace.fade(self._meaning, t, float(dt) / float(MOMENT_S), going)
+                self._meaning.fade(t, float(dt) / float(MOMENT_S), going)
             if hurt and not below:
                 self._touch(eyes, float(odo[3]), law)       # упёрлось — там стоит
 
@@ -444,7 +403,7 @@ class Cone:
                 f, s = self._to_travel(self.edges[:, 0], self.edges[:, 1], eyes)
                 L, band = on_arc(f, s, arc, body_half(law))
                 on = band[:, 0] & (L[:, 0] < hor)
-                self._trace.lay(self.edges[on, 2:], float(going) * self._look_s / float(MOMENT_S))
+                self._meaning.lay(self.edges[on, 2:], float(going) * self._look_s / float(MOMENT_S))
             self.reading = out
 
     def _carry(self, foe, saw, eyes, t: float) -> tuple:

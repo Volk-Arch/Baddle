@@ -19,7 +19,7 @@ from collections import deque
 import numpy as np
 from scipy.linalg import block_diag
 
-from body.path import NEAR_POINT, Eligible
+from body.path import NEAR_POINT
 from body.self_motion import HEAD_REACH, SHARE, gear, hands, lives
 from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, Meaning, forget
 from vision.eye import EYE_REST_DEG, view_at
@@ -188,7 +188,6 @@ class Acts:
         #   лага тела: что дойдёт за лаг — наполовину страшно (Schiff 1962; Lee 1976); тихий ход его не стирает; приметы своего
         #   хода ждут исхода следом пригодности
         self._danger = Meaning(CUES, innate=DANGER_INNATE)
-        self._omens = Eligible(len(CUES))
 
     # ── переживает сон: процедурная память, как мышцы ──
     def to_dict(self, clock: float) -> dict:
@@ -436,22 +435,22 @@ class Acts:
         прячет боль своего акта); стою — не приезжаю; пары звеньев — своей тягой, обоими ходами (ход со знаком — передача
         ответа). `hurt` — удар этого такта; `reading` — показание пути; `pace` — ход, 1/с; `law` — с отолитами; `clock` — часы
         тела до каналов этого такта (`Body.odometry`). Страх — условный ответ: мембрана LGMD держит набегание самый долгий лаг,
-        приметы своего хода копятся следом пригодности (`Eligible`); удар — всё, что в следе, «больно»; истаявшее на ходу —
+        приметы своего хода копятся следом пригодности (`Meaning`); удар — всё, что в следе, «больно»; истаявшее на ходу —
         «не больно» в той доле, которую не объяснил свой тормоз. → темп своего акта, 0…1 — исходу пути (`Cone.outcome`)."""
         self._gear, self._pace = gear(law), float(pace)
         self._dt, t = float(dt), float(clock) + float(dt)
         loom, flow = self._of(reading, "loom"), self._of(reading, "flow")
         self._lgmd += ((0.0 if loom is None else loom) - self._lgmd) * (1.0 - math.exp(-self._dt / float(LAGS[-1])))
         if not hands(law):
-            self._omens.clear()
+            self._danger.clear_trace()
             return 0.0                             # пары, приметы и неприезд — только своей тягой (Held & Hein 1963)
         going = self._tempo(pace, self._gear)
         if hurt:
-            self._omens.pain(self._danger, t, 1.0)
+            self._danger.pain(t, 1.0)
         else:
             moments = self._dt / float(MOMENT_S)
-            self._omens.lay([(_cue(self._lgmd), _cue(flow))], going * moments)
-            self._omens.fade(self._danger, t, moments, going, 1.0 - max(0.0, -self.pedal))
+            self._danger.lay([(_cue(self._lgmd), _cue(flow))], going * moments)
+            self._danger.fade(t, moments, going, 1.0 - max(0.0, -self.pedal))
         self._not_arriving(min(1.0, abs(float(pace)) / STILL), self._dt)
         if "steer" in law:
             self._muscles["yaw_rate"].feel(float(law["steer"]) * float(pace), float(law["yaw_rate"]), t, hurt)

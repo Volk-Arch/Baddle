@@ -62,7 +62,11 @@ class SpeechTests(TestCase):
                 bc = restored.belief_core
                 key, = laid["episodes"]
                 y = bc._bond_read(bc._MK_tot, bc._row_phase(bc._r(key)))
-                self.assertAlmostEqual(float((bc._z(view).conj() @ y).real / bc.n), expected, delta=.08)
+                heard = (bc._z(view).conj() @ y) / bc.n
+                self.assertAlmostEqual(float(heard.real), expected, delta=.08)
+                # Та же половина экспозиции в начале и в конце фразы.
+                turn = expected * ((start + end) / 4 - 3)
+                self.assertAlmostEqual(float(heard.imag), turn, delta=.08)
                 line, = recalled(restored, [], selected=[key])
                 self.assertEqual(line.splitlines()[0], "  • вспомнилось — город стоял на реке")
                 self.assertEqual("Одновременно воспринималось" in line, expected > 0)

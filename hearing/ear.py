@@ -89,17 +89,21 @@ class Ear:
 
     # ── звук → код ──
     @staticmethod
-    def _sounding(wav) -> np.ndarray:
-        """ЗВУЧИТ — один закон: громкость кадра улитки (`FRAME_S`; средняя по полосам огибающая) против уровня, к которому ухо
-        приспособилось (самый громкий кадр голоса), сжата коленом (`KNEE`); слово — от первого звучащего кадра до последнего:
-        тихая смычка внутри — часть слова и сама признак (Lisker 1957). Звука нет — пусто. → (кадров слова, каналы) сжатой
-        огибающей."""
+    def _activity(wav, floor=0.):
+        """Слышимость до сжатия. Узкая полоса не обязана поднять остальные."""
         env = envelope_frames(wav)
-        L = float(env.mean(axis=1).max()) if env.size else 0.0
-        if not L > 0.0:
-            return env[:0]
-        E = np.log1p(env / (KNEE * L))
-        on = np.flatnonzero(E.mean(axis=1) > np.log(2.0))
+        level = np.linalg.norm(env, axis=1)
+        peak = level.max(initial=0.)
+        if peak <= floor:
+            return env, np.zeros(len(env), dtype=bool)
+        knee = KNEE * peak
+        return np.log1p(env / knee), level > knee
+
+    @staticmethod
+    def _sounding(wav) -> np.ndarray:
+        """От первого звучащего кадра до последнего, включая смычки внутри слова."""
+        E, active = Ear._activity(wav)
+        on = np.flatnonzero(active)
         return E[on[0]:on[-1] + 1] if on.size else E[:0]
 
     @staticmethod
@@ -184,12 +188,7 @@ class Ear:
             n_out = max(1, int(round(x.size * (SR / float(sr)))))
             idx = np.linspace(0.0, x.size - 1.0, n_out, dtype=np.float32)
             x = np.interp(idx, np.arange(x.size, dtype=np.float32), x).astype(np.float32)
-        env = envelope_frames(x)
-        L = float(env.mean(axis=1).max()) if env.size else 0.0
-        if not L > 1e-6:
-            return []
-        E = np.log1p(env / (KNEE * L))
-        active = E.mean(axis=1) > np.log(2.0)
+        E, active = self._activity(x, floor=1e-6)
         hop_samples = max(1, int(round(SR * FRAME_S)))
         min_seg = max(3, int(round(2.0 * GRAIN_S / FRAME_S)))      # событие ≥ 60 мс (2 зерна уха)
         gap_merge = max(2, int(round(0.09 / FRAME_S)))             # смычка внутри слова ≤ 90 мс не рвёт слово

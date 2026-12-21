@@ -138,13 +138,14 @@ class Meaning:
     названы — «не знаю», ½ на свободном члене) — закон, не прожитое: связка несёт лишь отклонение от них. Один закон смысла
     края и страха набегания."""
 
-    __slots__ = ("names", "_w0", "_w", "_at")
+    __slots__ = ("names", "_w0", "_w", "_at", "_trace")
 
     def __init__(self, names, innate=None) -> None:
         self.names = tuple(names)
         n = len(self.names) + 1
         self._w0 = np.r_[HALF_SATURATED, np.zeros(n - 1)] if innate is None else np.asarray(innate, dtype=float)
         self._w = self._w0.copy()
+        self._trace = np.zeros((2, n))
         self._at = None                                                     # часы тела последнего урока
 
     def weights(self) -> np.ndarray:
@@ -156,19 +157,36 @@ class Meaning:
         X = np.atleast_2d(np.asarray(X, dtype=float))
         return np.clip(np.c_[np.ones(len(X)), X] @ self._w, 0.0, 1.0)
 
-    def learn(self, X, hurt: bool, at: float, share: float) -> None:
-        """Исход (боль 1, прошло 0) в час тела `at` — одно событие на чтения `X` поровну; `share` — доля исхода, не
-        объяснённая другим. Прежде урока прожитое забывается (`forget`)."""
-        X = np.asarray(X, dtype=float)
-        if X.size == 0:
+    def lay(self, X, w: float) -> None:
+        """Ошибка каждого края в момент встречи. Оба возможных исхода ждут подкрепления."""
+        X = np.atleast_2d(np.asarray(X, dtype=float))
+        if not X.size or w <= 0:
             return
-        X = np.atleast_2d(X)
+        R = np.c_[np.ones(len(X)), X]
+        p = np.clip(R @ self._w, 0., 1.)
+        errors = np.stack((-p**2, (1. - p)**2))
+        # Удвоение плотности выборки не удваивает силу одного события.
+        self._trace += (w / len(X)) * ((errors / np.einsum("ij,ij->i", R, R)) @ R)
+
+    def _outcome(self, hurt: bool, at: float, share: float) -> None:
+        if share <= 0 or not self._trace.any():
+            return
         keep = forget(self._at, at)
         self._at = float(at)
         self._w = self._w0 + keep * (self._w - self._w0)
-        R = np.c_[np.ones(len(X)), X]
-        d = (1.0 if hurt else 0.0) - self.of(X)                             # ошибка — против ожидания до события
-        self._w = self._w + (float(share) / len(X)) * ((np.abs(d) * d / np.einsum("ij,ij->i", R, R)) @ R)
+        self._w += (1. - FATIGUE_KEEP) * share * self._trace[int(hurt)]
+
+    def fade(self, at: float, moments: float, going: float, share: float = 1.) -> None:
+        keep = FATIGUE_KEEP ** moments
+        self._outcome(False, at, (1. - keep) * going * share)
+        self._trace *= keep
+
+    def pain(self, at: float, share: float) -> None:
+        self._outcome(True, at, share)
+        self.clear_trace()
+
+    def clear_trace(self) -> None:
+        self._trace.fill(0.)
 
     def to_dict(self) -> dict:
         return {"readings": list(self.names), "lived": (self._w - self._w0).tolist()}
@@ -177,4 +195,5 @@ class Meaning:
         if list(d["readings"]) != list(self.names):
             raise ValueError(f"смысл прожит другими чтениями: {d['readings']} против {list(self.names)}")
         self._w = self._w0 + np.asarray(d["lived"], dtype=float)
+        self.clear_trace()
         self._at = None

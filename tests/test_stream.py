@@ -368,6 +368,38 @@ class StreamTests(TestCase):
         torch.testing.assert_close(steady[0], broken[0])
         self.assertGreater(float((steady[1]-broken[1]).norm()), 0.)
 
+    def test_opposite_envelope_slopes_survive_equal_frame_exposure(self):
+        from unittest.mock import patch
+        torch, _ = torch_device()
+        ramp = np.tile(np.linspace(.25, 1., 160), 3).astype(complex)
+
+        def listen(samples):
+            ear = SoundStream(self.bc, 16000)
+            with patch("hearing.stream.sosfilt", side_effect=lambda f, x, zi: (samples, zi)):
+                wave, level = ear.feed(np.zeros(samples.size))[0]
+            return wave, level
+
+        up, a = listen(ramp)
+        down, b = listen(ramp[::-1])
+        flat, c = listen(np.full_like(ramp, .625))
+        self.assertAlmostEqual(a, b)
+        self.assertAlmostEqual(a, c)
+        self.assertGreater(float((up-down).norm()), 0.)
+        torch.testing.assert_close(up+down, 2*flat)
+
+    def test_narrow_sound_crosses_the_same_knee_in_both_ear_paths(self):
+        from hearing.ear import Ear
+        from hearing.cochlea import SR
+        quiet = np.zeros(round(.55*SR))
+        t = np.arange(round(.24*SR))/SR
+        tone = np.sin(2*np.pi*510*t)*np.hanning(len(t))
+        ear = Ear()
+        for gain, count in ((.01, 1), (.1, 2)):
+            x = np.r_[quiet, tone, quiet, gain*tone, quiet]
+            self.assertEqual(len(ear.hear_audio_events(x, SR)), count)
+        self.assertFalse(ear.hear_audio_events(quiet, SR))
+        np.testing.assert_allclose(ear._sounding(tone), ear._sounding(.1*tone), atol=1e-10)
+
     def test_recording_boundaries_are_independent_of_packets(self):
         torch, _ = torch_device()
         sr = 22050

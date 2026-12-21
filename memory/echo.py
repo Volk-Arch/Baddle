@@ -33,6 +33,23 @@ def onset(bc, stream, row, floor=1, start=None):
     bc._echoes[key] = start, height + 1, bc._advance * wave + bc.Z[row], cue
 
 
+def _scene_step(trace, wave, span):
+    """Сумма и ориентированная разность по всем парам зёрен, включая паузы."""
+    if trace is None and wave is None:
+        return None
+    total, turn = trace if trace is not None else (0, 0)
+    x = wave if wave is not None else 0
+    return total + x, turn + (span * x - total)
+
+
+def _scene_wave(trace, span):
+    if trace is None:
+        return None
+    total, turn = trace
+    # В фазе остаётся доля экспозиции, в квадратуре — сдвиг к концу фразы.
+    return (total + 1j * (turn / span)) / span
+
+
 def observe(bc, on, body, free):
     """Два встречных тока за одно зерно фразы. Внешний вход и достроенное полем."""
     from memory.core import _AREAS, PLACE, THING, WORD
@@ -62,13 +79,12 @@ def observe(bc, on, body, free):
             z = bc.Z[rows] - bc._axes()[rows]
             w = torch.minimum(bc.x[rows], bc._projection(bc._forecast, z))
             inside.append(w.to(z.dtype) @ z)
+    heard = sum(senses) if senses else None
+    thought = sum(inside) if inside else None
     for stream in streams:
         span, outer, inner = bc._scene.get(stream, (0, None, None))
-        if senses:
-            outer = sum(senses) + (0 if outer is None else outer)
-        if inside:
-            inner = sum(inside) + (0 if inner is None else inner)
-        bc._scene[stream] = span + 1, outer, inner
+        bc._scene[stream] = (span + 1, _scene_step(outer, heard, span),
+                             _scene_step(inner, thought, span))
 
 
 def close(bc, stream, floor):
@@ -81,9 +97,10 @@ def close(bc, stream, floor):
     field = wave * bc._advance.conj() ** (height - 1)
     phase = field.angle()
     span, outer, inner = scene or (0, None, None)
+    outer, inner = _scene_wave(outer, span), _scene_wave(inner, span)
     if outer is not None or inner is not None:
         # Встречные токи сдвигают фазу целого относительно золотых часов. В MC остаётся исходная речь.
-        context = ((0 if outer is None else outer) - (0 if inner is None else inner)) / span
+        context = (0 if outer is None else outer) - (0 if inner is None else inner)
         shift = (context * bc._advance.conj()).imag / (1 + context.norm() * bc.x_min)
         phase = phase + shift.atan()
     phase = phase.cpu().numpy()
@@ -92,10 +109,10 @@ def close(bc, stream, floor):
     if outer is not None or inner is not None:
         address = bc._row_phase(row)
         if outer is not None:
-            bc._bond_write_both(bc.MK[0], bc._MK_tot, address, outer / span)
+            bc._bond_write_both(bc.MK[0], bc._MK_tot, address, outer)
         if inner is not None:
             # Та же связь, записанная навстречу адресу. Читается сопряжённым ходом.
-            delta = address[:, None] * (inner / span)[bc._lat.nbr].conj()
+            delta = address[:, None] * inner[bc._lat.nbr].conj()
             bc._deposit(bc.MK[0], bc._MK_tot, delta)
         bc._mk_active = True
     if row not in bc._spectral:
