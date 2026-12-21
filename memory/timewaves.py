@@ -4,6 +4,11 @@ from __future__ import annotations
 import numpy as np
 
 
+def bond_current(source, target, neighbors):
+    """Комплексный ток j → i на каждом ребре. Обе волны уже в базисе записи."""
+    return source[neighbors].conj() * target[:, None]
+
+
 def phase(omega, dt=1.0):
     """U(a+b) = U(a) U(b). Отрицательный ход даёт сопряжённую фазу."""
     return np.exp(1j * omega * dt)

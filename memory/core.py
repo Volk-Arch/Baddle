@@ -46,7 +46,7 @@ class Core:
     # ── Примитивы волновой памяти на связях 10D кристалла (0 матриц M×M!) ──
     def _bond_write(self, bonds, src_wave, dst_wave):
         u = self._lat.hop(src_wave)
-        current = u[self._lat.nbr].conj() * dst_wave[:, None]
+        current = timewaves.bond_current(u, dst_wave, self._lat.nbr)
         return current if bonds is None else bonds.add_(current)
 
     @staticmethod
@@ -1256,7 +1256,7 @@ class Core:
         if self._front is None:
             return _KEEP * wave
         _, _, u, level = self._front
-        return _KEEP * wave + self._reflection(u.conj(), level, (1 - _KEEP) * wave.abs())
+        return _KEEP * wave + self._reflection(u, level, (1 - _KEEP) * wave.abs())
 
     def _reflection(self, source, level, amplitude):
         """Отклик прежнего порядка без записи следующего фронта."""
@@ -1276,12 +1276,13 @@ class Core:
         fresh = raw if prev is None else raw - _KEEP * prev[0]
         now = fresh.sgn() * sum(a for _, a, _ in self._incident)
         z = (now + sum(a * x for x, a in waves[len(self._incident):])).sgn()
-        u = self._lat.hop(z).conj()
+        u = self._lat.hop(z)
         a = sum(w*w for _, w in waves) / strength
         self._front = raw, z, u, a
         if prev is not None:
             _, old, v, b = prev
-            turn = v[self._lat.nbr] * z[:, None] - u[self._lat.nbr] * old[:, None]
+            nbr = self._lat.nbr
+            turn = timewaves.bond_current(v, z, nbr) - timewaves.bond_current(u, old, nbr)
             self._deposit(self.ME[0], self._ME_tot, turn * (a * b * GRAIN_S / TAU_S))
 
     def _together(self, on, body):
@@ -1330,7 +1331,7 @@ class Core:
                 continue
             step = -np.expm1(-GRAIN_S * a * rest / (strength * TAU_S))
             error = (total - a * z) / rest - y
-            current = u[self._lat.nbr].conj() * (error * step)[:, None]
+            current = timewaves.bond_current(u, error * step, self._lat.nbr)
             delta = current if delta is None else delta + current
         if delta is not None:
             self._deposit(self.MA[0], self._MA_tot, delta)

@@ -21,7 +21,7 @@ from scipy import sparse
 from scipy.spatial import cKDTree, distance
 from scipy.special import jv
 
-from memory.timewaves import phase
+from memory.timewaves import bond_current, phase
 
 TAU = (1.0 + 5.0 ** 0.5) / 2.0               # золотое сечение
 _TAU_ = -1.0 / TAU                           # сопряжение Галуа τ′ = −1/τ
@@ -579,7 +579,7 @@ class Resonator:
 
     def record(self, old, h):
         j = self.lat.neighbors
-        turn = (h[:, None] * old[j].conj() - old[:, None] * h[j].conj()).real
+        turn = (bond_current(old, h, j) - bond_current(h, old, j)).real
         self.area.add_(turn.masked_fill(self.lat.weights == 0, 0), alpha=1 / self.unit**2)
 
     def step(self, drive=None, *, ports=slice(None), write=True):
