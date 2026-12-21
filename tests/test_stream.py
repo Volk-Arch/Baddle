@@ -276,72 +276,14 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
-    def test_one_impulse_reaches_every_line_and_presence_stays_saturated(self):
-        from itertools import islice
-        from body.anatomy import Anatomy
-        from memory.crystal import CrystalBody
-        b = CrystalBody.wavecore()
-        ear = Anatomy(b).inputs['ear'][0]
-        reached = np.zeros(len(b.xyz), bool)
-        arrivals = np.zeros(len(b.xyz))
-        first_full = None
-        for step, (_, sites, x, y) in enumerate(islice(b.propagate([(0., ear)]), 60), 1):
-            present = y[:, 0] > 0
-            # Собственная ветвь всегда достигает следующего события своей линии.
-            self.assertTrue(np.all(present[reached[sites]]))
-            reached[sites] |= present
-            if first_full is None:
-                arrivals[sites] += (y - x)[:, 0]
-            if first_full is None and reached.all():
-                first_full = step
-        self.assertEqual(first_full, 29)
-        # К первому полному охвату большая часть приходов ещё на грани уха.
-        face = b.xyz[:, 0] == b.xyz[ear, 0]
-        self.assertGreater(arrivals[face].sum(), arrivals[~face].sum())
-        self.assertAlmostEqual(arrivals[b.xyz[:, 0] > 0].sum()/arrivals.sum(), 0.01008915)
-
-    def test_change_control_already_oscillates_on_one_isolated_line(self):
+    def test_single_impulse_has_no_automatic_retransmission(self):
         from itertools import islice
         from memory.crystal import CrystalBody
-        from scripts.bench_stream import change_response
         b = CrystalBody(.1, 1.1)
         self.assertEqual(len(b.xyz), 1)
-        pulse = [(0., 0)]
-        history = change_response(b, [[], pulse, pulse*2])
-        events = np.vstack([sent for _, _, sent in islice(history, 15)])
-        self.assertFalse(events[:, 0].any())
-        np.testing.assert_equal(events[:, 1], [True, False, True]*5)
-        np.testing.assert_equal(events[:, 1], events[:, 2])
-
-    def test_change_control_matches_independent_first_arrivals(self):
-        from itertools import islice
-        from memory.crystal import CrystalBody
-        from scripts.bench_stream import change_response
-        b = CrystalBody(1., 1.1, inner=1.)
-        layers = list(islice(b._layers(), 30))
-        mid = b.contact(0, 0, 0)
-        left = b.contact(-1, 0, 0)
-        pulse = (0., mid)
-        late = next((t, left) for t, sites in layers if t > 4 and left in sites)
-        trials = [[pulse], [late], [pulse, late]]
-        response = list(islice(change_response(b, trials), len(layers)))
-        for col, history in enumerate(trials):
-            arrivals = set(history)
-            last = set()
-            for k, (t, ids, sent) in enumerate(response):
-                now = {i for i in ids if (t, i) in arrivals}
-                changed = now ^ last.intersection(ids)
-                self.assertEqual(set(ids[sent[:, col]]), changed)
-                last.difference_update(ids)
-                last.update(now)
-                for i in changed:
-                    # На коротких осях этого тела сосед — следующая точка через единицу.
-                    for j in np.flatnonzero(np.linalg.norm(b.places-b.places[i], axis=1) <= 1):
-                        d = np.linalg.norm(b.xyz[i]-b.xyz[j])
-                        for s, sites in layers[k+1:]:
-                            if s-t > d and j in sites:
-                                arrivals.add((s, j))
-                                break
+        # На цепи есть единственная прямая связь к следующему событию.
+        response = b.propagate([(0., 0)]*2)
+        np.testing.assert_equal([y.item() for _, _, _, y in islice(response, 12)], [1, 1] + [0]*10)
 
     def test_wavecore_is_a_window_of_the_stream_including_shadow(self):
         from memory.crystal import CrystalBody, crystal, cut, N_UNITS
@@ -362,36 +304,24 @@ class OrderTests(TestCase):
         self.assertFalse(body.places[contacts, 3:].any())
         self.assertEqual(len(body.central), 565)
 
-    def test_transport_matches_explicit_first_successors_on_each_axis(self):
+    def test_stream_matches_empty_intervals_in_the_full_order(self):
         from itertools import islice
         from memory.crystal import CrystalBody
-        b = CrystalBody(1., 1.1, inner=1.)
-        source = b.contact(0, 0, 0)
-        layers = list(islice(b._layers(), 18))
-        # Независимо строим исходящие ветви каждого события, включая свою линию.
-        points = [(t, j) for t, sites in layers for j in sites]
-        y = np.zeros(len(points))
-        y[points.index((0., source))] = 1.
-        for k, (t, i) in enumerate(points):
-            delta = b.places - b.places[i]
-            neighbours = [i]
-            for axis in range(delta.shape[1]):
-                col = delta[:, axis]
-                for sign in (-1, 1):
-                    ids = np.flatnonzero((sign*col > 0) & (np.count_nonzero(delta, axis=1) == 1))
-                    if len(ids):
-                        neighbours.append(ids[np.argmin(abs(col[ids]))])
-            for j in neighbours:
-                d = np.linalg.norm(b.xyz[j] - b.xyz[i])
-                for m, (s, dest) in enumerate(points):
-                    if dest == j and s-t > d:
-                        y[m] += y[k]/len(neighbours)
-                        break
-        for inputs in (None, [source]):
-            actual = list(islice(b.propagate([(0., source)], inputs=inputs), len(layers)))
-            np.testing.assert_allclose(np.concatenate([v[:, 0] for _, _, _, v in actual]), y)
+        for inner in (0., 1.):
+            b = CrystalBody(1., 1.1, inner=inner)
+            layers = list(islice(b._layers(), 18))
+            events = [(t, j) for t, sites in layers for j in sites]
+            t, sites = map(np.array, zip(*events))
+            xyz = b.xyz[sites]
+            # Независимый перебор, включая молчащие события и тонкие копии.
+            before = t[None, :] - t[:, None] > np.linalg.norm(xyz[:, None] - xyz, axis=2)
+            direct = before & ~(before @ before)
+            source = [0, len(layers[0][1])-1, len(events)//2]
+            response = b.propagate([events[k] for k in source])
+            actual = np.vstack([y-x for _, _, x, y in islice(response, len(layers))])
+            np.testing.assert_equal(actual[:, 0], direct[source].sum(0))
 
-    def test_internal_symmetry_preserves_paths_and_breaks_at_a_driven_copy(self):
+    def test_coincident_sources_are_distinct_and_have_identical_successors(self):
         from itertools import islice
         from memory.crystal import CrystalBody
         b = CrystalBody.wavecore(256)
@@ -400,15 +330,18 @@ class OrderTests(TestCase):
         first = [(0., c), (0., other)]
         scalar = b.propagate(first)
         split = b.propagate(first, inputs=[c, other])
-        internal = False
+        arrived = False
         for (t, i, _, y), (s, j, _, z) in islice(zip(scalar, split), 30):
             self.assertEqual(t, s)
             np.testing.assert_array_equal(i, j)
             np.testing.assert_allclose(y[:, 0], z.sum(1), atol=1e-14)
             if t == 0:
                 np.testing.assert_array_equal(z[i == other], [[0, 1]])
-            internal |= bool(z[i == other, 0].any())
-        self.assertTrue(internal)
+                np.testing.assert_array_equal(z[i == c], [[1, 0]])
+            else:
+                np.testing.assert_array_equal(z[:, 0], z[:, 1])
+                arrived |= bool(z.any())
+        self.assertTrue(arrived)
 
     def test_output_sums_only_coincident_lines_without_merging_internal_paths(self):
         from itertools import islice
@@ -441,7 +374,8 @@ class OrderTests(TestCase):
         from scripts.bench_stream import path_response
         body = CrystalBody.wavecore()
         a = Anatomy(body)
-        ear, eye = a.inputs['ear'][0], a.inputs['eye'][len(a.inputs['eye'])//2]
+        ear, eyes = a.inputs['ear'][0], a.inputs['eye']
+        eye = eyes[np.argmin(np.linalg.norm(body.xyz[eyes]-body.xyz[ear], axis=1))]
         times = [t for t, i in islice(body._layers(), 32) if ear in i and eye in i]
 
         def read(first, second, gap):
@@ -455,10 +389,13 @@ class OrderTests(TestCase):
         overlap, turn = read(ear, eye, times[1])
         self.assertGreater(overlap, 0.)
         self.assertEqual(turn, 0.)
-        overlap, turn = read(ear, eye, times[16])
+        gap = next(t for t in times if t > np.linalg.norm(body.xyz[ear]-body.xyz[eye]))
+        overlap, turn = read(ear, eye, gap)
         self.assertGreater(overlap, 0.)
         self.assertLess(turn, 0.)
-        np.testing.assert_allclose(read(eye, ear, times[16]), [overlap, -turn])
+        np.testing.assert_allclose(read(eye, ear, gap), [overlap, -turn])
+        # После промежуточного события прямой связи уже нет.
+        np.testing.assert_equal(read(ear, eye, times[16]), (0., 0.))
 
     def test_live_input_and_replayed_crossings_share_the_same_propagator(self):
         from itertools import islice

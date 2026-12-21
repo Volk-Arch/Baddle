@@ -308,45 +308,11 @@ class CrystalBody:
         for t, _, sites in self._slabs():
             yield t, sites
 
-    def _orbits(self, inputs):
-        """Перестановки и отражения незадействованных осей сохраняют весь вход.
-        У каждой орбиты одна история, даже если в ней много физических мест."""
-        fixed = self.places[inputs, 3:].any(0)
-        if fixed.all():
-            ids = np.arange(len(self.xyz))
-            return ids, ids
-        inner = self.places[:, 3:]
-        key = np.column_stack((self.xyz, inner[:, fixed], np.sort(abs(inner[:, ~fixed]), axis=1)))
-        _, rep, orbit = np.unique(key, axis=0, return_index=True, return_inverse=True)
-        return rep, orbit
-
-    def _routes(self, rep, orbit):
-        """Соседние линии вдоль каждой оси и собственная линия.
-        Длину для конуса измеряем только в трёх видимых координатах."""
-        p = self.places
-        axes = np.arange(p.shape[1])
-        edges = [np.arange(len(p))[None, :].repeat(2, axis=0)]
-        for axis in axes:
-            # После сортировки вдоль оси соседи стоят подряд на одной прямой.
-            rest = p[:, axes != axis]
-            order = np.lexsort((p[:, axis], *rest.T))
-            pairs = np.stack((order[:-1], order[1:]))
-            adjacent = pairs[:, (rest[pairs[0]] == rest[pairs[1]]).all(1)]
-            edges.extend((adjacent, adjacent[::-1]))
-        i, j = np.concatenate(edges, axis=1)
-        degree = np.bincount(i)
-        # Суммируем все входящие пути одного представителя с исходной кратностью.
-        keep = rep[orbit[j]] == j
-        i, j = i[keep], j[keep]
-        length = np.linalg.norm(self.xyz[i] - self.xyz[j], axis=1)
-        for d in np.unique(length):
-            src, dst = i[length == d], j[length == d]
-            yield d, sparse.csr_matrix((1. / degree[src], (orbit[dst], orbit[src])), shape=(len(rep), len(rep)))
-
     def propagate(self, events=None, *, inputs=None):
-        """Поток от подключённых органов или независимый повтор (t, место) с нуля.
-        Выдаём t, места, присутствие импульсов X и сумму путей G X. После конца
-        входа тело продолжает ход. Группы inputs разделяют столбцы для измерения."""
+        """Импульсы X и X + L X, где L — непосредственные связи порядка 3+1.
+        Без events читаем органы, иначе проигрываем (t, место) с начала.
+        Группы inputs разделяют столбцы измерения. Равные проекции имеют
+        одни и те же строгие причины, сами входы остаются различимыми."""
         columns = np.zeros(len(self.xyz), dtype=int)
         width = 1
         if inputs is not None:
@@ -361,28 +327,35 @@ class CrystalBody:
                         or (columns[ids] >= 0).any()):
                     raise ValueError("Нужны непересекающиеся группы входов")
                 columns[ids] = k
-        rep, orbit = self._orbits(columns >= 0)
-        pending = np.zeros((len(rep), width))
-        routes = [(d, matrix, deque()) for d, matrix in self._routes(rep, orbit)]
+        xyz, point = np.unique(self.xyz, axis=0, return_inverse=True)
+        front = []
         for t, sites, rows in self._driven(events):
             x = np.zeros((len(sites), width))
             cols = columns[sites[rows]]
             if (cols < 0).any():
                 raise ValueError("Вход вне групп измерения")
             x[rows, cols] = 1
-            # Достигшие конуса вклады ждут первого события на своей линии.
-            for d, matrix, queue in routes:
-                while queue and t - queue[0][0] > d:
-                    pending += matrix @ queue.popleft()[1]
-            ids = orbit[sites]
-            y = pending[ids] + x
-            pending[ids] = 0
-            if y.any():
-                sent = np.zeros_like(pending)
-                sent[ids] = y
-                for _, _, queue in routes:
-                    queue.append((t, sent))
-            yield t, sites, x, y
+            here = point[sites]
+            live = np.zeros(len(xyz), bool)
+            live[here] = True
+            arrivals = np.zeros((len(xyz), width))
+            remaining = []
+            for s, dist, col, limit in front:
+                # u ≺ v, пока нет посредника w с u ≺ w ≺ v. Достаточно
+                # ближайших по порядку w, остальные лежат в их будущем.
+                direct = np.flatnonzero(live & (t - s > dist) & (t <= limit))
+                if len(direct):
+                    arrivals[direct, col] += 1
+                    # Строгий конус w исключает события позже t_w + |x − x_w|.
+                    nearest = distance.cdist(xyz[direct], xyz).min(axis=0)
+                    np.minimum(limit, t + nearest, out=limit)
+                if limit.max() > t:
+                    remaining.append((s, dist, col, limit))
+            front = remaining
+            for row in dict.fromkeys(rows):
+                dist = np.linalg.norm(xyz - xyz[here[row]], axis=1)
+                front.append((t, dist, columns[sites[row]], np.full(len(xyz), np.inf)))
+            yield t, sites, x, x + arrivals[here]
 
     def _driven(self, events):
         if events is None:

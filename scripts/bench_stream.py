@@ -865,45 +865,6 @@ def path_response(organs, inputs, events=None):
         yield t, signals, joint.copy(), forward - forward.T
 
 
-def change_response(body, histories):
-    """Контроль встречи. Линия посылает событие, когда наличие прихода
-    изменилось с её предыдущего посещения. Столбцы — независимые опыты."""
-    from collections import deque
-    from heapq import merge
-
-    def trial(k, events):
-        for t, site in events:
-            yield t, k, site
-
-    # Как у Anatomy, все входы лежат на центральном сечении.
-    events = merge(*(trial(k, h) for k, h in enumerate(histories)), key=lambda e: e[0])
-    event = next(events, None)
-    rep, orbit = body._orbits(body.central)
-    routes = [(d, matrix.astype(bool), deque()) for d, matrix in body._routes(rep, orbit)]
-    pending = np.zeros((len(rep), len(histories)), bool)
-    previous = np.zeros_like(pending)
-    for t, sites in body._layers():
-        live = np.zeros(len(rep), bool)
-        live[orbit[sites]] = True
-        for d, matrix, queue in routes:
-            while queue and t - queue[0][0] > d:
-                pending |= matrix @ queue.popleft()[1]
-        while event is not None and event[0] <= t:
-            s, k, site = event
-            if (s != t or not 0 <= site < len(orbit) or not live[orbit[site]]
-                    or body.places[site, 3:].any()):
-                raise ValueError("Нужно событие центрального сечения в порядке времени")
-            pending[orbit[site], k] = True
-            event = next(events, None)
-        sent = live[:, None] & (pending ^ previous)
-        previous[live] = pending[live]
-        pending[live] = False
-        if sent.any():
-            for _, _, queue in routes:
-                queue.append((t, sent))
-        yield t, sites, sent[orbit[sites]]
-
-
 def incidence_check(folder):
     """Один непрерывный поток. Границы известны источнику касаний и измерителю."""
     from itertools import groupby
