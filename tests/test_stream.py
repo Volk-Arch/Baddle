@@ -283,15 +283,22 @@ class OrderTests(TestCase):
         b = CrystalBody.wavecore()
         ear = Anatomy(b).inputs['ear'][0]
         reached = np.zeros(len(b.xyz), bool)
+        arrivals = np.zeros(len(b.xyz))
         first_full = None
-        for step, (_, sites, _, y) in enumerate(islice(b.propagate([(0., ear)]), 60), 1):
+        for step, (_, sites, x, y) in enumerate(islice(b.propagate([(0., ear)]), 60), 1):
             present = y[:, 0] > 0
             # Собственная ветвь всегда достигает следующего события своей линии.
             self.assertTrue(np.all(present[reached[sites]]))
             reached[sites] |= present
+            if first_full is None:
+                arrivals[sites] += (y - x)[:, 0]
             if first_full is None and reached.all():
                 first_full = step
         self.assertEqual(first_full, 29)
+        # К первому полному охвату большая часть приходов ещё на грани уха.
+        face = b.xyz[:, 0] == b.xyz[ear, 0]
+        self.assertGreater(arrivals[face].sum(), arrivals[~face].sum())
+        self.assertAlmostEqual(arrivals[b.xyz[:, 0] > 0].sum()/arrivals.sum(), 0.01008915)
 
     def test_change_control_already_oscillates_on_one_isolated_line(self):
         from itertools import islice
@@ -402,6 +409,30 @@ class OrderTests(TestCase):
                 np.testing.assert_array_equal(z[i == other], [[0, 1]])
             internal |= bool(z[i == other, 0].any())
         self.assertTrue(internal)
+
+    def test_output_sums_only_coincident_lines_without_merging_internal_paths(self):
+        from itertools import islice
+        from types import SimpleNamespace
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import path_response
+        for inner in (0., 1.):
+            b = CrystalBody(1., 1.1, inner=inner)
+            src = b.contact(0, 0, 0)
+            inputs = [src, b.contact(-1, 0, 0)]
+            organs = SimpleNamespace(body=b, inputs=dict(enumerate(inputs)), outputs={'all': b.central})
+            events = [(0., site) for site in inputs]
+            raw = b.propagate(events, inputs=inputs)
+            read = path_response(organs, organs.inputs, events)
+            joint = np.zeros((2, 2))
+            for (t, sites, _, y), (s, outputs, total, _) in islice(zip(raw, read), 12):
+                self.assertEqual(t, s)
+                joint += y.T @ y
+                np.testing.assert_allclose(total, joint)
+                ports, values = outputs['all']
+                np.testing.assert_array_equal(ports, np.intersect1d(sites, b.central))
+                for port, value in zip(ports, values):
+                    same = (b.xyz[sites] == b.xyz[port]).all(axis=1)
+                    np.testing.assert_allclose(value, y[same].sum(0))
 
     def test_joint_paths_and_direction_from_one_pass_through_the_organs(self):
         from itertools import islice

@@ -843,18 +843,25 @@ def peak_orders(folder, seeds):
 
 def path_response(organs, inputs, events=None):
     """Два чтения одного прохода через тело. В каждом префиксе A = YᵀY,
-    E = XᵀY − YᵀX, где Y = GX. Ничего не записываем обратно на входы."""
+    E = XᵀY − YᵀX, где Y = GX. Только на выходах суммируем по шести
+    внутренним координатам одной и той же точки пространства-времени."""
     groups = [organs.inputs[name] for name in inputs]
     joint = np.zeros((len(groups), len(groups)))
     forward = np.zeros_like(joint)
-    outputs = organs.outputs
-    for t, sites, x, y in organs.body.propagate(events, inputs=groups):
+    body = organs.body
+    _, point = np.unique(body.xyz, axis=0, return_inverse=True)
+    outputs = {name: np.sort(ports) for name, ports in organs.outputs.items()}
+    for t, sites, x, y in body.propagate(events, inputs=groups):
         joint += y.T @ y
         forward += x.T @ y
+        present = np.zeros(len(body.central), bool)
+        present[point[sites]] = True
+        field = np.zeros((len(present), len(groups)))
+        np.add.at(field, point[sites], y)
         signals = {}
         for name, ports in outputs.items():
-            common, _, rows = np.intersect1d(ports, sites, assume_unique=True, return_indices=True)
-            signals[name] = common, y[rows]
+            common = ports[present[point[ports]]]
+            signals[name] = common, field[point[common]]
         yield t, signals, joint.copy(), forward - forward.T
 
 
