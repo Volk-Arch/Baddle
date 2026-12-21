@@ -258,6 +258,50 @@ class OrderTests(TestCase):
             reverse.add(row)
         np.testing.assert_equal(state.mass, reverse.mass)
         np.testing.assert_equal(state.turn, -reverse.turn)
+        np.testing.assert_equal(state.middle, reverse.middle)
+
+    def test_flux_profile_matches_all_triples_with_ties_and_multiplicity(self):
+        from itertools import product
+        from memory.crystal import OrderedFlux
+        x = np.array([[2, 1, 0], [0, 2, 1], [1, 0, 0], [0, 1, 2]])
+        state = OrderedFlux(3)
+        for row in x:
+            state.add(row)
+        for start, row in enumerate(x):
+            events = [(t, i) for t, v in enumerate(x[start:])
+                      for i, n in enumerate(v) for _ in range(n)]
+            counts = np.zeros((3, 3))
+            for triple in product(events, repeat=3):
+                for j, (_, i) in enumerate(sorted(triple, key=lambda e: e[0])):
+                    counts[j, i] += 1
+            mass, order = state.profile()
+            np.testing.assert_allclose(mass + order, counts / len(events)**3, atol=1e-14)
+            state.remove_first(row)
+        for v in (state.mass, state.turn, state.middle):
+            np.testing.assert_equal(v, 0)
+
+    def test_recurrence_distinguishes_abba_from_baab_without_probe_boundaries(self):
+        from memory.crystal import Recurrence
+        a, b = np.eye(2)
+        cell = Recurrence(2)
+        for v, touch in zip([a, b, b, a], [True, None, None, True]):
+            self.assertEqual(cell.read(v, touch), 0)
+        np.testing.assert_equal(cell.path.turn, 0)
+        # Пропуск события кожи не продлевает подтверждённое касание.
+        cell.read(b, None)
+        self.assertEqual([cell.read(v, False) for v in [b, a, a, b]], [0]*4)
+        for _ in range(2):
+            replies = [cell.read(v, False) for v in [a, b, np.zeros(2), b, a]]
+            self.assertEqual(replies, [0, 0, 0, 0, 4])
+
+    def test_stationary_signal_does_not_confirm_order_or_grow_the_tail(self):
+        from memory.crystal import Recurrence
+        cell = Recurrence(2)
+        cell.read([2, 2], True)
+        for _ in range(40):
+            self.assertEqual(cell.read([1, 1], False), 0)
+        self.assertEqual(len(cell.tail), 2)
+        self.assertRaises(ValueError, cell.read, [1, -1], False)
 
     def test_return_uses_the_first_common_future_even_on_a_busy_contact(self):
         from memory.crystal import CrystalBody

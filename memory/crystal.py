@@ -153,12 +153,13 @@ class Incidence:
 
 
 class OrderedFlux:
-    """Поток и направленность на линии наблюдателя. Для каждой полосы
-    считаем пары «раньше минус позже» со всем потоком, без матрицы пар."""
+    """Состав потока, направленность пар и середина троек на линии наблюдателя.
+    События одного среза равноправны. Последняя ось — полосы входа."""
 
     def __init__(self, shape):
         self.mass = np.zeros(shape)
         self.turn = np.zeros(shape)
+        self.middle = np.zeros(shape)
 
     @staticmethod
     def _area(a, b):
@@ -168,12 +169,98 @@ class OrderedFlux:
         wave = np.asarray(wave, dtype=float)
         if wave.shape != self.mass.shape:
             raise ValueError("Ожидается весь срез потока")
-        self.turn += self._area(self.mass, wave)
+        s = self.mass.sum(axis=-1, keepdims=True)
+        n = wave.sum(axis=-1, keepdims=True)
+        cross = self.mass * n - wave * s
+        # При двух старых событиях и одном новом середина — позднее из
+        # старых. Вычитаем фон s² mass, ожидаемый при перестановке.
+        self.middle += (s - n)*cross - 3*n*self.turn
+        self.turn += cross
         self.mass += wave
 
     def since(self, prefix):
         """Вычесть префикс и все пары через границу, не сбрасывая поток."""
         return self.turn - prefix.turn - self._area(prefix.mass, self.mass - prefix.mass)
+
+    def remove_first(self, wave):
+        """Обратная операция слева. wave — первый срез текущего интервала."""
+        wave = np.asarray(wave, dtype=float)
+        if wave.shape != self.mass.shape:
+            raise ValueError("Ожидается весь срез потока")
+        self.mass -= wave
+        s = self.mass.sum(axis=-1, keepdims=True)
+        n = wave.sum(axis=-1, keepdims=True)
+        cross = wave * s - self.mass * n
+        self.turn -= cross
+        self.middle -= (n - s)*cross + 3*n*self.turn
+
+    def profile(self):
+        """Доли полос и отклонения от них для первой, средней и последней
+        позиций в тройке независимо выбранных импульсов, упорядоченной по приходу."""
+        total = self.mass.sum(axis=-1, keepdims=True)
+        if np.any(total <= 0):
+            raise ValueError("Пустой интервал")
+        a = self.turn / total**2
+        b = self.middle / total**3
+        return self.mass / total, np.stack(((3*a-b)/2, b, (-3*a-b)/2))
+
+
+class Recurrence:
+    """Один контакт наблюдателя. Касание задаёт образец, возврат ищется
+    по накопленному потоку без отметок начала и конца пробы."""
+
+    def __init__(self, inputs):
+        self.path = OrderedFlux(inputs)
+        self.held = False
+        self.reference = None
+        self.tail = deque()
+
+    def _clear(self):
+        self.tail.clear()
+        self.path.mass.fill(0)
+        self.path.turn.fill(0)
+        self.path.middle.fill(0)
+
+    def _profile(self):
+        mass, order = self.path.profile()
+        return mass + order, np.sum(order**2)
+
+    def read(self, wave, touch):
+        """touch=None, если у места нет события. Возвращает число непустых
+        срезов в распознанном интервале или 0. Тишина не продвигает поиск."""
+        x = np.asarray(wave, dtype=float)
+        if x.shape != self.path.mass.shape or not np.isfinite(x).all() or (x < 0).any():
+            raise ValueError("Нужны конечные неотрицательные кратности импульсов")
+        if touch is not None and self.held != bool(touch):
+            self._clear()
+            self.held = bool(touch)
+        if self.held:
+            self.path.add(x)
+            # Пробелы внутри касания входят в интервал только после того,
+            # как следующее событие контакта подтвердило его продолжение.
+            if touch and self.path.mass.any():
+                self.reference = self.path.mass.sum(), *self._profile()
+            return 0
+        if self.reference is None or not x.any():
+            return 0
+
+        size, profile, contrast = self.reference
+        self.tail.append(x.copy())
+        self.path.add(x)
+        # Кратчайший суффикс, набравший массу образца. Срез не дробим.
+        while self.path.mass.sum() - self.tail[0].sum() >= size:
+            self.path.remove_first(self.tail.popleft())
+        if self.path.mass.sum() < size:
+            return 0
+        current, strength = self._profile()
+        error = np.sum((profile - current)**2)
+        # В обе стороны совпадение должно быть ближе, чем тот же состав
+        # с полностью перемешанным порядком.
+        if error >= min(contrast, strength):
+            return 0
+        length = len(self.tail)
+        self._clear()
+        return length
 
 
 class CrystalBody:

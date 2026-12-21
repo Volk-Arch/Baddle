@@ -842,38 +842,46 @@ def peak_orders(folder, seeds):
 
 
 def incidence_check(folder):
-    """Один поток через физические контакты. Имена WAV знает только измеритель."""
+    """Один непрерывный поток. Границы известны источнику касаний и измерителю."""
     from itertools import groupby
     from body.anatomy import Anatomy, turns
     from hearing.cochlea import PICKUP_HZ
-    from memory.crystal import CrystalBody, Incidence, OrderedFlux
+    from memory.crystal import CrystalBody, Incidence, OrderedFlux, Recurrence
 
-    records = [wavfile.read(folder/(name+'.wav')) for name in [s for s, _ in FILES] + CHECK]
-    sr = records[0][0]
-    n, period = sr//8, PICKUP_HZ/sr
-    waves = [np.trim_zeros(p, 'f')[:n] / 32768. for _, p in records]
-    assert all(rate == sr and len(x) == n for (rate, _), x in zip(records, waves))
-    repeats = [*range(8), *range(7, -1, -1), 3, 6, 1, 4, 7, 2, 5, 0]
-
-    def play(reverse, swap):
-        order = repeats if reverse else [*repeats, *range(8, len(waves))]
+    def play(paths, reverse, swap=False, rng=None):
+        records = [wavfile.read(path) for path in paths]
+        sr = records[0][0]
+        period = PICKUP_HZ/sr
+        if rng is None:
+            lengths = np.full(len(paths), sr//8)
+            order = [*range(8), *range(7, -1, -1), 3, 6, 1, 4, 7, 2, 5, 0]
+            if not reverse:
+                order.extend(range(8, len(paths)))
+            pairing = np.arange(8)[::-1] if swap else np.arange(8)
+        else:
+            lengths = rng.integers(sr//16, sr//4, len(paths))
+            order = [*range(8), *rng.permutation([*range(8), *range(len(paths))])]
+            pairing = rng.permutation(8)
+        waves = [np.trim_zeros(p, 'f')[:n]/32768. for (_, p), n in zip(records, lengths)]
+        assert all(rate == sr and len(x) == n for (rate, _), n, x in zip(records, lengths, waves))
         b = CrystalBody(5)
         a = Anatomy(b, sr)
         ear, skin = a.inputs['ear'], a.inputs['skin']
-        pairing = np.arange(8)[::-1] if swap else np.arange(8)
         touch = np.zeros((len(order), len(skin)))
         touch[np.arange(8), pairing] = 1
         if reverse:
-            # Прямой и обратный порядок одних и тех же разворотов после улитки.
-            clips = [np.stack(list(turns(np.stack(list(a.cochlea.bands(p)), 1))))
-                     for p in waves[:4]]
-            events = (v for i in order for v in clips[i//2][::1 if i%2 == 0 else -1])
+            # Четыре пары содержат одни и те же события после улитки.
+            clips = [np.stack(list(turns(np.stack(list(a.cochlea.bands(p)), 1)))) for p in waves]
+            waves = [clips[i//2][::1 if i%2 == 0 else -1] for i in range(8)] + clips[8:]
+            events = (v for i in order for v in waves[i])
         else:
             pcm = np.concatenate([waves[i] for i in order])
             events = turns(np.stack(list(a.cochlea.bands(pcm)), 1))
-        rows = (np.concatenate((v, touch[k//n])) for k, v in enumerate(events))
+        sizes = [len(waves[i]) for i in order]
+        rows = (np.concatenate((v, touch[j])) for v, j in zip(events, np.repeat(np.arange(len(order)), sizes)))
         a.drive(('ear', 'skin'), rows, period=period)
         sections = b.sections(b.contact(0, 0, 0), np.r_[ear, skin[:8]])
+        recall = [Recurrence(len(ear)) for _ in range(8)]
         memories = [Incidence(len(ear), 8) for _ in range(2)]
         trace = OrderedFlux((8, len(ear)))
         stream = OrderedFlux(len(ear))
@@ -881,15 +889,36 @@ def incidence_check(folder):
         scores = np.zeros((2, len(order), 8))
         count = np.zeros((len(order), 8))
         directions = np.zeros((len(order), len(ear)))
-        row = 0
+        edges = np.r_[0, np.cumsum(sizes)*period]
+        times, hits, extra, row = [], {}, 0, 0
         for _, received in groupby(sections, key=lambda item: item[0]):
-            # Один момент наблюдателя не содержит порядка внутри себя.
+            # Внутри события наблюдателя нет порядка.
             batch = list(received)
             x, y = np.split(sum(item[3].real for item in batch), [len(ear)])
             present = np.logical_or.reduce([item[2][-8:] for item in batch])
             active = y != 0
-            index = int(max(item[1] for item in batch)/period)//n
-            index = min(len(order)-1, max(index, row))
+            replies = [cell.read(x, on if seen else None)
+                       for cell, on, seen in zip(recall, active, present)]
+
+            # Только оценка. Сопоставляем уже выданный ответ по перекрытию
+            # интервалов. Чужие, повторные и преждевременные учитываются тоже.
+            s = max(item[1] for item in batch)
+            if x.any():
+                times.append(s)
+            for site, length in enumerate(replies):
+                if not length:
+                    continue
+                start = times[-length]
+                common = np.maximum(0, np.minimum(s, edges[1:]) - np.maximum(start, edges[:-1]))
+                overlap = common / (np.maximum(s, edges[1:]) - np.minimum(start, edges[:-1]))
+                j = overlap.argmax()
+                if j >= 8 and order[j] < 8 and pairing[order[j]] == site and j not in hits:
+                    hits[j] = overlap[j]
+                else:
+                    extra += 1
+
+            # Прежние контроли с известными границами.
+            index = min(len(order)-1, max(np.searchsorted(edges, s, side='right')-1, row))
             if index != row:
                 directions[row] = stream.since(prefix)
                 prefix = deepcopy(stream)
@@ -900,26 +929,36 @@ def incidence_check(folder):
             for k, signal in enumerate((x != 0, x)):
                 scores[k, row] += memories[k].read(signal, present, active)
         directions[row] = stream.since(prefix)
-        target = pairing[order[8:24]]
+        known = np.flatnonzero(np.array(order) < 8)[8:]
+        unknown = np.flatnonzero(np.array(order) >= 8)
+        target = pairing[np.array(order)[known]]
+
         def won(reply):
             best = reply.max(1)
             return ((best > 0) & (reply.argmax(1) == target) &
                     ((reply == best[:, None]).sum(1) == 1))
 
         for key, score in zip(('occupied', 'flux'), scores/count):
-            reply = score[8:24]
-            hit = won(reply)
-            print(key, 'hits', hit.sum(), '/', len(hit))
-            if not reverse:
-                print('unknown rejected', (score[24:].max(1) <= 0).sum(), '/', len(CHECK))
-        # Границы проб и оценка направления доступны только измерителю.
-        turn = directions[8:24] @ (trace.turn/np.linalg.norm(trace.turn, axis=1)[:, None]).T
-        print('order, supplied intervals', won(turn).sum(), '/', len(target), flush=True)
+            print(key, 'hits', won(score[known]).sum(), '/', len(known))
+            if len(unknown):
+                print('unknown rejected', (score[unknown].max(1) <= 0).sum(), '/', len(unknown))
+        turn = directions[known] @ (trace.turn/np.linalg.norm(trace.turn, axis=1)[:, None]).T
+        print('order, supplied intervals', won(turn).sum(), '/', len(target))
+        print('free stream', len(hits), '/', len(known), 'extra', extra,
+              'median IoU', round(np.median(list(hits.values())), 3) if hits else None, flush=True)
 
+    paths = [folder/(name+'.wav') for name in [s for s, _ in FILES] + CHECK]
     for reverse in (False, True):
         for swap in (False, True):
             print('reversed pairs', reverse, 'swap', swap, flush=True)
-            play(reverse, swap)
+            play(paths, reverse, swap)
+    fresh = sorted((folder/'esc-fresh').glob('*.wav'))
+    if len(fresh) >= 36:
+        for seed, inputs in [(305, paths[8:16]+fresh[:14]), (733, fresh[14:36])]:
+            rng = np.random.default_rng(seed)
+            for reverse in (False, True):
+                print('variable, seed', seed, 'reversed pairs', reverse, flush=True)
+                play(inputs, reverse, rng=rng)
 
 
 def causal_mass(energy, distance):
