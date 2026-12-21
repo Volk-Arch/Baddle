@@ -899,15 +899,18 @@ class Core:
         return rows[keep], a[keep]
 
     # ── L3 тождество ──
-    def _motion_return(self, z, image=None):
-        """Снимаем фазу подсказки. В остатке ожидается центр прожитого движения."""
+    def _view_return(self, z, image=None):
+        """После снятия фазы подсказки Re проверяет поворот, Im — знакомость вида."""
         center = z.conj() * self._read_hop(self._MK_tot, z)
         if image is not None:
             # Имя должно объяснить центр лучше, чем сам текущий ракурс.
             gain = (image - z).conj() * center
             if gain.real.mean() <= self._floor(gain):
-                return 0.
-        return float((z.conj() @ center).real / self.n)
+                return 0j
+        return complex((z.conj() @ center) / self.n)
+
+    def _motion_return(self, z, image=None):
+        return self._view_return(z, image).real
 
     def _same_view(self, r, cue):
         """У прежнего образца должно хватить прожитого изменения на остаток нового вида."""
@@ -945,6 +948,7 @@ class Core:
         return float(med), max(bound, float(med + g * 1.4826 * (b - med).abs().median()))
 
     def explain(self, area: int, cue, floor: "int | None" = None) -> tuple:
+        """Ключ, знакомость и подтверждение тождества. Знакомый вид может не иметь ключа."""
         m = self._m
         pop = self.live[:m] & (self.area[:m] == area)
         if floor is not None:
@@ -953,9 +957,10 @@ class Core:
         r, e, familiar = self._identify(pop.nonzero().flatten(), c)
         same = self._same_view(r, c) if area == THING and r is not None else familiar
         if area == THING and not same and self._mk_active:
-            score = self._motion_return(c)
-            if r is None or score > HALF_SATURATED:
-                return None, max(0., min(1., score)), score > HALF_SATURATED
+            response = self._view_return(c)
+            e = max(e, min(1., response.imag))
+            if response.real > HALF_SATURATED:
+                return None, e, True
         return self._key_at[r] if r is not None else None, e, same
 
     # ── запросы подсказкой (L2, только чтение) ──

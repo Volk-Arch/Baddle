@@ -263,6 +263,26 @@ class FixationTests(TestCase):
         bc._refresh()
         self.assertIsNone(bc.now().name_for(view)[0])
 
+    def test_stationary_view_is_familiar_without_proving_a_turn_or_a_name(self):
+        bc = BeliefCore(2048, k_bonds=32)
+        bc._use_labels = False
+        view, other = np.random.default_rng(73).uniform(0, 2*np.pi, (2, bc.n))
+        bc.input(THING, view, 0, .30)
+        bc.live_to(.30)
+        self.assertLess(bc.now().view_familiarity(), .1)
+        bc.wake_at(0, slept=28800)
+        bc._sweep()
+        bc = roundtrip(bc)
+        self.assertIsNone(bc.now().view_familiarity())
+        key, familiar, same = bc.explain(THING, view)
+        self.assertIsNone(key)
+        self.assertGreater(familiar, .9)
+        self.assertFalse(same)
+        self.assertLess(bc.explain(THING, other)[1], .1)
+        self.assertIsNone(bc.now().name_for(view)[0])
+        bc.input(THING, view, 0, .30)
+        self.assertGreater(bc.now().view_familiarity(), .9)
+
     def test_unlabelled_turn_survives_without_an_episode(self):
         bc = BeliefCore(2048, k_bonds=32)
         rng = np.random.default_rng(18)

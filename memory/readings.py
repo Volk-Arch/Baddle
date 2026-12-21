@@ -147,6 +147,14 @@ class Now:
             return []
         return [(bc._key_at[int(r)], float(v) / tot) for r, v in zip(rows.tolist(), w.tolist())]
 
+    def view_familiarity(self):
+        """Знакомость видимого кадра по прошлым фиксациям, независимо от имени."""
+        bc = self.bc
+        for r, start, end, z, dream, _ in reversed(bc._src):
+            if start <= bc._k <= end and not dream and z is not None and int(bc.area[r]) == THING:
+                return max(0., min(1., bc._view_return(z).imag))
+        return None
+
     def name_of(self, key) -> tuple:
         bc = self.bc
         if key not in bc:
@@ -261,6 +269,13 @@ class Now:
             visible = weights.to(q.dtype) @ bc.Z[hits]
             inner -= bc._scatter_bonds((q * visible.conj())[:, None] * u[bc._lat.nbr]) / bc._lat.k
         mental = (bc.Z[:m] @ inner.conj()).real / bc.n
+        # Собственная запись z → z² даёт проекцию и на случайный адрес q.
+        # Снимаем обе квадратуры этого эха только у ответивших кандидатов.
+        for r in (pop & ~phrase & (mental > noise)).nonzero().flatten().tolist():
+            z = bc.Z[r]
+            self_wave = bc._read_hop(bc._MK_tot, z)
+            axis = z.square().conj()
+            mental[r] -= ((axis @ self_wave).conj() * (axis @ q)).real / bc.n**2
         other = separate(mental, pop & ~phrase, noise)
         return outer, {bc._key_at[i]: a for i, a in zip(other.tolist(), mental[other].tolist())}
 

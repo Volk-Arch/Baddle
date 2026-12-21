@@ -249,8 +249,7 @@ class BeliefCore(Core):
             if trace is None:
                 continue
             current = timewaves.imprint(trace, self._lat)
-            if current is not None:
-                delta = current if delta is None else delta + current
+            delta = current if delta is None else delta + current
         if delta is not None:
             # На каждом узле вход замещает только сонаправленную часть старого тока.
             power = delta.abs().square().sum(1, keepdim=True)

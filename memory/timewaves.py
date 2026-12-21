@@ -81,12 +81,16 @@ def view_power(trace, wave, rate):
 
 
 def imprint(trace, lat):
-    """Каждая временная мода несёт свой ток от соседей к центру экспозиции."""
+    """В квадратуре остаётся вид, в фазе с центром — согласованный поворот."""
     import torch
     modes, weight, motion = _modes(trace, lat.omega)
-    if motion <= weight.numel() ** -.5:
-        return None
+    moving = motion > weight.numel() ** -.5
+    if not moving:
+        modes = modes[:1]
     power = modes.abs().square().mean(1, keepdim=True)
     source = modes / power.clamp_min(torch.finfo(power.dtype).eps)
-    local = (modes[:, :, None] * source[:, lat.nbr].conj()).sum(0)
+    currents = modes[:, :, None] * source[:, lat.nbr].conj()
+    local = 1j * currents[0]
+    if moving:
+        local = local + currents.sum(0)
     return local * (modes[0].sgn() * weight * weight.numel())[:, None]

@@ -328,6 +328,7 @@ class Runtime(PersistenceMixin):
             return {"name": self.substrate.name, "theme": now.theme(),
                     "body": [str(k).split(":", 1)[1] for k, _x in now.held() if str(k).startswith("тело:")],
                     "where": self.place.where_am_i(),
+                    "view_familiarity": now.view_familiarity(),
                     "looking": self.thing.looking_at(self.law)}
 
     def speak_wave_phonemes(self, target=None) -> tuple[str, int, "np.ndarray"]:
