@@ -9,6 +9,25 @@ from memory.field import BeliefCore, GRAIN_S, THING, WORD
 
 
 class SurfaceTests(TestCase):
+    def test_local_motion_does_not_turn_the_world(self):
+        from vision.look import Vision
+        rng = np.random.default_rng(100)
+        target = rng.integers(0, 256, (48, 48, 3), np.uint8)
+        background = rng.integers(0, 256, (240, 320, 3), np.uint8)
+        pixel = np.tan(np.radians(15)) / 160
+        own = dict(turn=(0., 0.), neck=None, ahead=0., step_s=.09)
+        for camera, local, eye in [(0, 2, 0), (2, 0, 0), (-2, 2, -1)]:
+            vision = Vision()
+            for dx, shift, gaze in [(0, 0, 0)] * 4 + [(camera, local, eye)]:
+                frame = np.roll(background, dx, axis=1)
+                x = 136 + dx + shift
+                frame[96:144, x:x+48] = target
+                at = (pixel * gaze, 0.)
+                m = vision.see(frame, None, at, at, False, own, dict(fov_deg=30), lambda *_: (None, None))
+            field = m["field"]
+            self.assertAlmostEqual(field.shift_at([[0., 0.]])[0, 0] / pixel, camera, delta=.5)
+            self.assertAlmostEqual(field.held_shift()[0] / pixel, camera + local, delta=.5)
+
     def test_only_visible_texture_can_settle_the_eye(self):
         from vision.standing_field import InnerEye
         torch, dev = torch_device()

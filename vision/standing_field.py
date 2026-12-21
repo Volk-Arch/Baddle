@@ -18,8 +18,9 @@ from house.laws import HALF_SATURATED, TWO_PI, cancellation_gain
 from memory.core import TAU_S
 from vision.eye import _BAND_EDGES, ORIENTS, beat_table, cell_of, default_eye
 
-#: лестница чтения поворота — от крупных клеток к мелким, полосами самой сетчатки
-_LADDER = ((_BAND_EDGES[2], _BAND_EDGES[3]), (_BAND_EDGES[1], _BAND_EDGES[2]), (_BAND_EDGES[0], _BAND_EDGES[1]))
+#: Дальние кольца читают общий поворот, центральная полоса — ход цели относительно него.
+_LADDER = (_BAND_EDGES[2:4], _BAND_EDGES[1:3])
+_CENTRE = _BAND_EDGES[:2]
 #: узлов популяции ходов на полуось (густо у нуля); вершина — парабола через пик и соседей; выбрано по оседанию вершины
 _LAND_N = 24
 #: свой ход: узлов остатка диспаритета на ±σ мелкой клетки (бинокулярная клетка — `_disparity_t`); полуокно сдвигов вокруг
@@ -624,9 +625,14 @@ class InnerEye:
         tot = a.sum()
         surprise = g * torch.where(tot > 0.0, (ee.double() * a).sum() / torch.clamp((zz.double() * a).sum(), min=1e-12),
                                    torch.zeros_like(tot))
+        # Положение по светлоте разрешает неоднозначность фазы. Уточнение
+        # центральными кольцами двигает цель, не поворачивая остальной мир.
+        offset = self._slip_t(io.flum, io.fseen, rot, io)
+        lo, hi = _CENTRE
+        local = self._transport(self.V, rot + offset, geo, delta=delta, rows=_CENTRE)
+        slip = g * (offset + self.flow(io.z[lo:hi], local, self._dev().k64[lo:hi]))
         self.V.copy_(A)
         self.loom.copy_(q)
-        slip = g * self._slip_t(io.flum, io.fseen, rot, io)  # до впитывания светлоты
         cells = None if io.reader is None else self._ride(io, read, g * mu)  # до впитывания слоя
         fgeo = self._geo_cells(self._dev().fine, io)                         # мелкая сетка шага — одна на оба чтения
         fdelta = self._flow_of(q.reshape(-1)[self._dev().fine.parent], fgeo)  # уход родителя от фокуса
