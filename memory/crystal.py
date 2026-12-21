@@ -16,6 +16,7 @@ import math
 import os
 import threading
 from bisect import bisect_left
+from collections import deque
 from heapq import heappop, heappush
 from itertools import count
 from pathlib import Path
@@ -102,6 +103,32 @@ def _future(radius):
             yield _ST * t, _SI * star
 
 
+class _Chains:
+    """Длина наибольшей цепи в рёбрах. −1 вне будущего начальных точек."""
+
+    def __init__(self, xyz):
+        self.xyz = xyz
+        self.width = np.linalg.norm(np.ptp(xyz, axis=0))
+        self.front, self.floor = deque(), -1
+
+    def past(self, t, sites):
+        # Когда весь объём в будущем группы, от неё достаточно нижней грани.
+        while self.front and t - self.front[0][0] > self.width:
+            self.floor = max(self.floor, self.front.popleft()[1] + 1)
+        h = np.full(len(sites), self.floor, dtype=int)
+        # h(v) = 1 + max h(u) по u ≺ v. Для равных t и h хватает ближайшего u.
+        for s, level, tree in reversed(self.front):
+            idx = np.flatnonzero(h <= level)
+            if len(idx):
+                inside = tree.query(self.xyz[sites[idx]])[0] < t - s
+                h[idx[inside]] = level + 1
+        return h
+
+    def extend(self, t, sites, h):
+        for level in np.unique(h[h >= 0]):
+            self.front.append((t, level, cKDTree(self.xyz[sites[h == level]])))
+
+
 class CrystalBody:
     """События в 3+1. На выходе (время, место, отсчёт внешнего входа)."""
 
@@ -116,9 +143,35 @@ class CrystalBody:
         self._radius = radius
         self._spatial = (self.shadow ** 2).sum(1)
         self._sources = {}
-        self._events = ((t, int(i)) for t, star in _future(radius)
-                        for i in np.flatnonzero(self._spatial + star**2 <= radius**2))
+        self._events = ((t, int(i)) for t, sites in self._layers() for i in sites)
         self.time, self._site = next(self._events)
+
+    def _layers(self):
+        for t, star in _future(self._radius):
+            yield t, np.flatnonzero(self._spatial + star**2 <= self._radius**2)
+
+    def geodesics(self):
+        """Поток (t, места), где наибольшая цепь от входа могла пройти
+        ещё через один вход строго раньше. Читает тело, включая тишину."""
+        paths, via = _Chains(self.xyz), _Chains(self.xyz)
+        while True:
+            t, sites, impulses = self.time, [], []
+            while self.time == t:
+                _, i, value = next(self)
+                if value:
+                    impulses.append(len(sites))
+                sites.append(i)
+            sites = np.asarray(sites)
+            h = paths.past(t, sites)
+            d = via.past(t, sites)
+            reached = sites[(d >= 0) & (d == h)]
+            # На уже достижимом входе цепь получает вторую точку наблюдения.
+            # Вне всех прошлых входов она только начинается.
+            d[impulses] = h[impulses]
+            h[impulses] = np.maximum(0, h[impulses])
+            paths.extend(t, sites, h)
+            via.extend(t, sites, d)
+            yield t, reached
 
     def contact(self, x, y, z):
         """Место тела, ближайшее к заданной точке."""

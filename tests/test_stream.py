@@ -208,6 +208,50 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_streamed_geodesics_match_all_input_intervals(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody, crystal
+        b = CrystalBody(1)
+        points = crystal([(0., 22.)] + [(-1., 1.)]*3, 1.5)
+        times = np.unique(points[:, 0])
+        sites = np.array([b.contact(*p) for p in points[:, 1:]])
+        inputs = np.array([0, 7, 23, 38, 105])
+        for i in np.unique(sites[inputs]):
+            stamps = set(points[inputs[sites[inputs] == i], 0])
+            b.connect(i, lambda t, stamps=stamps: t in stamps)
+
+        # Эталон хранит отдельную длину от каждого входа до каждой точки.
+        dist = np.full((len(points), len(inputs)), -1)
+        dist[inputs, np.arange(len(inputs))] = 0
+        for j, (t, *xyz) in enumerate(points):
+            past = t - points[:j, 0] > np.linalg.norm(points[:j, 1:] - xyz, axis=1)
+            h = dist[:j][past].max(0, initial=-1)
+            dist[j] = np.maximum(dist[j], h + (h >= 0))
+        best = dist.max(1)
+        via = (best[inputs] > 0) & (dist > 0) & (best[inputs] + dist == best[:, None])
+        expected = via.any(1)
+        self.assertTrue(expected.any())
+        self.assertFalse(expected.all())
+        for t, ids in islice(b.geodesics(), len(times)):
+            np.testing.assert_equal(ids, sites[expected & (points[:, 0] == t)])
+
+    def test_same_input_can_continue_in_different_directions(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody
+
+        def future(side):
+            b = CrystalBody(2)
+            x, mid = b.contact(side, 0, 0), b.contact(0, 0, 0)
+            t = next(s for s, sites in b._layers() if mid in sites and
+                     s > np.linalg.norm(b.xyz[x] - b.xyz[mid]))
+            b.connect(x, [1])
+            b.connect(mid, lambda s: s == t)
+            return {(s, *b.xyz[i]) for s, ids in islice(b.geodesics(), 20) for i in ids}
+
+        left, right = future(-2), future(2)
+        self.assertTrue(left - right)
+        self.assertEqual({(s, -x, y, z) for s, x, y, z in left}, right)
+
     def test_clock_counts_open_diamonds_without_moving_the_body(self):
         from itertools import islice
         from memory.crystal import CrystalBody, crystal, proper_ticks
