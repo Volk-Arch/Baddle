@@ -276,6 +276,66 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_one_impulse_reaches_every_line_and_presence_stays_saturated(self):
+        from itertools import islice
+        from body.anatomy import Anatomy
+        from memory.crystal import CrystalBody
+        b = CrystalBody.wavecore()
+        ear = Anatomy(b).inputs['ear'][0]
+        reached = np.zeros(len(b.xyz), bool)
+        first_full = None
+        for step, (_, sites, _, y) in enumerate(islice(b.propagate([(0., ear)]), 60), 1):
+            present = y[:, 0] > 0
+            # Собственная ветвь всегда достигает следующего события своей линии.
+            self.assertTrue(np.all(present[reached[sites]]))
+            reached[sites] |= present
+            if first_full is None and reached.all():
+                first_full = step
+        self.assertEqual(first_full, 29)
+
+    def test_change_control_already_oscillates_on_one_isolated_line(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import change_response
+        b = CrystalBody(.1, 1.1)
+        self.assertEqual(len(b.xyz), 1)
+        pulse = [(0., 0)]
+        history = change_response(b, [[], pulse, pulse*2])
+        events = np.vstack([sent for _, _, sent in islice(history, 15)])
+        self.assertFalse(events[:, 0].any())
+        np.testing.assert_equal(events[:, 1], [True, False, True]*5)
+        np.testing.assert_equal(events[:, 1], events[:, 2])
+
+    def test_change_control_matches_independent_first_arrivals(self):
+        from itertools import islice
+        from memory.crystal import CrystalBody
+        from scripts.bench_stream import change_response
+        b = CrystalBody(1., 1.1, inner=1.)
+        layers = list(islice(b._layers(), 30))
+        mid = b.contact(0, 0, 0)
+        left = b.contact(-1, 0, 0)
+        pulse = (0., mid)
+        late = next((t, left) for t, sites in layers if t > 4 and left in sites)
+        trials = [[pulse], [late], [pulse, late]]
+        response = list(islice(change_response(b, trials), len(layers)))
+        for col, history in enumerate(trials):
+            arrivals = set(history)
+            last = set()
+            for k, (t, ids, sent) in enumerate(response):
+                now = {i for i in ids if (t, i) in arrivals}
+                changed = now ^ last.intersection(ids)
+                self.assertEqual(set(ids[sent[:, col]]), changed)
+                last.difference_update(ids)
+                last.update(now)
+                for i in changed:
+                    # На коротких осях этого тела сосед — следующая точка через единицу.
+                    for j in np.flatnonzero(np.linalg.norm(b.places-b.places[i], axis=1) <= 1):
+                        d = np.linalg.norm(b.xyz[i]-b.xyz[j])
+                        for s, sites in layers[k+1:]:
+                            if s-t > d and j in sites:
+                                arrivals.add((s, j))
+                                break
+
     def test_wavecore_is_a_window_of_the_stream_including_shadow(self):
         from memory.crystal import CrystalBody, crystal, cut, N_UNITS
         from body.anatomy import Anatomy
