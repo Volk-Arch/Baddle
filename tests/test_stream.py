@@ -208,6 +208,64 @@ class AnatomyTests(TestCase):
 
 
 class OrderTests(TestCase):
+    def test_return_uses_the_first_common_future_even_on_a_busy_contact(self):
+        from memory.crystal import CrystalBody
+        b = CrystalBody(2)
+        x, y = b.contact(-2, 0, 0), b.contact(2, 0, 0)
+        b.connect(x, [1]*16)
+        b.connect(y, [1])
+        events = [(t, peers) for t, i, peers in b.returns() if i == x]
+        distance = np.linalg.norm(b.xyz[x] - b.xyz[y])
+        first = next(t for t, _ in events if t > distance)
+        self.assertLess(events[1][0], distance)
+        self.assertEqual([(t, p) for t, p in events if p], [(first, {y})])
+
+    def test_same_endpoints_and_cue_after_swapping_the_middle(self):
+        from body.anatomy import Anatomy
+        from memory.crystal import CrystalBody
+        for swap in (False, True):
+            b = CrystalBody(5)
+            a = Anatomy(b)
+            start, end = a.inputs['balance'][:2]
+            x, other = a.inputs['ear'][:2]
+            y, alt = a.inputs['eye'][:2]
+            layers = b._layers()
+            width = np.linalg.norm(np.ptp(b.xyz, axis=0))
+            for group in ([start], [x, alt if swap else y], [other, y if swap else alt], [end]):
+                # Разделяем пары в самом опыте. Наблюдатель границ не получает.
+                t = next(s for s, sites in layers if s > b.time + width and set(group) <= set(sites))
+                for i in group:
+                    def pulse(s, t=t):
+                        if s > t:
+                            raise StopIteration
+                        return s == t
+                    b.connect(i, pulse)
+                self.assertTrue(all(not seen for _, _, seen in b.returns()))
+            for _ in range(100_000):
+                next(b)
+            b.connect(x, [1, 1])
+            self.assertEqual([seen for _, _, seen in b.returns()], [{alt if swap else y}, set()])
+
+    def test_returns_match_the_full_order_of_a_stream(self):
+        from memory.crystal import CrystalBody
+        b = CrystalBody(1)
+        rng = np.random.default_rng(73)
+        for i in range(len(b.xyz)):
+            b.connect(i, rng.integers(0, 2, size=24))
+        stream = list(b.returns())
+        times = np.array([t for t, _, _ in stream])
+        ids = np.array([i for _, i, _ in stream])
+        depths = np.zeros(len(ids), int)
+        for k, (t, i, seen) in enumerate(stream):
+            distance = np.linalg.norm(b.xyz[ids] - b.xyz[i], axis=1)
+            past = t - times > distance
+            depths[k] = 1 + depths[past].max(initial=-1)
+            prev = times[past & (ids == i)].max(initial=-np.inf)
+            new = past & (prev - times <= distance) & (ids != i)
+            own = depths[past & (ids == i)]
+            expected = set(ids[new & np.isin(depths, own)])
+            self.assertEqual(seen, expected)
+
     def test_streamed_geodesics_match_all_input_intervals(self):
         from itertools import islice
         from memory.crystal import CrystalBody, crystal

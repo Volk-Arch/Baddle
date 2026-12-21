@@ -143,6 +143,9 @@ class CrystalBody:
         self._radius = radius
         self._spatial = (self.shadow ** 2).sum(1)
         self._sources = {}
+        self._input_paths = _Chains(self.xyz)
+        self._input_layers = {}
+        self._visits = {}
         self._events = ((t, int(i)) for t, sites in self._layers() for i in sites)
         self.time, self._site = next(self._events)
 
@@ -150,18 +153,53 @@ class CrystalBody:
         for t, star in _future(self._radius):
             yield t, np.flatnonzero(self._spatial + star**2 <= self._radius**2)
 
+    def _read_layer(self):
+        t, sites, impulses = self.time, [], []
+        while self.time == t:
+            _, i, value = next(self)
+            if value:
+                impulses.append(len(sites))
+            sites.append(i)
+        return t, np.asarray(sites), impulses
+
+    def returns(self):
+        """На каждом импульсе — (t, место, впервые достигшие его соседи).
+        Слой объединяет импульсы одной глубины в порядке входов. Сосед виден
+        при первом возврате на своё место в общем будущем пары. Состояние
+        сохраняется между подключениями источников."""
+        paths, layers = self._input_paths, self._input_layers
+        while self._sources:
+            t, sites, impulses = self._read_layer()
+            if not impulses:
+                continue
+            sites = sites[impulses]
+            depth = np.maximum(0, paths.past(t, sites))
+            paths.extend(t, sites, depth)
+            for h in [k for k in layers if k < paths.floor]:
+                del layers[h]
+            for i, h in zip(sites.tolist(), depth):
+                previous, past = self._visits.get(i, (None, []))
+                peers, waiting = set(), []
+                if past:
+                    dist = np.linalg.norm(self.xyz - self.xyz[i], axis=1)
+                    for layer in past:
+                        peers.update(j for s, j in layer
+                                     if j != i and previous - s <= dist[j] < t - s)
+                        if t - layer[-1][0] <= paths.width:
+                            waiting.append(layer)
+                # Один слой на всех участников. Равная глубина исключает
+                # причинную связь, поэтому дополнения не меняют прошлых чтений.
+                group = layers.setdefault(h, [])
+                group.append((t, i))
+                self._visits[i] = t, waiting + [group]
+                yield t, i, frozenset(peers)
+
     def geodesics(self):
         """Поток (t, места), где наибольшая цепь от входа могла пройти
         ещё через один вход строго раньше. Читает тело, включая тишину."""
         paths, via = _Chains(self.xyz), _Chains(self.xyz)
         while True:
-            t, sites, impulses = self.time, [], []
-            while self.time == t:
-                _, i, value = next(self)
-                if value:
-                    impulses.append(len(sites))
-                sites.append(i)
-            sites = np.asarray(sites)
+            t, sites, impulses = self._read_layer()
             h = paths.past(t, sites)
             d = via.past(t, sites)
             reached = sites[(d >= 0) & (d == h)]
