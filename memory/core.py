@@ -933,39 +933,32 @@ class Core:
     def _motion_return(self, z, image=None):
         return self._view_return(z, image).real
 
-    def _causal_named(self, z, w, max_hops: int = 4) -> bool:
-        """Подтверждает тождество на многостадийной эволюции: `z` лежит на прожитой дуге MK
-        и имеет в ME причинного предка (до `max_hops` шагов назад), связанного с `w` в MA."""
-        center = z.conj() * self._read_hop(self._MK_tot, z)
-        ret = (z.conj() @ center) / self.n
-        if float(ret.real) <= HALF_SATURATED:
-            return False
-        uz = self._lat.hop(z)
-        fl_u = float(self._floor(uz))
-        sz = float((w.conj() @ self._read_hop(self._MA_tot, uz)).real / self.n)
-        c_unit = (center * ret.conj()).sgn()
-        for probe in (z, c_unit):
-            cur = probe
-            for _ in range(max_hops):
-                back_me = self._bond_read_back(self._ME_tot, cur)
-                if float(back_me.norm()) <= 1e-9:
-                    break
-                u_pred = self._cue(back_me)
-                dot = float((uz.conj() @ u_pred).real / self.n)
-                reply = self._read_hop(self._MA_tot, u_pred)
-                fl_p = float(self._floor(reply))
-                sp = float((w.conj() @ reply).real / self.n)
-                # Либо шаг назад по ME строго усиливает связь с именем (многостадийная эволюция),
-                # либо предок строго ортогонален текущему виду и сам знает имя (возврат стадии).
-                if sp > sz + fl_p or (dot <= fl_u and sp > fl_p):
-                    return True
-                cur = u_pred
-        return False
+    def _ma_word_match(self, z, words):
+        """Единое чтение имени из MA для волны вида `z`: прямой и обратный резонанс
+        (за вычетом взаимного тока). → (word_row, image, match, power, returned) или None."""
+        u = self._lat.hop(z)
+        forward = self._residual(z, self._read_hop(self._MA_tot, u))
+        peak, j = self._response(forward, words).max(0)
+        if peak <= self._grain_noise:
+            return None
+        word = int(words[j])
+        w = self.Z[word]
+        v = self._lat.hop(w)
+        back = self._read_hop(self._MA_tot, v)
+        returned = self._residual(w, back)
+        match = (z.conj() @ returned).real / self.n
+        if match <= self._grain_noise + returned.norm() * float(np.sqrt(np.log(self.n))) / self.n:
+            return None
+        cross = (u.conj() * v)[self._lat.nbr].mean(1)
+        direct = (w.conj() @ forward).real / self.n
+        image = (back - direct * cross * w).sgn()
+        power = match.square() * self.n / returned.norm().square()
+        return word, image, match, float(power.clamp_max(1)), returned
 
-    def _retrospective_name(self, z, words, max_hops: int = 4):
-        """Ретроспективное чтение причинного порядка ME вперёд (A → B → C → D):
-        если вещь `z` лежит на прожитой дуге MK и по направленным связям ME ведёт к более позднему
-        состоянию своей истории, которое узнало имя `w` в MA, возвращает `(word_key, power, True)`."""
+    def _causal_name(self, z, words, *, target_word: int | None = None, max_hops: int = 4):
+        """Единый двухветвевой оператор K ⊕ Kᵀ на причинном порядке ME (Commit_Labs):
+          • Kᵀ (назад по ME) — имя было дано предку (щенок → взрослая собака);
+          • K  (вперёд по ME) — имя дано потомку позже (взрослая собака → щенок)."""
         if not self._mk_active or not words.numel():
             return None, 0.0, False
         center = z.conj() * self._read_hop(self._MK_tot, z)
@@ -973,36 +966,93 @@ class Core:
         if float(ret.real) <= HALF_SATURATED:
             return None, 0.0, False
         c_unit = (center * ret.conj()).sgn()
-        for start in (z, c_unit):
-            cur = start
+        uz = self._lat.hop(z)
+        fl_u = float(self._floor(uz))
+        w_target = self.Z[target_word] if target_word is not None else None
+        sz = float((w_target.conj() @ self._read_hop(self._MA_tot, uz)).real / self.n) if w_target is not None else 0.0
+
+        for probe in (z, c_unit):
+            if w_target is not None:
+                cur = probe
+                for _ in range(max_hops):
+                    back_me = self._bond_read_back(self._ME_tot, cur)
+                    if float(back_me.norm()) <= 1e-9:
+                        break
+                    u_pred = self._cue(back_me)
+                    dot = float((uz.conj() @ u_pred).real / self.n)
+                    reply = self._read_hop(self._MA_tot, u_pred)
+                    fl_p = float(self._floor(reply))
+                    sp = float((w_target.conj() @ reply).real / self.n)
+                    if sp > sz + fl_p or (dot <= fl_u and sp > fl_p):
+                        return self._key_at[target_word], 1.0, True
+                    cur = u_pred
+            cur = probe
             for _ in range(max_hops):
-                nxt = self._bond_read(self._ME_tot, cur)
-                if float(nxt.norm()) <= 1e-9:
+                nxt_me = self._bond_read(self._ME_tot, cur)
+                if float(nxt_me.norm()) <= 1e-9:
                     break
-                cur = self._cue(nxt)
-                # Идём только по реально прожитым стадиям истории (лежит на дуге MK)
+                cur = self._cue(nxt_me)
                 if self._motion_return(cur) <= HALF_SATURATED:
                     break
-                u_cur = self._lat.hop(cur)
-                forward = self._residual(cur, self._read_hop(self._MA_tot, u_cur))
-                peak, j = self._response(forward, words).max(0)
-                if peak <= self._grain_noise:
+                hit = self._ma_word_match(cur, words)
+                if hit is None:
                     continue
-                word = int(words[j])
-                w = self.Z[word]
-                v = self._lat.hop(w)
-                back = self._read_hop(self._MA_tot, v)
-                returned = self._residual(w, back)
-                match = (cur.conj() @ returned).real / self.n
-                if match <= self._grain_noise + returned.norm() * float(np.sqrt(np.log(self.n))) / self.n:
+                word, image, _match, power, _ret = hit
+                if target_word is not None and word != target_word:
                     continue
-                cross = (u_cur.conj() * v)[self._lat.nbr].mean(1)
-                direct = (w.conj() @ forward).real / self.n
-                image = (back - direct * cross * w).sgn()
                 if float((cur.conj() @ image).real / self.n) > HALF_SATURATED or self._motion_return(cur, image) > HALF_SATURATED:
-                    power = match.square() * self.n / returned.norm().square()
-                    return self._key_at[word], float(power.clamp_max(1)), True
+                    return self._key_at[word], power, True
         return None, 0.0, False
+
+    def causal_diamond(self, wave_a, wave_b, max_hops: int = 6) -> list[dict]:
+        """Причинный ромб `C[a] ∩ Cᵀ[b]` на волнах истории в ME без единой строки в ОЗУ (Commit_Labs):
+        запаздывающая волна от `wave_a` вперёд (`K`) пересекается в `hop`-пространстве с опережающей
+        волной от `wave_b` назад (`Kᵀ`). Возвращает промежуточные стадии `{step, overlap, wave}` строго
+        в причинном интервале `a ≺ z ≺ b`."""
+        za, zb = self._cue(wave_a), self._cue(wave_b)
+        fwd, fwd_hop = [], []
+        cur = za
+        for _ in range(max_hops):
+            nxt = self._bond_read(self._ME_tot, cur)
+            if float(nxt.norm()) <= 1e-9:
+                break
+            cur = self._cue(nxt)
+            if self._mk_active and self._motion_return(cur) <= HALF_SATURATED:
+                break
+            if float((cur.conj() @ zb).real / self.n) >= HALF_SATURATED:
+                # Достигли границы b; предыдущие шаги в `fwd` — кандидаты интервала a ≺ z ≺ b
+                if float((cur.conj() @ za).real / self.n) < HALF_SATURATED:
+                    fwd.append(cur)
+                    fwd_hop.append(self._lat.hop(cur))
+                break
+            fwd.append(cur)
+            fwd_hop.append(self._lat.hop(cur))
+        if not fwd:
+            return []
+
+        # Опережающий проход назад от `zb` (Kᵀ): каждый шаг читает `hop(предок)` из ME
+        # и пересекает его с `hop(fwd)` (прямым конусом от `za`).
+        found = {}
+        frontier = [zb]
+        for _ in range(max_hops):
+            next_frontier = []
+            for target in frontier:
+                prv = self._bond_read_back(self._ME_tot, target)
+                if float(prv.norm()) <= 1e-9:
+                    continue
+                u_prv = self._cue(prv)
+                fl = float(self._floor(u_prv))
+                for i, (f, fh) in enumerate(zip(fwd, fwd_hop)):
+                    ov = float((fh.conj() @ u_prv).real / self.n)
+                    if ov > max(4.0 * fl, 0.15) and i not in found:
+                        if (float((f.conj() @ za).real / self.n) < HALF_SATURATED and
+                                float((f.conj() @ zb).real / self.n) < HALF_SATURATED):
+                            found[i] = {"step": i + 1, "overlap": round(ov, 4), "wave": f}
+                            next_frontier.append(f)
+            if not next_frontier:
+                break
+            frontier = next_frontier
+        return [found[i] for i in sorted(found)]
 
     def _same_view(self, r, cue):
         """У прежнего образца должно хватить прожитого изменения на остаток нового вида."""

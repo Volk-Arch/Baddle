@@ -162,45 +162,27 @@ class Now:
         return self.name_for(bc.Z[bc._r(key)])
 
     def name_for(self, wave) -> tuple:
-        """Встреча вида и слова в MA без поиска образца среди зрительных строк."""
+        """Встреча вида и слова в MA → дуга MK → двухветвевой причинный порядок ME (K ⊕ Kᵀ)."""
         bc = self.bc
         words = (bc.live[:bc._m] & (bc.area[:bc._m] == WORD)).nonzero().flatten()
         if not words.numel():
             return None, 0., False
         z = bc._cue(wave)
-        u = bc._lat.hop(z)
-        forward = bc._residual(z, bc._read_hop(bc._MA_tot, u))
-        peak, j = bc._response(forward, words).max(0)
-        if peak <= bc._grain_noise:
-            return bc._retrospective_name(z, words)
-        word = int(words[j])
-        w = bc.Z[word]
-        v = bc._lat.hop(w)
-        back = bc._read_hop(bc._MA_tot, v)
-        returned = bc._residual(w, back)
-        match = (z.conj() @ returned).real / bc.n
-        if match <= bc._grain_noise + returned.norm() * float(np.sqrt(np.log(bc.n))) / bc.n:
-            return bc._retrospective_name(z, words)
-        # Взаимная запись z → w тоже звучит при чтении w → z. Вычитаем её ток
-        # на тех же рёбрах, прежде чем сравнивать фазы с точностью до флуктуаций.
-        cross = (u.conj() * v)[bc._lat.nbr].mean(1)
-        direct = (w.conj() @ forward).real / bc.n
-        image = (back - direct * cross * w).sgn()
+        hit = bc._ma_word_match(z, words)
+        if hit is None:
+            return bc._causal_name(z, words)
+        word, image, match, power, returned = hit
         same = bc._same_phase((z.conj() @ image).real / bc.n)
         if not same and bc._mk_active:
             same = bc._motion_return(z, image) > HALF_SATURATED
             if not same:
-                same = bc._causal_named(z, w)
-            if not same:
-                rw, _rp, rsame = bc._retrospective_name(z, words)
-                same = bool(rsame and rw == bc._key_at[word])
+                same = bc._causal_name(z, words, target_word=word)[2]
         if not same and bc._views:
             rows = list(bc._views)
             level, i = (bc.Z[rows] @ returned.conj()).real.max(0)
             if level / bc.n > match + bc._floor(returned):
                 same = bc._same_view(rows[int(i)], z)
-        power = match.square() * bc.n / returned.norm().square()
-        return bc._key_at[word], float(power.clamp_max(1)), bool(same)
+        return bc._key_at[word], power, bool(same)
 
     def provenance(self, key, members=None) -> tuple[dict, dict]:
         """Отклик эпизода на сенсорных сборках и встречный ход от достроенного. Значения — амплитуды."""

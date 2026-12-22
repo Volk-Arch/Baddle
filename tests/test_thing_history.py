@@ -211,3 +211,30 @@ class ThingHistoryTests(TestCase):
         broken = _sleep(broken)
         self.assertEqual(broken.now().name_for(broken.project(A))[::2], (None, False))
         self.assertEqual(broken.now().name_for(broken.project(B))[::2], (None, False))
+
+    def test_causal_diamond_recovers_intermediate_stages_between_puppy_and_adult(self):
+        """Причинный ромб `C[A] ∩ Cᵀ[D]` (Commit_Labs) выделяет промежуточные стадии B и C
+        между щенком A и взрослой собакой D при нуле зрительных строк в ОЗУ — и пуст для
+        обратного направления D → A или постороннего Y."""
+        A, B, C, D, Y, _Z = self._orthogonal_stages(41)
+        bc = BeliefCore(2048, k_bonds=32)
+        bc._use_labels = False
+        _show_arc(bc, _morph(A, B))
+        bc = _sleep(bc)
+        _show_arc(bc, _morph(B, C))
+        bc = _sleep(bc)
+        _show_arc(bc, _morph(C, D))
+        bc = _sleep(bc)
+
+        zB, zC = bc._cue(bc.project(B)), bc._cue(bc.project(C))
+        diamond = bc.causal_diamond(bc.project(A), bc.project(D))
+        self.assertTrue(diamond, "причинный ромб A ≺ z ≺ D должен найти промежуточные стадии")
+        # Промежуточные волны ромба действительно резонируют с B и C!
+        hit_b = max(float((d["wave"].conj() @ zB).real / bc.n) for d in diamond)
+        hit_c = max(float((d["wave"].conj() @ zC).real / bc.n) for d in diamond)
+        self.assertGreater(hit_b, 0.35, f"стадия B не попала в ромб: {hit_b:.3f}")
+        self.assertGreater(hit_c, 0.35, f"стадия C не попала в ромб: {hit_c:.3f}")
+
+        # Антисимметрия причинного порядка: ромб D → A и ромб A → Y пусты!
+        self.assertEqual(bc.causal_diamond(bc.project(D), bc.project(A)), [])
+        self.assertEqual(bc.causal_diamond(bc.project(A), bc.project(Y)), [])
