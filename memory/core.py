@@ -933,9 +933,9 @@ class Core:
     def _motion_return(self, z, image=None):
         return self._view_return(z, image).real
 
-    def _causal_named(self, z, w) -> bool:
+    def _causal_named(self, z, w, max_hops: int = 4) -> bool:
         """Подтверждает тождество на многостадийной эволюции: `z` лежит на прожитой дуге MK
-        и имеет в ME ортогонального к `z` причинного предка, связанного с `w` в MA."""
+        и имеет в ME причинного предка (до `max_hops` шагов назад), связанного с `w` в MA."""
         center = z.conj() * self._read_hop(self._MK_tot, z)
         ret = (z.conj() @ center) / self.n
         if float(ret.real) <= HALF_SATURATED:
@@ -945,19 +945,64 @@ class Core:
         sz = float((w.conj() @ self._read_hop(self._MA_tot, uz)).real / self.n)
         c_unit = (center * ret.conj()).sgn()
         for probe in (z, c_unit):
-            back_me = self._bond_read_back(self._ME_tot, probe)
-            if float(back_me.norm()) <= 1e-9:
-                continue
-            u_pred = self._cue(back_me)
-            dot = float((uz.conj() @ u_pred).real / self.n)
-            reply = self._read_hop(self._MA_tot, u_pred)
-            fl_p = float(self._floor(reply))
-            sp = float((w.conj() @ reply).real / self.n)
-            # Либо шаг назад по ME строго усиливает связь с именем (многостадийная эволюция),
-            # либо предок строго ортогонален текущему виду и сам знает имя (возврат стадии).
-            if sp > sz + fl_p or (dot <= fl_u and sp > fl_p):
-                return True
+            cur = probe
+            for _ in range(max_hops):
+                back_me = self._bond_read_back(self._ME_tot, cur)
+                if float(back_me.norm()) <= 1e-9:
+                    break
+                u_pred = self._cue(back_me)
+                dot = float((uz.conj() @ u_pred).real / self.n)
+                reply = self._read_hop(self._MA_tot, u_pred)
+                fl_p = float(self._floor(reply))
+                sp = float((w.conj() @ reply).real / self.n)
+                # Либо шаг назад по ME строго усиливает связь с именем (многостадийная эволюция),
+                # либо предок строго ортогонален текущему виду и сам знает имя (возврат стадии).
+                if sp > sz + fl_p or (dot <= fl_u and sp > fl_p):
+                    return True
+                cur = u_pred
         return False
+
+    def _retrospective_name(self, z, words, max_hops: int = 4):
+        """Ретроспективное чтение причинного порядка ME вперёд (A → B → C → D):
+        если вещь `z` лежит на прожитой дуге MK и по направленным связям ME ведёт к более позднему
+        состоянию своей истории, которое узнало имя `w` в MA, возвращает `(word_key, power, True)`."""
+        if not self._mk_active or not words.numel():
+            return None, 0.0, False
+        center = z.conj() * self._read_hop(self._MK_tot, z)
+        ret = (z.conj() @ center) / self.n
+        if float(ret.real) <= HALF_SATURATED:
+            return None, 0.0, False
+        c_unit = (center * ret.conj()).sgn()
+        for start in (z, c_unit):
+            cur = start
+            for _ in range(max_hops):
+                nxt = self._bond_read(self._ME_tot, cur)
+                if float(nxt.norm()) <= 1e-9:
+                    break
+                cur = self._cue(nxt)
+                # Идём только по реально прожитым стадиям истории (лежит на дуге MK)
+                if self._motion_return(cur) <= HALF_SATURATED:
+                    break
+                u_cur = self._lat.hop(cur)
+                forward = self._residual(cur, self._read_hop(self._MA_tot, u_cur))
+                peak, j = self._response(forward, words).max(0)
+                if peak <= self._grain_noise:
+                    continue
+                word = int(words[j])
+                w = self.Z[word]
+                v = self._lat.hop(w)
+                back = self._read_hop(self._MA_tot, v)
+                returned = self._residual(w, back)
+                match = (cur.conj() @ returned).real / self.n
+                if match <= self._grain_noise + returned.norm() * float(np.sqrt(np.log(self.n))) / self.n:
+                    continue
+                cross = (u_cur.conj() * v)[self._lat.nbr].mean(1)
+                direct = (w.conj() @ forward).real / self.n
+                image = (back - direct * cross * w).sgn()
+                if float((cur.conj() @ image).real / self.n) > HALF_SATURATED or self._motion_return(cur, image) > HALF_SATURATED:
+                    power = match.square() * self.n / returned.norm().square()
+                    return self._key_at[word], float(power.clamp_max(1)), True
+        return None, 0.0, False
 
     def _same_view(self, r, cue):
         """У прежнего образца должно хватить прожитого изменения на остаток нового вида."""

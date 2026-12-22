@@ -172,7 +172,7 @@ class Now:
         forward = bc._residual(z, bc._read_hop(bc._MA_tot, u))
         peak, j = bc._response(forward, words).max(0)
         if peak <= bc._grain_noise:
-            return None, 0., False
+            return bc._retrospective_name(z, words)
         word = int(words[j])
         w = bc.Z[word]
         v = bc._lat.hop(w)
@@ -180,7 +180,7 @@ class Now:
         returned = bc._residual(w, back)
         match = (z.conj() @ returned).real / bc.n
         if match <= bc._grain_noise + returned.norm() * float(np.sqrt(np.log(bc.n))) / bc.n:
-            return None, 0., False
+            return bc._retrospective_name(z, words)
         # Взаимная запись z → w тоже звучит при чтении w → z. Вычитаем её ток
         # на тех же рёбрах, прежде чем сравнивать фазы с точностью до флуктуаций.
         cross = (u.conj() * v)[bc._lat.nbr].mean(1)
@@ -191,6 +191,9 @@ class Now:
             same = bc._motion_return(z, image) > HALF_SATURATED
             if not same:
                 same = bc._causal_named(z, w)
+            if not same:
+                rw, _rp, rsame = bc._retrospective_name(z, words)
+                same = bool(rsame and rw == bc._key_at[word])
         if not same and bc._views:
             rows = list(bc._views)
             level, i = (bc.Z[rows] @ returned.conj()).real.max(0)

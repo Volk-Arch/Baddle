@@ -168,3 +168,46 @@ class ThingHistoryTests(TestCase):
         _show_arc(only_one, _morph(core, mix(core, p1), 7), word_wave=voice)
         only_one = _sleep(only_one)
         self.assertIsNone(only_one.now().name_for(only_one.project(mix(p2, p3, p4)))[0])
+
+    def test_retrospective_naming_adult_to_puppy_across_sleep(self):
+        """Причинный порядок пишется вперёд (A → B → C → D), но читается в обе стороны:
+        щенок A, подросток B и молодая C прожиты МОЛЧА через сны; имя даётся ТОЛЬКО взрослой собаке D.
+        После сна и перезагрузки прежний щенок A (и B, C, D) узнаётся под этим именем — 3/3 сидов,
+        тогда как несвязанный посторонний Y и разорванная история честно дают (None, False)."""
+        for idx, seed in enumerate((41, 73, 137)):
+            A, B, C, D, Y, _Z = self._orthogonal_stages(seed)
+            rng = np.random.default_rng(500 + idx)
+            voice = rng.uniform(0, 2 * np.pi, 2048)
+
+            bc = BeliefCore(2048, k_bonds=32)
+            bc._use_labels = False
+            # A → B (молча!) → сон → B → C (молча!) → сон → C → D (имя ТОЛЬКО здесь!) → сон
+            _show_arc(bc, _morph(A, B))
+            bc = _sleep(bc)
+            _show_arc(bc, _morph(B, C))
+            bc = _sleep(bc)
+            word = _show_arc(bc, _morph(C, D), word_wave=voice)
+            bc = _sleep(bc)
+
+            self.assertFalse(bool((bc.area == THING).any()))
+            now = bc.now()
+            for stage_name, vec in (("D", D), ("C", C), ("B", B), ("A", A)):
+                self.assertEqual(
+                    now.name_for(bc.project(vec))[::2],
+                    (word, True),
+                    f"seed={seed}: стадия {stage_name} не узнала позднее имя",
+                )
+            # Отрицательный контроль 1: посторонний Y (даже виденный в отдельной дуге без связи с D)
+            self.assertEqual(now.name_for(bc.project(Y))[::2], (None, False))
+
+        # Отрицательный контроль 2: A→B (молча) и отдельно C→D (с именем) БЕЗ связующего B→C → A безымянный!
+        A, B, C, D, _Y, _Z = self._orthogonal_stages(41)
+        voice = np.random.default_rng(601).uniform(0, 2 * np.pi, 2048)
+        broken = BeliefCore(2048, k_bonds=32)
+        broken._use_labels = False
+        _show_arc(broken, _morph(A, B))
+        broken = _sleep(broken)
+        _show_arc(broken, _morph(C, D), word_wave=voice)
+        broken = _sleep(broken)
+        self.assertEqual(broken.now().name_for(broken.project(A))[::2], (None, False))
+        self.assertEqual(broken.now().name_for(broken.project(B))[::2], (None, False))
