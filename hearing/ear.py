@@ -50,8 +50,8 @@ class Ear:
     # ── чтение ──
     def read(self, text: str, limit: int | None = None) -> list:
         """Текст абзаца → [[слова предложения]]; незнакомые слова ухо учит от рта, слово без кода выпадает."""
-        from itertools import islice
-        return [ws for ws in self._known(list(islice(self._phrases(text), limit))) if ws]
+        sents = self._sentences(text)
+        return [ws for ws in self._known(sents if limit is None else sents[:limit]) if ws]
 
     def code(self, word: str):
         """Код слова — его звук своим голосом; несказанное — сказать ртом; рта нет — None."""

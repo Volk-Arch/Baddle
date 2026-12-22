@@ -189,6 +189,8 @@ class Now:
         same = bc._same_phase((z.conj() @ image).real / bc.n)
         if not same and bc._mk_active:
             same = bc._motion_return(z, image) > HALF_SATURATED
+            if not same:
+                same = bc._causal_named(z, w)
         if not same and bc._views:
             rows = list(bc._views)
             level, i = (bc.Z[rows] @ returned.conj()).real.max(0)

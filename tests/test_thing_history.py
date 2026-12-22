@@ -1,0 +1,170 @@
+"""Причинная история вещей в 10D квазикристалле WaveCore (MA / ME / MK):
+эволюция вида («щенок → взрослая собака»), перекрытие без саккады, сборка из частей."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+import numpy as np
+
+from memory.field import BeliefCore, GRAIN_S, THING, WORD
+
+
+def _roundtrip(bc: BeliefCore) -> BeliefCore:
+    from house.bundle import _pack_binary, _unpack_binary
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "history.baddle"
+        with path.open("wb") as f:
+            _pack_binary({"soul": {"belief_core": bc.to_dict()}, "hearing": {"codes": {}}}, f)
+        return BeliefCore.from_dict(_unpack_binary(path)["soul"]["belief_core"])
+
+
+def _morph(u: np.ndarray, v: np.ndarray, steps: int = 9) -> list[np.ndarray]:
+    """Плавный ортогональный поворот вектора вида u → v (сохраняя единичную норму)."""
+    u = u / np.linalg.norm(u)
+    v = v / np.linalg.norm(v)
+    out = []
+    for alpha in np.linspace(0.0, 1.0, steps):
+        w = (1.0 - alpha) * u + alpha * v
+        out.append(w / np.linalg.norm(w))
+    return out
+
+
+def _show_arc(bc: BeliefCore, vecs: list[np.ndarray], word_wave=None, dt: float = 3 * GRAIN_S):
+    t0 = bc.lived_to
+    w_key = None
+    if word_wave is not None:
+        w_key = bc.input(WORD, word_wave, t0, t0 + len(vecs) * dt)
+    for i, vec in enumerate(vecs):
+        t = bc.lived_to
+        bc.input(THING, bc.project(vec), t, t + dt, onset=i == 0)
+        bc.live_to(t + dt)
+    return w_key
+
+
+def _sleep(bc: BeliefCore) -> BeliefCore:
+    bc.wake_at(0, slept=28800)
+    bc._sweep()
+    return _roundtrip(bc)
+
+
+class ThingHistoryTests(TestCase):
+    def _orthogonal_stages(self, seed: int = 41, dim: int = 96):
+        rng = np.random.default_rng(seed)
+        q, _ = np.linalg.qr(rng.standard_normal((dim, 6)))
+        return [q[:, i] for i in range(6)]
+
+    def test_puppy_to_adult_across_encounters_and_sleep(self):
+        A, B, C, D, _E, _F = self._orthogonal_stages(41)
+        rng = np.random.default_rng(101)
+        voice = rng.uniform(0, 2 * np.pi, 2048)
+
+        # 1) Полная причинная цепочка A→B (с именем) → сон → B→C (молча) → сон → C→D (молча) → сон.
+        bc = BeliefCore(2048, k_bonds=32)
+        bc._use_labels = False
+        word = _show_arc(bc, _morph(A, B), word_wave=voice)
+        bc = _sleep(bc)
+        _show_arc(bc, _morph(B, C))
+        bc = _sleep(bc)
+        _show_arc(bc, _morph(C, D))
+        bc = _sleep(bc)
+
+        self.assertFalse(bool((bc.area == THING).any()))
+        self.assertEqual(bc.now().name_for(bc.project(D))[::2], (word, True))
+
+        # 2) Контроль: прямой скачок A→B к D без промежуточных стадий B→C→D не узнаёт D.
+        direct = BeliefCore(2048, k_bonds=32)
+        direct._use_labels = False
+        _show_arc(direct, _morph(A, B), word_wave=voice)
+        direct = _sleep(direct)
+        self.assertEqual(direct.now().name_for(direct.project(D))[::2], (None, False))
+
+        # 3) Контроль: нарушенный причинный порядок (C→D показана ДО B→C) не переносит имя на D.
+        swapped = BeliefCore(2048, k_bonds=32)
+        swapped._use_labels = False
+        _show_arc(swapped, _morph(A, B), word_wave=voice)
+        swapped = _sleep(swapped)
+        _show_arc(swapped, _morph(C, D))
+        swapped = _sleep(swapped)
+        _show_arc(swapped, _morph(B, C))
+        swapped = _sleep(swapped)
+        self.assertEqual(swapped.now().name_for(swapped.project(D))[::2], (None, False))
+
+    def test_long_single_fixation_evolution_bridges_orthogonal_endpoints(self):
+        A, B, C, D, _E, _F = self._orthogonal_stages(53)
+        rng = np.random.default_rng(202)
+        voice = rng.uniform(0, 2 * np.pi, 2048)
+        chain = _morph(A, B, 7) + _morph(B, C, 7)[1:] + _morph(C, D, 7)[1:]
+
+        bc = BeliefCore(2048, k_bonds=32)
+        bc._use_labels = False
+        dt = 3 * GRAIN_S
+        # Имя звучит ТОЛЬКО в начале (на стадии A), дальше длинная непрерывная эволюция A→B→C→D.
+        word = bc.input(WORD, voice, 0.0, 5 * dt)
+        for i, vec in enumerate(chain):
+            t = bc.lived_to
+            bc.input(THING, bc.project(vec), t, t + dt, onset=i == 0)
+            bc.live_to(t + dt)
+        bc = _sleep(bc)
+        self.assertEqual(bc.now().name_for(bc.project(D))[::2], (word, True))
+
+        # Контроль: резкая перестановка без плавного пути рвёт фиксацию и не даёт имени D.
+        broken = BeliefCore(2048, k_bonds=32)
+        broken._use_labels = False
+        broken.input(WORD, voice, 0.0, 3 * dt)
+        for i, vec in enumerate([A, A, A, D, D, D]):
+            t = broken.lived_to
+            broken.input(THING, broken.project(vec), t, t + dt, onset=i == 0)
+            broken.live_to(t + dt)
+        broken = _sleep(broken)
+        self.assertEqual(broken.now().name_for(broken.project(D))[::2], (None, False))
+
+    def test_passing_occluder_without_saccade_does_not_corrupt_or_steal_identity(self):
+        A, B, X, _D, _E, _F = self._orthogonal_stages(67)
+        rng = np.random.default_rng(303)
+        voice = rng.uniform(0, 2 * np.pi, 2048)
+
+        bc = BeliefCore(2048, k_bonds=32)
+        bc._use_labels = False
+        dt = 3 * GRAIN_S
+        word = _show_arc(bc, _morph(A, B, 7), word_wave=voice, dt=dt)
+
+        # Перед вещью проходит чужой объект X БЕЗ саккады (onset=False), затем возвращается B.
+        for vec in [X, X, X, B, B, B]:
+            t = bc.lived_to
+            bc.input(THING, bc.project(vec), t, t + dt, onset=False)
+            bc.live_to(t + dt)
+
+        bc = _sleep(bc)
+        self.assertEqual(bc.now().name_for(bc.project(B))[::2], (word, True))
+        self.assertEqual(bc.now().name_for(bc.project(X))[::2], (None, False))
+
+    def test_parts_seen_separately_with_core_assemble_together_for_first_time(self):
+        core, p1, p2, p3, p4, _f = self._orthogonal_stages(89)
+        rng = np.random.default_rng(404)
+        voice = rng.uniform(0, 2 * np.pi, 2048)
+
+        def mix(*vs):
+            s = sum(vs)
+            return s / np.linalg.norm(s)
+
+        bc = BeliefCore(2048, k_bonds=32)
+        bc._use_labels = False
+        # Ядро названо в 1-й встрече; части p2, p3, p4 показаны позже с ядром молча.
+        word = _show_arc(bc, _morph(core, mix(core, p1), 7), word_wave=voice)
+        bc = _sleep(bc)
+        for part in (p2, p3, p4):
+            _show_arc(bc, _morph(core, mix(core, part), 7))
+            bc = _sleep(bc)
+
+        # Впервые все части (p1 + p2 + p3 + p4) показаны вместе БЕЗ ядра!
+        assembled = mix(p1, p2, p3, p4)
+        name, power, _same = bc.now().name_for(bc.project(assembled))
+        self.assertEqual(name, word)
+        self.assertGreater(power, 0.02)
+
+        # Контроль: без встреч с p2, p3, p4 их комбинация не знает имени.
+        only_one = BeliefCore(2048, k_bonds=32)
+        only_one._use_labels = False
+        _show_arc(only_one, _morph(core, mix(core, p1), 7), word_wave=voice)
+        only_one = _sleep(only_one)
+        self.assertIsNone(only_one.now().name_for(only_one.project(mix(p2, p3, p4)))[0])

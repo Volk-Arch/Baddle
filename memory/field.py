@@ -12,7 +12,7 @@ import numpy as np
 from house.device import torch_device
 from house.laws import TWO_PI
 from memory import echo, timewaves
-from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
+from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, HALF_SATURATED, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
                          TAU_S, THING, WORD, Core, grain_of)
 from memory.crystal import Resonator, clock, lattice as _crystal_lattice
 
@@ -39,6 +39,7 @@ class BeliefCore(Core):
         self._echoes = {}
         self._scene = {}
         self._views = {}
+        self._view_link = {}
         self._spectral: dict[int, int] = {}
         self._changed: set[int] = set()
         self._born = 0
@@ -101,6 +102,17 @@ class BeliefCore(Core):
               label: "str | None" = None, replay: bool = False,
               stream: str | None = None) -> str:
         now = self._driving(area)
+        zin = None if wave is None else self._z(wave)
+        # Внезапный разрыв вида при удержании без саккады (перекрытие чужим объектом):
+        # сворачиваем прошлый след чистым и начинаем новый вход, не смешивая две истории.
+        if area == THING and not onset and not replay and now is not None and zin is not None:
+            r_now = self._r(now)
+            link = self._view_link[r_now] if r_now in self._view_link else None
+            if link is not None and float((link[0].conj() @ zin).real / self.n) <= HALF_SATURATED:
+                self._fold_views([r_now])
+                self._view_link.pop(r_now, None)
+                self._src = [e for e in self._src if e[0] != r_now]
+                onset = True
         if not onset and now is not None:
             k = now
         else:
@@ -117,6 +129,10 @@ class BeliefCore(Core):
             if label and self._use_labels:
                 self._labels.setdefault(k, str(label))
             self._last[area] = k
+            if area == THING and not replay and zin is not None:
+                w_key, _pwr, same = self.now().name_for(zin)
+                id_wave = self.Z[self._r(w_key)].clone() if (same and w_key is not None and w_key in self) else None
+                self._view_link[self._r(k)] = [zin.clone(), id_wave, zin.clone()]
         # Поток разделяет последовательности слов. Одинаковый вид имеет одну экспозицию.
         self._sound(k, wave, t0, t1, replay, stream if area == WORD else None, onset)
         return k
@@ -150,6 +166,7 @@ class BeliefCore(Core):
         self._front = None
         self._echoes.clear()
         self._scene.clear()
+        self._view_link.clear()
         self.H.zero_()
         self.H_play = None
         self.clear_goal()
@@ -250,6 +267,15 @@ class BeliefCore(Core):
                 continue
             current = timewaves.imprint(trace, self._lat)
             delta = current if delta is None else delta + current
+            # Причинный переход от начала дуги к её центру и концу в ME.
+            link = self._view_link[r] if r in self._view_link else None
+            if link is not None and link[0] is not None and link[2] is not None:
+                center_m = trace[1][0].sgn()
+                step_me = min(1.0, float(trace[0]) / TAU_S)
+                if not self._same_phase((link[2].conj() @ link[0]).real / self.n):
+                    self._bond_write_both(self.ME[0], self._ME_tot, link[2], link[0] * step_me)
+                if not self._same_phase((link[2].conj() @ center_m).real / self.n):
+                    self._bond_write_both(self.ME[0], self._ME_tot, link[2], center_m * step_me)
         if delta is not None:
             # На каждом узле вход замещает только сонаправленную часть старого тока.
             power = delta.abs().square().sum(1, keepdim=True)
@@ -265,6 +291,8 @@ class BeliefCore(Core):
         if not rows:
             return
         self._fold_views(rows)
+        for r in rows:
+            self._view_link.pop(r, None)
         ix = torch.as_tensor(rows, device=dev)
         for name in _ROWS + _WAVES:
             getattr(self, name)[ix] = 0

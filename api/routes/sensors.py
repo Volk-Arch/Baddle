@@ -203,6 +203,9 @@ def api_mind_state():
             "sleep_pressure": round(float(rt.night.pressure(now.mass())), 2),
             "theme": now.theme(8),
             "held": held,
+            "has_rules": bc.MR is not None,
+            "has_goal": bc.H_goal is not None,
+            "attend": bc.attend_stats(),
         })
 
 

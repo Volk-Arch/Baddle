@@ -114,27 +114,8 @@ def render(rt, mode, text="", *, target=None):
 
 
 def say_words(words: list[str]) -> dict[str, np.ndarray]:
-    """Одним процессом piper (строка → файл, порядок файлов = порядок строк) → {слово: волна на SR}; слово с пустой
-    волной отсутствует, не нули; файлов не столько, сколько слов, — рот разошёлся со словами: исключение."""
-    words = [str(w) for w in words if str(w).strip()]
-    if not words:
-        return {}
-    out_dir = tempfile.mkdtemp(prefix="baddle_piper_words_")   # своя папка на партию
-    try:
-        subprocess.run([_exe()] + _voice() + ["--output_dir", out_dir],
-                       input=("\n".join(words) + "\n").encode("utf-8"), cwd=os.path.join(_dir(), "piper"),
-                       capture_output=True, timeout=60 + 2 * len(words), check=True)
-        files = sorted(glob.glob(os.path.join(out_dir, "*.wav")))
-        if len(files) != len(words):
-            raise RuntimeError(f"рот разошёлся со словами: {len(files)} файлов на {len(words)} слов")
-        out = {}
-        for w, f in zip(words, files):
-            x = _spoken(f)
-            if x.size > 0:
-                out[w] = x
-        return out
-    finally:
-        shutil.rmtree(out_dir, ignore_errors=True)
+    """Одним процессом piper → {слово: волна на SR}; единая реализация через `say_words_with_ipa`."""
+    return say_words_with_ipa(words)[0]
 
 
 def voice_signature() -> tuple:

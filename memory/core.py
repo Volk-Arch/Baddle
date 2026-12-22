@@ -420,18 +420,35 @@ class Core:
 
 
     def _context_wave(self, key: str):
-        """Дистрибутивный контекстный отпечаток сборки в 10D кристалле: какие слова/контексты с ней со-встречаются (`MA + ME`).
-        Две сборки из одного функционального класса (напр. «волк» и «заяц», встречавшиеся в общих контекстах),
-        имеют резонирующие контекстные волны даже при совершенно ортогональных акустических кодах `Z`!"""
+        """Дистрибутивный контекстный отпечаток сборки в 10D кристалле: какие слова с ней со-встречаются
+        в `MA + ME`, в центрированном словесном базисе `Z - _axes()` (без чанков, сердца и общего фона голоса).
+        Две сборки из одного функционального класса (напр. «волк» и «рысь») имеют резонирующие контекстные волны
+        как на синтетических фазах, так и на живой речи Piper."""
         torch, dev = torch_device()
         if key not in self:
             return torch.zeros(self.n, dtype=torch.complex64, device=dev)
-        z = self.Z[self._r(key)]
+        r = self._r(key)
+        z = self.Z[r]
         y = self._bond_read(self._MA_tot + self._ME_tot, z)
-        nrm = float(torch.linalg.vector_norm(y))
-        if nrm <= 1e-6:
+        y_nrm = float(torch.linalg.vector_norm(y))
+        if y_nrm <= 1e-6:
             return z
-        return y * (float(np.sqrt(self.n)) / nrm)
+        m = self._m
+        pop = (self.live[:m] & (self.area[:m] == WORD)).nonzero().flatten()
+        pop = pop[pop != r]
+        if pop.numel() > 0:
+            Zc = self.Z[pop] - self._axes()[pop]
+            sc = (Zc.conj() @ y).real / self.n
+            med = float(sc.median()) if sc.numel() >= 3 else 0.0
+            mad = float((sc - med).abs().median()) * 1.4826 if sc.numel() >= 3 else 0.0
+            bar = max(med + 1.5 * mad, TWO_SIGMA / float(np.sqrt(2.0 * self.n)))
+            w = (sc - bar).clamp_min(0.0)
+            if float(w.sum()) > 1e-6:
+                c = (w.to(self.Z.dtype)[:, None] * Zc).sum(dim=0)
+                cn = float(torch.linalg.vector_norm(c))
+                if cn > 1e-6:
+                    return c * (float(np.sqrt(self.n)) / cn)
+        return torch.zeros(self.n, dtype=torch.complex64, device=dev)
 
     def bind_rule(self, premise_keys: list[str], conclusion_key: str, weight: float = 1.0) -> None:
         """2-й кортикальный этаж (`MR`): записывает абстрактное правило `контекстный класс(premise) → conclusion`.
@@ -508,14 +525,18 @@ class Core:
         return power * (power >= self.x_min)
 
     def _backward(self, target, rows):
-        """Сопряжённое чтение возвращает причины в координатах hop."""
+        """Сопряжённое чтение возвращает причины в координатах hop (в центрированном базисе без фона голоса)."""
         torch, _ = torch_device()
+        self._axes()
+        Zc = self._zc_buf
         y = self._bond_read_back(self._ME_tot, target)
         # Ограничиваем временный тензор (пакет × n × k), не число кандидатов.
-        return torch.cat([self._passage(y, self._lat.hop(self.Z[r])) for r in rows.split(16)])
+        return torch.cat([self._passage(y, self._lat.hop(Zc[r])) for r in rows.split(16)])
 
     def _return_path(self, start, end, limit, area):
         """От цели назад по ME. Вперёд проходят только встречные отклики."""
+        self._axes()
+        Zc = self._zc_buf
         pop = (self.live[:self._m] & (self.area[:self._m] == area)).nonzero().flatten()
         origin = pop == start
         reached = pop == end
@@ -529,7 +550,7 @@ class Core:
             rows = front.nonzero().flatten()
             active, power = pop[rows], front[rows]
             fronts.append((active, power))
-            source = power.to(self.Z.dtype) @ self.Z[active]
+            source = power.to(self.Z.dtype) @ Zc[active]
             front = self._backward(source, pop).masked_fill(reached, 0)
             if not front.any():
                 return []
@@ -538,7 +559,7 @@ class Core:
         path = []
         for active, power in reversed(fronts):
             forward = self._bond_read(self._ME_tot, self.Z[start])
-            both = self._passage(forward, self.Z[active]) * power
+            both = self._passage(forward, Zc[active]) * power
             if not both.any():
                 return []
             start = int(active[both.argmax()])
@@ -912,6 +933,32 @@ class Core:
     def _motion_return(self, z, image=None):
         return self._view_return(z, image).real
 
+    def _causal_named(self, z, w) -> bool:
+        """Подтверждает тождество на многостадийной эволюции: `z` лежит на прожитой дуге MK
+        и имеет в ME ортогонального к `z` причинного предка, связанного с `w` в MA."""
+        center = z.conj() * self._read_hop(self._MK_tot, z)
+        ret = (z.conj() @ center) / self.n
+        if float(ret.real) <= HALF_SATURATED:
+            return False
+        uz = self._lat.hop(z)
+        fl_u = float(self._floor(uz))
+        sz = float((w.conj() @ self._read_hop(self._MA_tot, uz)).real / self.n)
+        c_unit = (center * ret.conj()).sgn()
+        for probe in (z, c_unit):
+            back_me = self._bond_read_back(self._ME_tot, probe)
+            if float(back_me.norm()) <= 1e-9:
+                continue
+            u_pred = self._cue(back_me)
+            dot = float((uz.conj() @ u_pred).real / self.n)
+            reply = self._read_hop(self._MA_tot, u_pred)
+            fl_p = float(self._floor(reply))
+            sp = float((w.conj() @ reply).real / self.n)
+            # Либо шаг назад по ME строго усиливает связь с именем (многостадийная эволюция),
+            # либо предок строго ортогонален текущему виду и сам знает имя (возврат стадии).
+            if sp > sz + fl_p or (dot <= fl_u and sp > fl_p):
+                return True
+        return False
+
     def _same_view(self, r, cue):
         """У прежнего образца должно хватить прожитого изменения на остаток нового вида."""
         if self._same_phase((self.Z[r].conj() @ cue).real / self.n):
@@ -1229,6 +1276,8 @@ class Core:
     def _instar(self, on) -> None:
         torch, _dev = torch_device()
         ended = False
+        word_waves = [self.Z[r] for r, _k0, _k1, _z, dream, _s in on
+                      if not dream and int(self.area[r]) == WORD]
         for r, _k0, k1, zin, dream, _stream in on:
             ended |= self._k >= k1
             if zin is None:
@@ -1237,7 +1286,26 @@ class Core:
             if int(self.area[r]) == THING and not dream:
                 # Постоянная мода экспозиции и вычитаемый из неё взгляд имеют одну меру времени.
                 w = GRAIN_S / TAU_S
-                self._views[r] = timewaves.observe(self._views.get(r), zin, self._lat.omega, GRAIN_S)
+                link = self._view_link[r] if r in self._view_link else None
+                if link is None:
+                    link = [zin.clone(), None, zin.clone()]
+                    self._view_link[r] = link
+                if link[1] is None and word_waves:
+                    link[1] = word_waves[0].clone()
+                # Многосегментная эволюция в одной длинной фиксации: как только прошлый кадр
+                # `link[0]` стал ортогонален началу сегмента `link[2]`, а новый `zin` непрерывен
+                # с `link[0]` — сворачиваем полную завершённую дугу в MK+ME и начинаем следующую.
+                cur_trace = self._views[r] if r in self._views else None
+                if cur_trace is not None and cur_trace[0] >= 6 * GRAIN_S:
+                    at_end = float((link[2].conj() @ link[0]).real / self.n) <= float(self._floor(link[2]))
+                    if at_end and float((link[0].conj() @ zin).real / self.n) > HALF_SATURATED:
+                        prev_z = link[0].clone()
+                        self._fold_views([r])
+                        link[2] = prev_z
+                        self._views[r] = timewaves.observe(None, prev_z, self._lat.omega, GRAIN_S)
+                self._views[r] = timewaves.observe(self._views[r] if r in self._views else None,
+                                                   zin, self._lat.omega, GRAIN_S)
+                link[0] = zin.clone()
             self._changed.add(r)
             self.lex[r] += w * zin
             self.wt[r] += w
@@ -1295,6 +1363,11 @@ class Core:
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
         sound = [(z.sgn(), a) for z, a, _ in self._incident]
         waves = sound + [(z, 1.0) for z in held.values()]
+        # Если вещь удерживает узнанную идентичность и внешнее слово сейчас не звучит,
+        # её волна-идентичность участвует в том же общем законе со-удержания MA.
+        if not any(int(self.area[r]) == WORD for r in held):
+            waves.extend((self._view_link[r][1], 1.0) for r in held
+                         if int(self.area[r]) == THING and r in self._view_link and self._view_link[r][1] is not None)
         if self.H_goal is not None and any(self._same_phase((z @ self.H_goal.conj()).real / self.n)
                                            for z, _ in waves):
             self.clear_goal()

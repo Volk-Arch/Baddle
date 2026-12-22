@@ -64,15 +64,20 @@ def _impressions(now, amplitudes):
 
 
 def recalled(substrate, episodes, *, selected=None) -> list[str]:
-    """Слова из MC, сопутствующие ощущения и ассоциации из MK."""
+    """Слова из MC, сопутствующие ощущения из MK и префронтальные выводы (MR / ME / внимание)."""
     bc, hc = substrate.belief_core, substrate.hippocampus
     now = bc.now()
     picked = recalled_keys(substrate, episodes) if selected is None else selected
     lines: list[str] = []
+    recalled_words: set[str] = set()
+    recalled_sets: list[set[str]] = []
     for whole in picked:
         if whole not in hc:
             continue
         members = now.members(whole)
+        mset = set(members)
+        recalled_words.update(mset)
+        recalled_sets.append(mset)
         text = " ".join(w for k in members for w in [now.voice(k)] if w)
         sensed, inferred = now.provenance(whole, members)
         heard = any(k in sensed for k in members)
@@ -88,6 +93,57 @@ def recalled(substrate, episodes, *, selected=None) -> list[str]:
         if inferred:
             line += f"\n    Тогда мысленно возникло — {_impressions(now, inferred)}"
         lines.append(line)
+
+    # Живое подключение префронтальной коры (MR, ME-план и 5-й уровень внимания)
+    # только при реальном входящем обращении (`episodes` не пуст).
+    if episodes:
+        in_words = list(dict.fromkeys(
+            w for ep in episodes if ep in bc for w in now.members(ep) if w in bc
+        ))
+        in_set = set(in_words)
+
+        # 1) Обобщение по абстрактным правилам 2-го этажа (MR): только новое следствие,
+        # которого нет в вопросе и которое не встречалось с `w` в одном вспомненном эпизоде.
+        if bc.MR is not None:
+            emitted_rules: set[tuple[str, str]] = set()
+            for w in in_words:
+                res = bc.infer_rule_confident(w, threshold=0.5)
+                ans = res["answer"]
+                if (not res["abstain"] and ans is not None and ans not in in_set
+                        and (w, ans) not in emitted_rules
+                        and not any(w in ms and ans in ms for ms in recalled_sets)):
+                    w_lbl, a_lbl = now.voice(w), now.voice(ans)
+                    if w_lbl and a_lbl:
+                        lines.append(f"  • по общему правилу — {w_lbl} → {a_lbl}")
+                        emitted_rules.add((w, ans))
+
+        # 2) Многошаговый причинный маршрут в ME (goal_plan) между знакомыми понятиями вопроса
+        # через вспомненные (не из вопроса!) промежуточные шаги.
+        plan_words = [w for w in in_words if w in recalled_words]
+        if len(plan_words) >= 2:
+            saved_goal = bc.H_goal
+            best_plan = None
+            for i, a in enumerate(plan_words):
+                for b in plan_words[i + 1:]:
+                    plan = bc.goal_plan(a, b, max_hops=6)
+                    if (plan["reached"] and len(plan["path"]) >= 3 and plan["min_visibility"] >= 0.5
+                            and not any(k in in_set for k in plan["path"][1:-1])):
+                        if best_plan is None or len(plan["path"]) < len(best_plan["path"]):
+                            best_plan = plan
+            bc.H_goal = saved_goal
+            if best_plan is not None:
+                route = [now.voice(k) for k in best_plan["path"]]
+                if all(route):
+                    lines.append("  • путь в опыте — " + " → ".join(route))
+
+        # 3) 5-й уровень обучения внимания (attend + attend_feedback) на успешном припоминании.
+        if in_words and recalled_words:
+            cue_w = max(in_words, key=lambda k: float(bc.span[bc._r(k)]))
+            targets = [k for k in recalled_words if k in bc and k not in in_set]
+            if targets:
+                target_w = max(targets, key=lambda k: float(bc.span[bc._r(k)]))
+                bc.attend(cue_w, mode="auto")
+                bc.attend_feedback(target_key=target_w)
     return lines
 
 

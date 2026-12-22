@@ -33,6 +33,12 @@ class Hippocampus:
             # В общий опыт входит лишь то, чего ещё нет в подсказке.
             delta = bc._residual(cue, bc.Z[r])
             bc._bond_write_both(bc.MA[0], bc._MA_tot, cue, delta)
+            # Ночная консолидация 2-го этажа правил (MR): суждение «субъект → свойство»
+            # закрепляется по дистрибутивному контексту субъекта и переносится на весь класс.
+            if len(parts) == 2 and parts[0] != parts[1]:
+                subj, pred = bc._key_at[parts[0]], bc._key_at[parts[1]]
+                if subj is not None and pred is not None:
+                    bc.bind_rule([subj], pred, weight=0.5)
             count += 1
         self._pending.clear()
         return count

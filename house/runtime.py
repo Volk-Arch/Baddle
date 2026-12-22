@@ -403,12 +403,31 @@ class Runtime(PersistenceMixin):
             return self.cortex.decode_audio(w, n_iter=n_iter)
 
     def _visual_wave(self, wave):
-        """V1 записана в фазах Z. Читаем в том же базисе с текущими амплитудами x."""
+        """V1 записана в фазах Z. Если активен зрительный вход — читаем напрямую;
+        если звучит слово без зрительной строки (глаза закрыты / после сна) —
+        вызываем зрительную волну вещи из ассоциативных связей MA 10D кристалла."""
+        from memory.core import PLACE, THING
         bc = self.substrate.belief_core
+        m = bc._m
+        visual_live = False
         if wave is None:
-            m = bc._m
-            return bc.x[:m].to(bc.Z.dtype) @ bc.Z[:m]
-        return bc.Z[bc._row[wave]] if isinstance(wave, str) and wave in bc else wave
+            w = bc.x[:m].to(bc.Z.dtype) @ bc.Z[:m] if m > 0 else bc.H * 0
+            if m > 0:
+                vis_mask = bc.live[:m] & ((bc.area[:m] == THING) | (bc.area[:m] == PLACE)) & (bc.x[:m] > 0)
+                visual_live = bool(vis_mask.any())
+        elif isinstance(wave, str) and wave in bc:
+            r = bc._row[wave]
+            w = bc.Z[r]
+            visual_live = int(bc.area[r]) in (THING, PLACE)
+        else:
+            w = wave
+        if visual_live or w is None or not hasattr(w, "numel") or float(w.norm()) <= 1e-6:
+            return w
+        z = bc._cue(w)
+        evoked = bc._residual(z, bc._bond_read(bc._MA_tot, z))
+        if float(evoked.norm()) * bc.x_min <= float(bc._floor(z)):
+            return w
+        return evoked
 
     def imagine_wave(self, wave=None) -> "np.ndarray":
         """Внутренний визуальный образ V1 из активных сборок или заданной волны."""
