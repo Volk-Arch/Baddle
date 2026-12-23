@@ -81,7 +81,7 @@ class InnerEye:
 
     __slots__ = ("eye", "V", "_ecc", "_alpha", "_width", "_theta", "_sig", "_fsig", "_c", "_rec",
                  "_mu0", "_e0", "_g0", "_rot", "_d0", "_foe", "_area", "_P0", "loom", "tex",
-                 "lum", "col", "zl0", "seen0", "slip", "magno", "travel", "look_out", "unabsorbed")
+                 "lum", "col", "alive", "zl0", "seen0", "slip", "magno", "travel", "look_out", "unabsorbed")
 
     def __init__(self):
         self.eye = default_eye()
@@ -90,6 +90,7 @@ class InnerEye:
         self.tex = None  # слой: энергия по ориентациям
         self.lum = None  # слой: светлота, уровни серого
         self.col = None  # слой: цвет, единицы камеры
+        self.alive = None  # ретинотопный след самодвижущихся агентов (едет с миром, тает с TAU_S)
         self.zl0 = None  # прошлый взгляд мелких клеток левого глаза: моды, нормированные порознь (сравнение — свой ход)
         self.seen0 = None
         self._fsig = None  # σ мелкой клетки, рад
@@ -631,6 +632,27 @@ class InnerEye:
         lo, hi = _CENTRE
         local = self._transport(self.V, rot + offset, geo, delta=delta, rows=_CENTRE)
         slip = g * (offset + self.flow(io.z[lo:hi], local, self._dev().k64[lo:hi]))
+        # Память независимого движения на сетчатке (`alive` — аналог `isIndependent` из Несотри):
+        # едет со своим содержимым (поворотом `rot` ⊕ уходом от фокуса `delta`), тает за время TAU_S
+        # и питается энергетическим остатком `g * ee` сверх обычного фона шага (по аналогии с `saccade_field`:
+        # `mu` даёт 1.0 на пустых/малоконтрастных клетках сетки, а `ee` — реальная энергия перемен).
+        # Так остановившийся у перекрёстка/доски агент ещё несколько секунд помнится взглядом как «живая» сущность.
+        c_dev = self._dev()
+        a_ring, a_spoke, a_w, _adx, _ady = self._nb(*self._source(geo, rot, delta), c_dev.width64[:, None], c_dev)
+        alive_carried = self._plain(self.alive, a_ring, a_spoke, a_w)
+        seen_f = io.seen.to(torch.float32)
+        ee_g = (g * ee).to(torch.float32) * seen_f
+        zz_g = zz.to(torch.float32) * seen_f
+        zz_mean = zz_g.sum() / seen_f.sum().clamp_min(1.0)
+        rel_e = ee_g / zz_mean.clamp_min(1e-12)
+        e_med = rel_e.median()
+        e_mad = (rel_e - e_med).abs().median()
+        # Сигнал независимого движения: остаток энергии клетки выше обычного фона (med + 3·1.4826·MAD) и выше 0.25·средней энергии
+        e_bar = torch.maximum(e_med + 4.5 * e_mad, torch.full_like(e_med, 0.25))
+        e_exc = torch.clamp((rel_e - e_bar) / e_bar.clamp_min(1e-6), 0.0, 1.0) * seen_f
+        keep_a = (1.0 - io.args[8]).to(torch.float32)
+        self.alive.copy_(torch.clamp(torch.maximum(alive_carried * keep_a, e_exc), 0.0, 1.0))
+
         self.V.copy_(A)
         self.loom.copy_(q)
         cells = None if io.reader is None else self._ride(io, read, g * mu)  # до впитывания слоя
@@ -700,7 +722,7 @@ class InnerEye:
             io.body = body
             self._rec[key] = io
             if look.key is not None:
-                capture(io, io.body, (self.V, self.loom, self.tex, self.lum, self.col, self.zl0, self.seen0))
+                capture(io, io.body, (self.V, self.loom, self.tex, self.lum, self.col, self.alive, self.zl0, self.seen0))
         io.look = look
         return io
 
@@ -740,6 +762,7 @@ class InnerEye:
             self.tex = torch.zeros(self._dev().fine.shape + (self._theta.size,), dtype=torch.float32, device=dev)
             self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
             self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
+            self.alive = torch.zeros(shape, dtype=torch.float32, device=dev)
             self.zl0 = torch.zeros(self._dev().fine.shape + (self._theta.size,), dtype=torch.complex64, device=dev)
             self.seen0 = torch.zeros(self._dev().fine.shape, dtype=torch.bool, device=dev)
         io = self._recorded(reader, rargs, look, live)
@@ -795,6 +818,13 @@ class InnerEye:
     def residual(self) -> np.ndarray:
         """(RINGS, SPOKES) остаток последнего шага энергией клетки (`vision.colliculus`), в мере магно."""
         return self._e0
+
+    def moving_trace(self) -> np.ndarray:
+        """(RINGS, SPOKES) след недавнего независимого движения (`alive` ∈ [0, 1]): остаётся горячим
+        на месте агента, который подошёл и замер, и едет вместе с поворотом головы/глаза."""
+        if self.alive is None:
+            return np.zeros((self._ecc.size, self._alpha.size), dtype=np.float32)
+        return self.alive.detach().cpu().numpy()
 
     def held_shift(self) -> np.ndarray:
         """Ход держимой точки за шаг, рад, система головы: куда поворот головы уносит луч взгляда — по сфере (`turned`,

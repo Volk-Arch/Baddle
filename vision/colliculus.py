@@ -49,6 +49,9 @@ def saccade_field(sight, field, mem=None) -> tuple:
         sal = sal + np.where(seen, col_a / cm, 0.0)
     if mem is not None:
         sal = sal + np.where(seen, mem / er, 0.0)
+    # Память независимого движения: недавно двигавшийся, но замерший агент остаётся выделенным для взгляда.
+    tr = np.where(seen, field.moving_trace(), 0.0)
+    sal = sal + tr
     r = np.where(seen, field.residual(), 0.0)
     v = r[seen]
     m = float(v.mean())

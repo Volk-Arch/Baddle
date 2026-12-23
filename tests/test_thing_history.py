@@ -273,3 +273,51 @@ class ThingHistoryTests(TestCase):
         self.assertEqual(confirmed_d, {w_name, w_kind})
         # Посторонний Y по-прежнему не получает ни одного имени
         self.assertEqual(bc.now().names_for(bc.project(Y)), [])
+
+    def test_standing_field_remembers_independent_mover_after_it_pauses(self):
+        """Ретинотопный след независимого движения (`InnerEye.moving_trace`) остаётся горячим
+        на месте агента, который подошёл и замер (не смешиваясь со статичным фоном), и тает со временем."""
+        from house.runtime import Runtime
+        rt = Runtime()
+        law = {"fov_deg": 90.0}
+        h, w = 96, 128
+        rng = np.random.default_rng(19)
+        bg = np.full((h, w, 3), 40, dtype=np.uint8)
+        for y in range(4, h - 4, 16):
+            bg[y:y + 2, 4:w - 4] = 85
+        for x in range(4, w - 4, 16):
+            bg[4:h - 4, x:x + 2] = 85
+        patch = rng.integers(140, 245, size=(20, 20, 3), dtype=np.uint8)
+
+        def render(ox: int | None):
+            f = bg.copy()
+            if ox is not None:
+                f[38:58, ox:ox + 20] = patch
+            return f
+
+        def step_see(frame, dt: float):
+            nonlocal sim_t
+            sim_t += dt
+            rt.see(frame, None, {"fov_deg": 90.0, "t": sim_t}, dt)
+            rt.live(dt)
+
+        sim_t = 0.0
+        # 1) Чистый статичный фон — след независимого движения строго нулевой
+        for _ in range(4):
+            step_see(render(None), 0.08)
+        static_peak = float(rt.vision._inner.moving_trace().max())
+        self.assertLess(static_peak, 0.05, f"на статичном фоне след должен быть ~0: {static_peak:.3f}")
+
+        # 2) Агент подъезжает (x = 18 → 54), затем ЗАМИРАЕТ на 5 шагов (0.4 с)
+        for ox in (18, 30, 42, 54):
+            step_see(render(ox), 0.08)
+        for _ in range(5):
+            step_see(render(54), 0.08)
+        paused_peak = float(rt.vision._inner.moving_trace().max())
+        self.assertGreater(paused_peak, 0.15, f"замерший агент потерял след движения: {paused_peak:.3f}")
+
+        # 3) Проходит 3 с в полном покое — след плавно тает по экспоненте TAU_S
+        for _ in range(20):
+            step_see(render(54), 0.15)
+        decayed_peak = float(rt.vision._inner.moving_trace().max())
+        self.assertLess(decayed_peak, paused_peak * 0.35, f"след не тает в покое: {decayed_peak:.3f} vs {paused_peak:.3f}")
