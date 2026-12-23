@@ -238,3 +238,38 @@ class ThingHistoryTests(TestCase):
         # Антисимметрия причинного порядка: ромб D → A и ромб A → Y пусты!
         self.assertEqual(bc.causal_diamond(bc.project(D), bc.project(A)), [])
         self.assertEqual(bc.causal_diamond(bc.project(A), bc.project(Y)), [])
+
+    def test_multi_level_naming_superposition_survives_evolution_and_sleep(self):
+        """Одна вещь одновременно принадлежит нескольким уровням иерархии имён
+        («Шарик» ⊂ «собака»): оба имени накапливаются в суперпозиции без исключительного владения,
+        проносятся вперёд через молчаливую эволюцию A → B → C → D и сны, и оба читаются в `names_for()`."""
+        A, B, C, D, Y, _Z = self._orthogonal_stages(59)
+        rng = np.random.default_rng(707)
+        voice_name = rng.uniform(0, 2 * np.pi, 2048)   # «Шарик»
+        voice_kind = rng.uniform(0, 2 * np.pi, 2048)   # «собака»
+
+        bc = BeliefCore(2048, k_bonds=32)
+        bc._use_labels = False
+        dt = 3 * GRAIN_S
+        vecs_ab = _morph(A, B, 9)
+        t0 = bc.lived_to
+        # Два слова звучат в ходе одной встречи со щенком (последовательно в одной фиксации!)
+        w_name = bc.input(WORD, voice_name, t0, t0 + 4 * dt)
+        w_kind = bc.input(WORD, voice_kind, t0 + 4 * dt, t0 + 9 * dt)
+        for i, vec in enumerate(vecs_ab):
+            t = bc.lived_to
+            bc.input(THING, bc.project(vec), t, t + dt, onset=i == 0)
+            bc.live_to(t + dt)
+        bc = _sleep(bc)
+
+        # Дальше эволюция B → C → D идёт МОЛЧА через сны!
+        _show_arc(bc, _morph(B, C))
+        bc = _sleep(bc)
+        _show_arc(bc, _morph(C, D))
+        bc = _sleep(bc)
+
+        # Оба уровня иерархии («Шарик» и «собака») выжили на взрослой стадии D!
+        confirmed_d = {wk for wk, _p, exact in bc.now().names_for(bc.project(D)) if exact}
+        self.assertEqual(confirmed_d, {w_name, w_kind})
+        # Посторонний Y по-прежнему не получает ни одного имени
+        self.assertEqual(bc.now().names_for(bc.project(Y)), [])

@@ -130,8 +130,11 @@ class BeliefCore(Core):
                 self._labels.setdefault(k, str(label))
             self._last[area] = k
             if area == THING and not replay and zin is not None:
-                w_key, _pwr, same = self.now().name_for(zin)
-                id_wave = self.Z[self._r(w_key)].clone() if (same and w_key is not None and w_key in self) else None
+                confirmed = [wk for wk, _p, same in self.now().names_for(zin) if same and wk in self]
+                if confirmed:
+                    id_wave = self._cue(sum(self.Z[self._r(wk)] for wk in confirmed))
+                else:
+                    id_wave = None
                 self._view_link[self._r(k)] = [zin.clone(), id_wave, zin.clone()]
         # Поток разделяет последовательности слов. Одинаковый вид имеет одну экспозицию.
         self._sound(k, wave, t0, t1, replay, stream if area == WORD else None, onset)

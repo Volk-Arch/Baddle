@@ -161,28 +161,52 @@ class Now:
             return None, 0., False
         return self.name_for(bc.Z[bc._r(key)])
 
-    def name_for(self, wave) -> tuple:
-        """Встреча вида и слова в MA → дуга MK → двухветвевой причинный порядок ME (K ⊕ Kᵀ)."""
+    def names_of(self, key, limit: int = 8) -> list[tuple]:
+        bc = self.bc
+        if key not in bc:
+            return []
+        return self.names_for(bc.Z[bc._r(key)], limit=limit)
+
+    def names_for(self, wave, limit: int = 8) -> list[tuple]:
+        """Все имена волны вида на всех уровнях иерархии («Шарик» ⊂ «собака» ⊂ «доска»):
+        MA → дуга MK → двухветвевой причинный порядок ME (K ⊕ Kᵀ). → [(word_key, power, exact), ...]."""
         bc = self.bc
         words = (bc.live[:bc._m] & (bc.area[:bc._m] == WORD)).nonzero().flatten()
         if not words.numel():
-            return None, 0., False
+            return []
         z = bc._cue(wave)
-        hit = bc._ma_word_match(z, words)
-        if hit is None:
-            return bc._causal_name(z, words)
-        word, image, match, power, returned = hit
-        same = bc._same_phase((z.conj() @ image).real / bc.n)
-        if not same and bc._mk_active:
-            same = bc._motion_return(z, image) > HALF_SATURATED
-            if not same:
-                same = bc._causal_name(z, words, target_word=word)[2]
-        if not same and bc._views:
-            rows = list(bc._views)
-            level, i = (bc.Z[rows] @ returned.conj()).real.max(0)
-            if level / bc.n > match + bc._floor(returned):
-                same = bc._same_view(rows[int(i)], z)
-        return bc._key_at[word], power, bool(same)
+        hits = bc._ma_word_matches(z, words, limit=limit)
+        if not hits:
+            return bc._causal_names(z, words)[: int(limit)]
+        results: list[tuple] = []
+        seen: set[str] = set()
+        for word, image, match, power, returned in hits:
+            same = bc._same_phase((z.conj() @ image).real / bc.n)
+            if not same and bc._mk_active:
+                same = bc._motion_return(z, image) > HALF_SATURATED
+                if not same:
+                    same = bc._causal_name(z, words, target_word=word)[2]
+            if not same and bc._views:
+                rows = list(bc._views)
+                level, i = (bc.Z[rows] @ returned.conj()).real.max(0)
+                if level / bc.n > match + bc._floor(returned):
+                    same = bc._same_view(rows[int(i)], z)
+            wk = bc._key_at[word]
+            seen.add(wk)
+            results.append((wk, power, bool(same)))
+        if bc._mk_active and len(results) < int(limit):
+            for wk, pwr, exact in bc._causal_names(z, words):
+                if wk not in seen:
+                    seen.add(wk)
+                    results.append((wk, pwr, exact))
+                    if len(results) >= int(limit):
+                        break
+        return results
+
+    def name_for(self, wave) -> tuple:
+        """Лучшее имя вида (первый элемент `names_for`)."""
+        hits = self.names_for(wave, limit=1)
+        return hits[0] if hits else (None, 0., False)
 
     def provenance(self, key, members=None) -> tuple[dict, dict]:
         """Отклик эпизода на сенсорных сборках и встречный ход от достроенного. Значения — амплитуды."""

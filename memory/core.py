@@ -933,43 +933,51 @@ class Core:
     def _motion_return(self, z, image=None):
         return self._view_return(z, image).real
 
-    def _ma_word_match(self, z, words):
-        """Единое чтение имени из MA для волны вида `z`: прямой и обратный резонанс
-        (за вычетом взаимного тока). → (word_row, image, match, power, returned) или None."""
+    def _ma_word_matches(self, z, words, limit: int = 8):
+        """Единое чтение всех подтверждённых имён из MA для волны вида `z` (иерархия:
+        «Шарик» ⊂ «собака» ⊂ «животное»). → [(word_row, image, match, power, returned), ...]
+        в порядке убывания резонанса."""
         u = self._lat.hop(z)
         forward = self._residual(z, self._read_hop(self._MA_tot, u))
-        peak, j = self._response(forward, words).max(0)
-        if peak <= self._grain_noise:
-            return None
-        word = int(words[j])
-        w = self.Z[word]
-        v = self._lat.hop(w)
-        back = self._read_hop(self._MA_tot, v)
-        returned = self._residual(w, back)
-        match = (z.conj() @ returned).real / self.n
-        if match <= self._grain_noise + returned.norm() * float(np.sqrt(np.log(self.n))) / self.n:
-            return None
-        cross = (u.conj() * v)[self._lat.nbr].mean(1)
-        direct = (w.conj() @ forward).real / self.n
-        image = (back - direct * cross * w).sgn()
-        power = match.square() * self.n / returned.norm().square()
-        return word, image, match, float(power.clamp_max(1)), returned
+        resp = self._response(forward, words)
+        above = (resp > self._grain_noise).nonzero().flatten()
+        if not above.numel():
+            return []
+        order = above[resp[above].argsort(descending=True)[: int(limit)]]
+        out = []
+        for j in order.tolist():
+            word = int(words[j])
+            w = self.Z[word]
+            v = self._lat.hop(w)
+            back = self._read_hop(self._MA_tot, v)
+            returned = self._residual(w, back)
+            match = (z.conj() @ returned).real / self.n
+            if match <= self._grain_noise + returned.norm() * float(np.sqrt(np.log(self.n))) / self.n:
+                continue
+            cross = (u.conj() * v)[self._lat.nbr].mean(1)
+            direct = (w.conj() @ forward).real / self.n
+            image = (back - direct * cross * w).sgn()
+            power = match.square() * self.n / returned.norm().square()
+            out.append((word, image, match, float(power.clamp_max(1)), returned))
+        return out
 
-    def _causal_name(self, z, words, *, target_word: int | None = None, max_hops: int = 4):
+    def _causal_names(self, z, words, *, target_word: int | None = None, max_hops: int = 4) -> list[tuple[str, float, bool]]:
         """Единый двухветвевой оператор K ⊕ Kᵀ на причинном порядке ME (Commit_Labs):
-          • Kᵀ (назад по ME) — имя было дано предку (щенок → взрослая собака);
-          • K  (вперёд по ME) — имя дано потомку позже (взрослая собака → щенок)."""
+          • Kᵀ (назад по ME) — имена, данные предку (щенок → взрослая собака);
+          • K  (вперёд по ME) — имена, данные потомку позже (взрослая собака → щенок).
+        Возвращает все подтверждённые имена на всех уровнях иерархии `[(word_key, power, True), ...]`."""
         if not self._mk_active or not words.numel():
-            return None, 0.0, False
+            return []
         center = z.conj() * self._read_hop(self._MK_tot, z)
         ret = (z.conj() @ center) / self.n
         if float(ret.real) <= HALF_SATURATED:
-            return None, 0.0, False
+            return []
         c_unit = (center * ret.conj()).sgn()
         uz = self._lat.hop(z)
         fl_u = float(self._floor(uz))
         w_target = self.Z[target_word] if target_word is not None else None
         sz = float((w_target.conj() @ self._read_hop(self._MA_tot, uz)).real / self.n) if w_target is not None else 0.0
+        found: dict[str, float] = {}
 
         for probe in (z, c_unit):
             if w_target is not None:
@@ -984,7 +992,7 @@ class Core:
                     fl_p = float(self._floor(reply))
                     sp = float((w_target.conj() @ reply).real / self.n)
                     if sp > sz + fl_p or (dot <= fl_u and sp > fl_p):
-                        return self._key_at[target_word], 1.0, True
+                        return [(self._key_at[target_word], 1.0, True)]
                     cur = u_pred
             cur = probe
             for _ in range(max_hops):
@@ -994,15 +1002,21 @@ class Core:
                 cur = self._cue(nxt_me)
                 if self._motion_return(cur) <= HALF_SATURATED:
                     break
-                hit = self._ma_word_match(cur, words)
-                if hit is None:
-                    continue
-                word, image, _match, power, _ret = hit
-                if target_word is not None and word != target_word:
-                    continue
-                if float((cur.conj() @ image).real / self.n) > HALF_SATURATED or self._motion_return(cur, image) > HALF_SATURATED:
-                    return self._key_at[word], power, True
-        return None, 0.0, False
+                for word, image, _match, power, _ret in self._ma_word_matches(cur, words):
+                    if target_word is not None and word != target_word:
+                        continue
+                    if float((cur.conj() @ image).real / self.n) > HALF_SATURATED or self._motion_return(cur, image) > HALF_SATURATED:
+                        wk = self._key_at[word]
+                        if wk not in found or power > found[wk]:
+                            found[wk] = power
+                        if target_word is not None:
+                            return [(wk, power, True)]
+        return [(wk, pwr, True) for wk, pwr in sorted(found.items(), key=lambda kv: -kv[1])]
+
+    def _causal_name(self, z, words, *, target_word: int | None = None, max_hops: int = 4):
+        """Лучшее причинное имя из `_causal_names` (совместимость с `name_for`)."""
+        hits = self._causal_names(z, words, target_word=target_word, max_hops=max_hops)
+        return hits[0] if hits else (None, 0.0, False)
 
     def causal_diamond(self, wave_a, wave_b, max_hops: int = 6) -> list[dict]:
         """Причинный ромб `C[a] ∩ Cᵀ[b]` на волнах истории в ME без единой строки в ОЗУ (Commit_Labs):
@@ -1385,8 +1399,13 @@ class Core:
                 if link is None:
                     link = [zin.clone(), None, zin.clone()]
                     self._view_link[r] = link
-                if link[1] is None and word_waves:
-                    link[1] = word_waves[0].clone()
+                for w_wave in word_waves:
+                    if link[1] is None:
+                        link[1] = w_wave.clone()
+                    elif float((link[1].conj() @ w_wave).real / self.n) <= HALF_SATURATED:
+                        # Иерархия имён в одной волне-суперпозиции («Шарик» ⊕ «собака»):
+                        # добавляем ортогональное новое слово без перенакопления того же слова.
+                        link[1] = self._cue(link[1] + w_wave)
                 # Многосегментная эволюция в одной длинной фиксации: как только прошлый кадр
                 # `link[0]` стал ортогонален началу сегмента `link[2]`, а новый `zin` непрерывен
                 # с `link[0]` — сворачиваем полную завершённую дугу в MK+ME и начинаем следующую.

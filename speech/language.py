@@ -50,9 +50,13 @@ def _impressions(now, amplitudes):
     for key in sorted(amplitudes, key=amplitudes.get, reverse=True):
         kind, _, part = key.partition(":")
         if kind == "вещь":
-            word, _, exact = now.name_of(key)
-            name = now.voice(word) if word and exact else None
-            details.append(f"образ, связанный со словом «{name}»" if name else "зрительный образ")
+            names = [n for wk, _, exact in now.names_of(key) if exact for n in [now.voice(wk)] if n]
+            if len(names) == 1:
+                details.append(f"образ, связанный со словом «{names[0]}»")
+            elif len(names) > 1:
+                details.append("образ, связанный со словами " + ", ".join(f"«{n}»" for n in names))
+            else:
+                details.append("зрительный образ")
         elif kind == "место":
             details.append("обстановка места")
         elif kind == "тело":
