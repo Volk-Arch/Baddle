@@ -11,22 +11,43 @@ import numpy as np
 
 
 def retinal_current(before, after):
-    """Ориентированная площадь между двумя отсчётами тех же клеток.
+    """Ориентированная площадь между двумя отсчётами тех же клеток ⊕ межклеточный ток Рейхардта.
 
-    Квадратуры — вправо и вверх. Габор читает строки вниз, поэтому
-    проекция его оси на вертикаль меняет знак. В квадрат нормы клетка
-    входит со своей долей телесного угла общей апертуры.
+    Фазовое биение внутри клетки (`Im(conj(a)·b)`) точно меряет тонкие сдвиги (1–4 пкс),
+    а антисимметричный ток огибающей между соседними клетками (`E_i(t₀)·E_j(t₁) − E_j(t₀)·E_i(t₁)`)
+    устраняет заворот фазы (алиасинг знака) при быстрых движениях центра и поворотах камеры.
+    Оба члена строго антисимметричны, обнуляются на покое/ровном свете и живут на общей апертуре.
     """
-    from vision.eye import default_eye
+    from vision.eye import cell_dirs, default_eye
     eye = default_eye()
     area = eye.area()[:, None]
     aperture = (area * (before.seen | after.seen)).sum()
     if not aperture:
         return None
+    common = before.seen & after.seen
     a, b = before.z, after.z
     # Im(conj(a) b). Явный определитель даёт точный ноль при a == b.
     turn = a.real * b.imag - a.imag * b.real
-    return (turn @ np.exp(-1j * eye.theta)) * (before.seen & after.seen) * np.sqrt(area / aperture)
+    phase_cur = (turn @ np.exp(-1j * eye.theta)) * common
+
+    # Межклеточный антисимметричный коррелятор Рейхардта по амплитудной огибающей |z|
+    # (1 и 2 шага по кольцам и спицам; деление на число шагов 2 оставляет масштаб без свободных констант).
+    ea = np.sqrt((a.real * a.real + a.imag * a.imag).sum(axis=-1))
+    eb = np.sqrt((b.real * b.real + b.imag * b.imag).sum(axis=-1))
+    cx, cy = cell_dirs(eye.ecc_of(), eye.alpha)
+    pos = cx + 1j * cy
+    rings = eye.rings
+    env_cur = np.zeros_like(phase_cur)
+    for dr, ds in ((-1, 0), (1, 0), (0, -1), (0, 1), (-2, 0), (2, 0), (0, -2), (0, 2)):
+        r0 = slice(max(0, -dr), rings - max(0, dr))
+        r1 = slice(max(0, dr), rings - max(0, -dr))
+        ea_n = np.roll(ea[r1], -ds, axis=1)
+        eb_n = np.roll(eb[r1], -ds, axis=1)
+        ok = common[r0] & np.roll(common[r1], -ds, axis=1)
+        dpos = np.roll(pos[r1], -ds, axis=1) - pos[r0]
+        u = dpos / np.maximum(np.abs(dpos), 1e-9)
+        env_cur[r0] += (ea[r0] * eb_n - eb[r0] * ea_n) * ok * u
+    return (phase_cur + 0.5 * env_cur) * np.sqrt(area / aperture)
 
 
 def head_view(sight, amp, col) -> SimpleNamespace:

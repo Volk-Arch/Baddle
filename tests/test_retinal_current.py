@@ -160,3 +160,13 @@ class OpticalInputTests(TestCase):
         reverse = measure(rt, b, a, stereo=True)
         self.assertGreater(forward["rms"], .1)
         self.assertAlmostEqual(cosine(forward["open"], reverse["open"]), -1., places=5)
+
+    def test_fast_central_shifts_keep_horizontal_sign_without_phase_wrap(self):
+        v = Vision()
+        for shift in (2, 6, 10):
+            positive = 0
+            for seed in range(8):
+                a = expose(v, image((0, 0), seed=seed))["sight"]
+                b = expose(v, image((shift, 0), seed=seed))["sight"]
+                positive += int(retinal_current(a, b).real.sum() > 0)
+            self.assertEqual(positive, 8, f"алиасинг знака в центре при сдвиге {shift} пкс: {positive}/8")
