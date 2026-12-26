@@ -92,6 +92,7 @@ class Gaze:
         self.held = None                 # держимая цель, рад, система головы (за орбитой — дальше глаза); None — не держит
         self.eye = None                  # рад, система головы; None — ещё не смотрел
         self.velocity = np.zeros(2)      # собственная скорость глаза без встречного поворота головы, рад/с
+        self.retinal_overlap = None     # измерение последней встречи для наблюдателя
         self.jump = 0.0                  # пройденный за миг угол без VOR, рад
         self.taken = 0.0                 # сколько вида под фовеей холст уже впитал
         self.u = None                    # мембрана поля карты (кольца × спицы), в обычном побуждении; None — в покое
@@ -206,6 +207,8 @@ class Gaze:
         from house.laws import MOMENT_S
         from vision.eye import VIEW_PARTS, cell_dirs, cell_of, default_eye, view_at
         fld, sight = m["field"], m["sight"]
+        overlap = m.get("retinal_return")
+        self.retinal_overlap = None if overlap is None else float(overlap.sum())
         eye = default_eye()
         g0 = (float(sight.gaze[0]), float(sight.gaze[1]))                    # где глаз
         cx, cy = cell_dirs(sight.ecc, sight.alpha, sight.gaze)
@@ -237,6 +240,10 @@ class Gaze:
         width = _spot(eye)[:, None]                            # пятно клетки
         top = float(prio.max())
         rest = top * path_rest(sight, reading, going, own["ahead"], width)
+        # Локальное совпадение измеренного движения с прогнозом привода
+        # на той же сетчатке. Не переносим пик к центру и не задаём цель.
+        if overlap is not None:
+            rest = rest + top * overlap * free
         if wanted is not None and float(wanted.max()) > 0.0:
             rest = rest + top * wanted / float(wanted.max()) * free
         def tension(ax, ay):                                   # держать глаз там: пружина орбиты (с шеей — всей цепи)

@@ -14,6 +14,7 @@ from world.room_link import DT, SUBSTEPS, SENSES, DriveHistory, Observation, Roo
 from world.sources import _RunBase
 from world import mentor_voice
 from world.vocal_feedback import VocalFeedback
+from vision.eye import EYE_ORBIT_DEG
 
 
 def emission(bc, previous, opening):
@@ -40,6 +41,11 @@ class RoomBody:
         self.ports, self.senses = anatomy(dual)
         self.contacts = ("touch", "left_touch") if dual else ("touch",)
         self.phases = self.receptor_phases(bc, dual=dual)
+        # Orbital angles are sensed inside the organism. Their phases are
+        # independent of how many external encoders the body exposes.
+        rng = np.random.default_rng(int(bc.seed) + 80)
+        self.orbit = {(k, sign): rng.uniform(0, 2 * np.pi, bc.n)
+                      for k in ("eye_x", "eye_y") for sign in (-1, 1)}
         # Preserve the calibration of each existing receptor when adding a limb.
         self.strength = math.sqrt(bc.n / len(SENSES))
         self.prev = None
@@ -83,7 +89,8 @@ class RoomBody:
             rt.body.sense(law, tick)
             # Planar lateral acceleration at the axle (m/s²). Only the measured
             # speed and turn rate contribute. No inferred vertical impacts.
-            otoliths, _ = rt.vestibular.moment(dict(law, g_lat=s["speed"] * law["yaw_rate"]))
+            law["g_lat"] = s["speed"] * law["yaw_rate"]
+            otoliths, _ = rt.vestibular.moment(law)
             for key, ph, a in (*self.feel(s), *otoliths):
                 if key not in signals:
                     signals[key] = ph, np.zeros(len(rows))
@@ -99,6 +106,22 @@ class RoomBody:
                 if a > 0.:
                     bc.feel(key, ph, k * GRAIN_S, (k + 1) * GRAIN_S, a)
         return law
+
+    def _sense_eye(self):
+        """Actual position at the exposure, before the next fixation is chosen."""
+        rt = self.rt
+        eye = rt.gaze.eye
+        if eye is None:
+            return
+        bc = rt.substrate.belief_core
+        for axis, angle in zip(("eye_x", "eye_y"), eye, strict=True):
+            if not angle:
+                continue
+            sign = 1 if angle > 0 else -1
+            level = self.strength * min(1., abs(angle) / math.radians(EYE_ORBIT_DEG))
+            for k, weights in grain_weights(rt._clock, rt._clock + DT, 1):
+                bc.feel(f"тело:room.{axis}.{sign}", self.orbit[axis, sign],
+                        k * GRAIN_S, (k + 1) * GRAIN_S, level * float(weights[0]))
 
     def respond(self, obs: Observation, history: DriveHistory | None = None):
         rt = self.rt
@@ -129,6 +152,7 @@ class RoomBody:
         rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False, exposure=DT)
         law["exposure_s"] = DT
         exposure = rt.see(obs.left, obs.right, law, dt, defer_gaze=True)
+        self._sense_eye()
         rt.live(DT)
         result = bc.settle_motion(motor, DT)
         if result is not None:
@@ -161,8 +185,8 @@ def telemetry(frame, applied, learner=None):
 
 
 class RoomRun(_RunBase):
-    """New runs use two arms. A resumed run keeps its original anatomy unless explicitly changed."""
-    def __init__(self, rt, spawn="continue", *, fork=False, continuous=True, dual=None):
+    """New runs have two arms. Resume keeps the saved anatomy and servo mode."""
+    def __init__(self, rt, spawn="continue", *, fork=False, continuous=True, dual=None, velocity=None):
         self._init_readout(rt)
         saved = rt.world_state if spawn == "continue" else None
         if dual is None:
@@ -171,7 +195,7 @@ class RoomRun(_RunBase):
         self.fork = fork
         self.kiosk = Kiosk() if os.environ.get("BADDLE_WORLD_WEB") == "1" else None
         self.continuous = continuous
-        self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous, dual=dual,
+        self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous, dual=dual, velocity=velocity,
                          resume=saved["physics"] if saved else None, network=self.kiosk is not None)
         self.terminal = Terminal(self.room.root, self.kiosk is not None, saved.get("desktop") if saved else None,
                                  feed=os.environ.get("BADDLE_WORLD_FEED")=="1")

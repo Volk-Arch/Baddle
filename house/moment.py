@@ -54,6 +54,7 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False
     def next_gaze():
         with rt._core:
             template = rt.thing.template if rt.thing.minded() else None
+            m["retinal_return"] = rt.substrate.belief_core.retinal_return(m.get("current_change"))
         rt.gaze.next(m, rt.place.mismatch(m["head"], want), template, rt.path.reading, going,
                      rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)
 

@@ -162,6 +162,28 @@ class BeliefCore(Core):
             if k >= self._k:
                 self._light.append((z, k, k+1, a * float(weight[0])))
 
+    def retinal_return(self, change):
+        """Совпадение прогноза MM и измеренного изменения тока в клетках глаза.
+
+        Сопряжённый перенос через те же связи и тот же проектор, что на входе.
+        Сверяем знак и обе квадратуры. Клетка без изменения света молчит.
+        Это локальное чтение для глаза, без повторной записи в кристалл.
+        """
+        if self._motion_unmet is None or change is None or not np.any(change):
+            return None
+        torch, dev = torch_device()
+        # Прогноз именно до обучения на этом кадре. Его совпавшая часть
+        # важна для пространственной локализации даже после вычитания.
+        prior = self._gather_back(self._matched + self._motion_unmet)
+        dz = torch.as_tensor(change, dtype=prior.dtype, device=dev).flatten()
+        R = torch.as_tensor(self.prepare(dz.numel()), device=dev)
+        # У комплексного проектора две независимые единичные квадратуры.
+        # Сопряжённое произведение берём целиком, без нормировки клеток.
+        back = (prior.conj() @ R) / (self.n * np.sqrt(2.))
+        same = ((dz * back).real - dz.abs() * self._floor(prior)).clamp_min(0)
+        power = dz.abs().square().sum() + back.abs().square().sum()
+        return (2 * same / power.clamp_min(1e-12)).reshape(change.shape).cpu().numpy()
+
     def feel(self, key: str, wave, t0: float, t1: float, a: float) -> None:
         r = self._r(key) if key in self else self._alloc(str(key), wave)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))

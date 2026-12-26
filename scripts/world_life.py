@@ -60,9 +60,9 @@ def freeze(out):
 
 class ObservedLife(RoomRun):
     """The observer never writes to the learner's state or action."""
-    def __init__(self, rt, site, out, seconds, frames, log, *, continuous=False):
+    def __init__(self, rt, site, out, seconds, frames, log, *, continuous=False, velocity=None):
         # Both clocks use the same servos. Lockstep advances exactly six ticks per frame.
-        super().__init__(rt, spawn=site, continuous=continuous)
+        super().__init__(rt, spawn=site, continuous=continuous, velocity=velocity)
         self.output, self.duration = out, seconds
         self.video, self.log = frames, log
         self.started = None

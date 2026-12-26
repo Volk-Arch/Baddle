@@ -89,8 +89,8 @@ class ObservedRuntime(Runtime):
 
 
 class Lesson(ObservedLife):
-    def __init__(self, rt, out, seconds, images, log, audio, continuous):
-        super().__init__(rt, "lesson", out, seconds, images, log, continuous=continuous)
+    def __init__(self, rt, out, seconds, images, log, audio, continuous, velocity=False):
+        super().__init__(rt, "lesson", out, seconds, images, log, continuous=continuous, velocity=velocity)
         self.audio = audio
         self.trace = ExpectationTrace()
         self.sleeps = []
@@ -114,6 +114,10 @@ class Lesson(ObservedLife):
         # enters a receptor or an efference copy.
         self.stats["mentor"].update(hands=scene["mentor"]["hands"], yaw=scene["mentor"]["yaw"])
         self.stats["palms"] = [scene[name] for name in ("hand", "left_hand") if name in scene]
+        self.stats["velocity"] = scene["servo"].get("velocity", False)
+        sight = self.rt.vision._sight
+        self.stats["vergence"] = None if sight is None else float(sight.verge)
+        self.stats["retinal_overlap"] = self.rt.gaze.retinal_overlap
         self.stats["goal"] = self.trace.read(self.rt.substrate.belief_core, self.learner.channels,
                                              self.learner.elapsed)
         self.audio.write(exposure.pcm)
@@ -129,7 +133,7 @@ def save(rt, target):
     return result
 
 
-def main(out, seconds, continuous=True):
+def main(out, seconds, continuous=True, *, velocity=False):
     os.environ.update(BADDLE_WORLD_WEB="0", BADDLE_WORLD_FEED="0")
     mentor_voice.prepare(installation()[0])
     out = out.resolve()
@@ -145,13 +149,13 @@ def main(out, seconds, continuous=True):
     rt.speech_mode = "wave"
     rt.use_text_labels = rt.substrate.belief_core._use_labels = False
     write(out/"run.json", dict(started=stamp(), seconds=seconds, site="lesson", web=False,
-                                continuous=continuous, source=sha256(manifest.read_bytes()).hexdigest(),
+                                continuous=continuous, velocity=velocity, source=sha256(manifest.read_bytes()).hexdigest(),
                                 control="reciprocal-mm", feed=False, parent=None, arms=2,
                                 voice="wave", labels=False, audio_rate=mentor_voice.RATE))
     save(rt, out/"initial.baddle")
     with (out/"views.bin").open("xb") as images, (out/"room.pcm").open("xb") as audio, \
             (out/"timeline.jsonl").open("x", encoding="utf-8") as log:
-        life = Lesson(rt, out, seconds, images, log, audio, continuous)
+        life = Lesson(rt, out, seconds, images, log, audio, continuous, velocity=velocity)
         rt.observer = life
         life.start()
         life.thread.join()
@@ -174,9 +178,11 @@ def main(out, seconds, continuous=True):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--seconds", type=int, default=7200)
+    parser.add_argument("--seconds", type=int, default=900, help="Wall time per lesson (default 15 minutes)")
     parser.add_argument("--lockstep", action="store_true")
+    parser.add_argument("--servo", choices=("velocity", "position"), default="position",
+                        help="Drive all motors by velocity or use the previous joint position control")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("Expected positive duration")
-    main(args.out, args.seconds, not args.lockstep)
+    main(args.out, args.seconds, not args.lockstep, velocity=args.servo == "velocity")

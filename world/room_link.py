@@ -113,7 +113,8 @@ def installation():
 
 class Room:
     """One client owns one Godot process. Legacy probes use one arm unless dual=True."""
-    def __init__(self, spawn="home", resume=None, network=False, *, visitor=False, continuous=False, dual=False):
+    def __init__(self, spawn="home", resume=None, network=False, *, visitor=False, continuous=False, dual=False,
+                 velocity=None):
         if spawn not in SITES:
             raise ValueError("Unknown starting site")
         self.startup = dict(spawn=spawn, network=network, continuous=continuous)
@@ -129,6 +130,12 @@ class Room:
             if arms == 2 and not dual:
                 raise ValueError("A two-arm save requires dual=True")
             self.startup["resume"] = resume
+        # Old snapshots have position targets for joints. An explicit switch
+        # resets joint targets in the world, where the current pose is known.
+        saved_velocity = self.startup.get("resume", {}).get("servo", {}).get("velocity", False)
+        self.velocity = saved_velocity if velocity is None else velocity
+        if type(saved_velocity) is not bool or type(self.velocity) is not bool:
+            raise ValueError("Invalid servo velocity mode")
         self.answer = None
         self.display = None
         self.visitor = visitor
@@ -187,7 +194,8 @@ class Room:
 
     def drive(self, intent: dict[str, float] | None = None, *,
               transmission: dict[str, float] | None = None) -> Sample:
-        """Hold speed and joint equilibria in Godot until a new signal arrives.
+        """Hold the last command in Godot. The base always takes normalized speeds.
+        Joints take equilibria by default, or normalized speeds in velocity mode.
 
         Test rig only: transmission attenuates selected ports after the motor
         copy. None leaves the rig unchanged. An empty mapping restores all ports.
@@ -208,6 +216,7 @@ class Room:
         packet = dict(self.startup) if self.seq == 0 else {}
         if self.seq == 0 and key == "intent":
             packet["history"] = True
+            packet["velocity"] = self.velocity
         if gains is not None:
             packet["transmission"] = gains
         packet[key] = values
@@ -231,6 +240,8 @@ class Room:
         previous_ticks = None
         if key == "intent":
             servo = state.get("servo", {})
+            if servo.get("velocity", False) is not self.velocity:
+                raise ValueError("Режим приводов не совпадает с запросом. Проверьте версию Baddle_World.")
             integral = servo.get("integral", {})
             ticks = integral.get("ticks")
             if type(ticks) is not int or ticks != audio // 4410 * SUBSTEPS:

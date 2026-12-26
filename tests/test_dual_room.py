@@ -119,6 +119,7 @@ class DualBodyTests(TestCase):
             self.bc.live_to(self.rt._clock)
 
         self.rt.live = live
+        self.rt.gaze = SimpleNamespace(eye=(.2, -.1))
         self.rt.see = Mock(return_value={"paired": True})
         self.rt.hear_stream = Mock()
         dual = RoomBody(self.rt, dual=True)
@@ -138,6 +139,8 @@ class DualBodyTests(TestCase):
         with patch.object(self.bc, "feel", wraps=self.bc.feel) as feel:
             action, _ = dual.respond(obs, DriveHistory(drive, skin, 0))
         keys = {c.args[0] for c in feel.call_args_list}
+        self.assertIn("тело:room.eye_x.1", keys)
+        self.assertIn("тело:room.eye_y.-1", keys)
         self.assertIn("тело:room.left_reach.1", keys)
         self.assertIn("тело:room.left_touch.1", keys)
         self.assertIn("тело:room.touch.1", keys)

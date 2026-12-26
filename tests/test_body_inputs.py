@@ -75,6 +75,7 @@ class BodyInputs(TestCase):
         expected = sum(self.wave(k, abs(x), 1 if x > 0 else -1) for k, x in values.items())
         expected += self.wave(PLANAR_AXES[2], .65 * (.8 * 1.6) / 9.81)
         self.assertEqual(law["g_lon"], 0.)  # no fictitious acceleration at entry
+        self.assertAlmostEqual(law["g_lat"], -.65 * .8 * 1.6)
         self.assertNotIn(AXES[2], self.bc)
         for front in fronts:
             torch.testing.assert_close(front, expected)

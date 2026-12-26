@@ -722,6 +722,7 @@ class Core:
     def expect_motion(self, prediction):
         """Одна копия на экспозицию. До встречи с рецепторами она не даёт тяги."""
         self._efference = self._front, prediction
+        self._motion_unmet = None
 
     def settle_motion(self, motor, dt):
         """Встреча на границе экспозиции. Измерение и прогноз одного сдвига
@@ -740,6 +741,9 @@ class Core:
         self._matched = self._resonance(expected, modes, observed)
         result = MotionReturn(observed, expected, self._matched)
         self._motion_residual = result.residual
+        # Выбор следующей фиксации происходит уже ПОСЛЕ встречи. До этого
+        # чтения доступна непогашенная часть исходного прогноза MM.
+        self._motion_unmet = result.unmet
         if motor is not None:
             self.motor_return(motor, result.error, dt)
         return result
@@ -750,7 +754,7 @@ class Core:
         return front if self._matched is None else front - self._matched
 
     def release_motion(self):
-        self._efference = self._matched = self._motion_residual = None
+        self._efference = self._matched = self._motion_residual = self._motion_unmet = None
 
     def motor_return(self, m, error, dt):
         """Ошибка Δu − MM†m действует на те же рёбра. Подвижность ограничена
@@ -1344,14 +1348,15 @@ class Core:
 
     def orienting(self) -> bool:
         # По Коши 2n·проекция² ≤ 2‖волна‖². Ниже точности gain остаётся единицей.
-        motion = self._matched if self._efference is None else self._efference[1]
+        motion = self._motion_unmet if self._efference is None else self._efference[1]
         return any(w is not None and 2 * float(w.norm())**2 > np.finfo(np.float32).eps
-                   for w in (self._pending, motion))
+                   for w in (self._pending, motion, self._matched))
 
     def orient(self, cues) -> np.ndarray:
         """Глаз проверяет виды на ещё не погашенном ожидании. Шум единичной волны оставляет слабый ответ слабым."""
         gain = self.tuned(THING, cues)
-        if not len(cues) or (self._pending is None and self._matched is None and self._efference is None):
+        motion = self._motion_unmet if self._efference is None else self._efference[1]
+        if not len(cues) or (self._pending is None and self._matched is None and motion is None):
             return gain
         torch, _ = torch_device()
         z = torch.exp(1j * torch.as_tensor(cues, device=self.H.device)).to(self.H.dtype)
@@ -1362,9 +1367,10 @@ class Core:
             amplitude = (1 - self._projection(self._matched, modes)).clamp_min(0.)
             gain = gain * amplitude.square().cpu().numpy()
         pending = self._pending
-        if self._efference is not None:
-            # Чтение до прихода входа. В моторную петлю этот приор не входит.
-            prior = self._gather_back(self._efference[1])
+        if motion is not None:
+            # Прогноз собственного движения влияет на выбор пробы глазом.
+            # Вход, память и обратная тяга MM от этого чтения не меняются.
+            prior = self._gather_back(motion)
             pending = prior if pending is None else pending + prior
         if pending is None:
             return gain
@@ -1843,7 +1849,7 @@ class Core:
                 old = self.H
                 self.medium.field = self._propagate()
                 # Погашение относится только к фронту, который сейчас ушёл.
-                self._matched = self._motion_residual = None
+                self._matched = self._motion_residual = self._motion_unmet = None
                 if self._pending is not None:
                     self._pending.mul_(_KEEP)
                     if self._absorbed is not None:

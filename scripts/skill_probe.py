@@ -128,7 +128,7 @@ def probe(seed=42, interval_s=15, **geometry):
 
 def _drive(state, command, steps):
     # Start the intervention on the FIRST tick of the restored state.
-    # drive(None) keeps the previous intention. All-zero targets would move the joints.
+    # Room restores the recorded servo mode. drive(None) holds the saved command in either mode.
     result = []
     dual = state.get("arms", 1) == 2
     with Room(resume=state, dual=dual) as room:
