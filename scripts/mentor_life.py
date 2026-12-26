@@ -1,0 +1,182 @@
+"""A timed autonomous lesson and a separate sleep at the end, with no cues from the examiner."""
+from __future__ import annotations
+
+import argparse
+from collections import deque
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from house.runtime import Runtime
+from house.laws import MOMENT_S
+from memory.night import SLEEP_S
+from scripts.world_life import ObservedLife, freeze, stamp, write
+from world import mentor_voice
+from world.room_link import DT, installation
+
+
+class ExpectationTrace:
+    """Passive measurements. Freeze an expectation and compare to later real input.
+
+    The subtraction below removes just this exposure's pending current, holding
+    H, MM, inertia and all actual inputs fixed. No alternate action is issued.
+    """
+    def __init__(self):
+        self.history = deque(maxlen=31)
+
+    def read(self, bc, channels, t):
+        rest = bc.expectation()
+        if rest is None or bc._front is None or not hasattr(bc._motor_wave, "norm"):
+            self.history.clear()
+            return None
+        front = bc._front[1]
+        poles = bc._poles(channels)
+        change = bc.motor_current(rest) - bc.motor_current(None)
+        carry = np.exp((1j * bc._lat.omega - 1 / MOMENT_S) * DT)
+        current = bc._motor_wave
+        alternative = current - change * (1 - carry)
+        command = (poles.conj() @ current).real.tanh()
+        effect = command - (poles.conj() @ alternative).real.tanh()
+        record = dict(rms=float(rest.norm()) * bc.x_min,
+                      intent_rms=float(command.square().mean().sqrt()),
+                      effect_rms=float(effect.square().mean().sqrt()),
+                      delta=effect.tolist())
+        for delay in (1, 10, 30):
+            if len(self.history) < delay:
+                continue
+            start, held, raw = self.history[-delay]
+            motion = front - raw
+            if not held.norm() > 0:
+                continue
+
+            def similarity(a, b):
+                power = a.norm() * b.norm()
+                return float((a.conj() @ b).real / power) if power > 0 else None
+
+            record[str(delay)] = dict(span=t-start, persistence=similarity(held, rest),
+                                      approach=similarity(held, motion),
+                                      motion_rms=float(motion.norm()) * bc.x_min,
+                                      shift=float((held.conj() @ motion).real * bc.x_min**2))
+        self.history.append((t, rest.clone(), front.clone()))
+        return record
+
+
+class ObservedRuntime(Runtime):
+    """Read the same probes by value before and after each ordinary consolidation."""
+    observer = None
+
+    def sleep(self, span_s=SLEEP_S):
+        obs = self.observer
+        if obs is None:
+            return super().sleep(span_s)
+        with self._core:
+            before = obs.responses()
+            info = super().sleep(span_s)
+            obs.trace.history.clear()
+            obs.sleeps.append(dict(at=stamp(), frame=obs.learner.steps, exposure_s=self._clock,
+                                   span=span_s, terminal=obs.stopped, before=before,
+                                   after=obs.responses(), replay=info))
+            write(obs.output / "sleep.json", obs.sleeps)
+            return info
+
+
+class Lesson(ObservedLife):
+    def __init__(self, rt, out, seconds, images, log, audio, continuous):
+        super().__init__(rt, "lesson", out, seconds, images, log, continuous=continuous)
+        self.audio = audio
+        self.trace = ExpectationTrace()
+        self.sleeps = []
+        self.stopped = False
+
+    def responses(self):
+        bc = self.rt.substrate.belief_core
+        return {str(i): list(bc.motor_read(self.learner.channels, z).values())
+                for i, z in self.cues.items()}
+
+    def _tick_done(self, frame, sim_dt):
+        # The learner has already responded. Log the operator's view and the
+        # actual acoustic mixture, including gaps between successive exposures.
+        exposure = self.rewind.exposure(self.frames + 1)
+        scene = self.rt.world_state["physics"]
+        self.stats["audio_offset"] = self.audio.tell()
+        self.stats["audio_bytes"] = len(exposure.pcm)
+        self.stats["phrase"] = scene["lesson"]["last"]
+        self.stats["ticks_total"] = scene["ticks"]
+        # Observer only, after the action has been issued. No tracking data
+        # enters a receptor or an efference copy.
+        self.stats["mentor"].update(hands=scene["mentor"]["hands"], yaw=scene["mentor"]["yaw"])
+        self.stats["palms"] = [scene[name] for name in ("hand", "left_hand") if name in scene]
+        self.stats["goal"] = self.trace.read(self.rt.substrate.belief_core, self.learner.channels,
+                                             self.learner.elapsed)
+        self.audio.write(exposure.pcm)
+        super()._tick_done(frame, sim_dt)
+        if self.frames % 30 == 0:
+            self.audio.flush()
+
+
+def save(rt, target):
+    result = rt.save(target, activate=False)
+    if not result["ok"]:
+        raise RuntimeError(result["error"])
+    return result
+
+
+def main(out, seconds, continuous=True):
+    os.environ.update(BADDLE_WORLD_WEB="0", BADDLE_WORLD_FEED="0")
+    mentor_voice.prepare(installation()[0])
+    out = out.resolve()
+    out.mkdir(exist_ok=False, parents=True)
+    freeze(out)
+    recorder = out/"source"/"mentor_life.py"
+    shutil.copyfile(__file__, recorder)
+    manifest = out/"source.json"
+    hashes = json.loads(manifest.read_text(encoding="utf-8"))
+    hashes[recorder.name] = sha256(recorder.read_bytes()).hexdigest()
+    write(manifest, hashes)
+    rt = ObservedRuntime(auto_load=False, data_path=out/"final.baddle")
+    rt.speech_mode = "wave"
+    rt.use_text_labels = rt.substrate.belief_core._use_labels = False
+    write(out/"run.json", dict(started=stamp(), seconds=seconds, site="lesson", web=False,
+                                continuous=continuous, source=sha256(manifest.read_bytes()).hexdigest(),
+                                control="reciprocal-mm", feed=False, parent=None, arms=2,
+                                voice="wave", labels=False, audio_rate=mentor_voice.RATE))
+    save(rt, out/"initial.baddle")
+    with (out/"views.bin").open("xb") as images, (out/"room.pcm").open("xb") as audio, \
+            (out/"timeline.jsonl").open("x", encoding="utf-8") as log:
+        life = Lesson(rt, out, seconds, images, log, audio, continuous)
+        rt.observer = life
+        life.start()
+        life.thread.join()
+        life.stopped = True
+    if life.frames:
+        life.read_cues(life.frames)
+    result = save(rt, out/"final.baddle")
+    write(out/"events.json", life.events)
+    if life.error:
+        write(out/"error.json", dict(now=stamp(), frames=life.frames, error=life.error_tb))
+        raise RuntimeError(life.error_tb)
+    # No new exposure, feedback or training loop between the two saves.
+    night = rt.sleep(SLEEP_S)
+    wake = save(rt, out/"after-sleep.baddle")
+    write(out/"end.json", dict(now=stamp(), frames=life.frames, error=None, summary=life.summary,
+                               result=result, sleep=night, after=wake))
+    print("Finished", life.frames, "frames,", len(life.sleeps), "sleeps", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--seconds", type=int, default=7200)
+    parser.add_argument("--lockstep", action="store_true")
+    args = parser.parse_args()
+    if args.seconds <= 0:
+        parser.error("Expected positive duration")
+    main(args.out, args.seconds, not args.lockstep)

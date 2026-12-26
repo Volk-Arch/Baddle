@@ -1,0 +1,123 @@
+"""Read an autonomous lesson. All windows are observations, not separate trials."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from statistics import mean, median
+import sys
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+def moments(values):
+    x = [v for v in values if v is not None]
+    return dict(n=len(x), mean=mean(x), median=median(x)) if x else dict(n=0, mean=None, median=None)
+
+
+def contraction(held_rms, sample):
+    """Reduction in squared distance to the frozen hypothetical target x(t)+g(t).
+    A projection alone misses overshoot and transverse motion.
+    """
+    motion = sample.get("motion_rms")
+    if motion is None:
+        # Early journals only stored the inner product and its cosine.
+        cosine = sample["approach"]
+        if not held_rms or not cosine:
+            return None
+        motion = sample["shift"] / (held_rms * cosine)
+    return 2*sample["shift"] - motion*motion
+
+
+def summarize(frames):
+    active = [g for g in frames if g is not None]
+    if not active:
+        raise ValueError("This journal has no expectation trace")
+    windows = {}
+    for k in (1, 10, 30):
+        samples = [(frames[i-k], goal[str(k)]) for i, goal in enumerate(frames)
+                   if i >= k and goal and str(k) in goal and frames[i-k]]
+        reductions = [contraction(start["rms"], s) for start, s in samples]
+        valid = [x for x in reductions if x is not None]
+        windows[str(k)] = dict(span_s=moments(s["span"] for _, s in samples),
+                               persistence=moments(s["persistence"] for _, s in samples),
+                               approach=moments(s["approach"] for _, s in samples),
+                               contraction=moments(valid), closer=sum(x > 0 for x in valid),
+                               missed=len(samples)-len(valid))
+    return dict(frames=len(frames), measured=len(active), residual=moments(g["rms"] for g in active),
+                setpoint=moments(g["intent_rms"] for g in active),
+                effect=moments(g["effect_rms"] for g in active), windows=windows)
+
+
+def report(folder):
+    meta = json.loads((folder/"status.json").read_bytes())
+    count = meta["frames"]
+    goals, boundaries = [], [0]
+    with (folder/"timeline.jsonl").open("rb") as file:
+        for i in range(count):
+            row = json.loads(file.readline())
+            if row["n"] != i+1:
+                raise ValueError("Broken sequence")
+            stats = row["stats"]
+            if "goal" not in stats:
+                raise ValueError("No trace in this version")
+            if stats["nights"] >= len(boundaries):
+                boundaries.append(i+1)
+            goals.append(stats["goal"])
+    blocks = [dict(first=a+1, last=b, **summarize(goals[a:b]))
+              for a, b in zip(boundaries, boundaries[1:]+[count]) if any(goals[a:b])]
+    return dict(complete=(folder/"end.json").is_file(), elapsed_s=meta["seconds"],
+                **summarize(goals), waking_intervals=blocks)
+
+
+def clip(folder, path, first, last, title):
+    """Standalone REWIND with both unmodified views and time-aligned mono PCM."""
+    from api.rewind_export import export_html
+    from world.rewind import Rewind
+    if first < 1 or last < first or last-first >= 600 or path.suffix.lower() != ".html":
+        raise ValueError("Use a positive starting frame, at most 600 exposures and a separate .html file")
+    limit = json.loads((folder/"status.json").read_bytes())["frames"]
+    if last > limit:
+        raise ValueError("Wait until both images and sound have been flushed")
+    rw = Rewind()
+    with (folder/"timeline.jsonl").open("rb") as file, (folder/"views.bin").open("rb") as images, \
+            (folder/"room.pcm").open("rb") as audio:
+        for i in range(1, last+1):
+            line = file.readline()
+            if i < first:
+                continue
+            row = json.loads(line)
+            s = row["stats"]
+            images.seek(row["offset"])
+            views = tuple(images.read(n) for n in row["sizes"][:2])
+            audio.seek(s["audio_offset"])
+            pcm = audio.read(s["audio_bytes"])
+            if len(pcm) != s["audio_bytes"] or row["n"] != i or list(map(len, views)) != row["sizes"][:2]:
+                raise ValueError(f"Incomplete exposure {i}")
+            rw.push(i, views, s, pcm=np.frombuffer(pcm, "<i2").astype(np.float32)/32768.)
+    with path.open("wb") as page:
+        page.writelines(export_html(rw.snapshot(), caption=title))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--clip", nargs=2, type=int, metavar=("FIRST", "LAST"))
+    parser.add_argument("--title", default="Baddle · REWIND")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if args.clip:
+        if not args.output:
+            parser.error("Specify --output for the clip")
+        clip(args.folder, args.output, *args.clip, args.title)
+    else:
+        raw = json.dumps(report(args.folder), ensure_ascii=False, indent=2, allow_nan=False)
+        if args.output:
+            if args.output.suffix != ".json":
+                parser.error("Use a .json filename for the report")
+            args.output.write_text(raw, encoding="utf-8")
+        else:
+            print(raw)

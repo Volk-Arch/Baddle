@@ -739,6 +739,7 @@ class Core:
             modes.extend(-u for u in before[4])
         self._matched = self._resonance(expected, modes, observed)
         result = MotionReturn(observed, expected, self._matched)
+        self._motion_residual = result.residual
         if motor is not None:
             self.motor_return(motor, result.error, dt)
         return result
@@ -749,7 +750,7 @@ class Core:
         return front if self._matched is None else front - self._matched
 
     def release_motion(self):
-        self._efference = self._matched = None
+        self._efference = self._matched = self._motion_residual = None
 
     def motor_return(self, m, error, dt):
         """Ошибка Δu − MM†m действует на те же рёбра. Подвижность ограничена
@@ -758,22 +759,27 @@ class Core:
         load = self._scatter_bonds(m.abs().square()[:, None].expand_as(nbr)) / self._lat.k
         self._motor_deposit(timewaves.bond_current(error / (TAU_S / dt + load), m, nbr))
 
+    def motor_current(self, rest):
+        """Ток до инерции привода. Можно измерить без разряда и без записи."""
+        field = self.H
+        # И H, и ответ MM приходят на одну пару полюсов. Общая мощность
+        # ограничивает оба тока вместе, без лишнего деления MM на √n.
+        current = field
+        if self.MM is not None:
+            missing = self._lat.gather(field if rest is None else field + rest)
+            # MM связывает ход с изменением входа. Торможение даёт только
+            # необъяснённое изменение за эту экспозицию. Постоянный контакт
+            # не вызывает бесконечной обратной тяги после совпадения.
+            if self._motion_residual is not None:
+                missing = missing - self._motion_residual
+            current = current + self._read_hop(self._MM_tot, missing)
+        return current / (self.n + current.norm().square()).sqrt()
+
     def motor_flow(self, channels, dt):
         """На тех же полюсах слышны флуктуации H и согласованный ответ MM.
         Несовпадение продолжающегося поля с входом остаётся источником тяги."""
         poles = self._poles(channels)
-        # Сумма независимых фаз растёт как √n, когерентное чтение как n.
-        field = self.H
-        drive = field / (self.n + field.norm().square()).sqrt()
-        if self.MM is not None:
-            wave = field
-            if self._pending is not None:
-                wave = wave + self._pending
-                if self._absorbed is not None:
-                    wave = wave - self._absorbed
-            missing = self._lat.gather(wave) - self.return_front()
-            reply = self._read_hop(self._MM_tot, missing)
-            drive = drive + reply / (np.sqrt(2.) * self.n)
+        drive = self.motor_current(self.expectation())
         # Комплексная амплитуда на выходе. Свободный ход за любой интервал
         # согласован по фазе с кристаллом, затухание за один миг тела.
         carry = np.exp((1j * self._lat.omega - 1 / MOMENT_S) * dt)
@@ -1292,6 +1298,24 @@ class Core:
     def _expect(self, incoming):
         self._pending = incoming if self._pending is None else self._pending + incoming
 
+    def expectation(self):
+        """Неподтверждённая часть ожидания в фазах рецепторов, до переноса в MM."""
+        return self._pending if self._absorbed is None else self._pending - self._absorbed
+
+    def _anticipate(self, contacts, incoming, source):
+        """Встречаются только физический вход и ответ уже прожитых связей.
+
+        Согласованные проекции в одном направлении складываются, встречные
+        вычитаются. До записи текущего перехода ME ещё не знает его исход.
+        Ни собственное движение в MM, ни воспроизведение не служат уликой.
+        """
+        ahead = self._reflection(source, 1., 1. - _KEEP)
+        self._expect(incoming + ahead)
+        rest = self.expectation()
+        observed = sum(a * z for z, a in contacts)
+        match = self._resonance(rest, [z for z, _ in contacts], observed)
+        self._absorbed = match if self._absorbed is None else self._absorbed + match
+
     def orienting(self) -> bool:
         # По Коши 2n·проекция² ≤ 2‖волна‖². Ниже точности gain остаётся единицей.
         motion = self._matched if self._efference is None else self._efference[1]
@@ -1669,7 +1693,12 @@ class Core:
         prior = [self._read_hop(self._MA_tot, u) for u in sources]
         predictions = [a * self._residual(z, y) for (z, a), y in zip(waves, prior)]
         eye, ear, skin = self.medium.sites
-        views = light + [(z, 1.) for r, z in held.items() if self._key_at[r].startswith(_AREAS[THING])]
+        # Keep the indices into the shared, pre-write MA read. An internal
+        # word or an identity recalled alongside a view is not a receptor.
+        optical = list(range(len(sound), len(sound) + len(light)))
+        optical.extend(len(sound)+len(light)+i for i, r in enumerate(held)
+                       if self._key_at[r].startswith(_AREAS[THING]))
+        views = [waves[i] for i in optical]
         if views:
             self.H[eye] = self.medium.project(sum(a * z for z, a in views))
         if felt:
@@ -1678,16 +1707,17 @@ class Core:
             self.H[ear] = self.medium.project(sum(a * z for z, a in sound))
         # В порядке участвуют сами рецепторы. Имя, образ по памяти и сон
         # не становятся новым наблюдением и не учат моторные связи.
+        sustained = optical + list(range(len(waves)-len(felt), len(waves)))
         seen = sound + views + felt
         if seen:
+            # The ear brings an impulse. Retinal and skin currents persist
+            # across grains and replenish the charge lost in one grain.
+            incoming = sum(predictions[:len(sound)]) + (1 - _KEEP) * sum(predictions[i] for i in sustained)
+            source = sum(waves[i][1] * sources[i] for i in [*range(len(sound)), *sustained])
+            self._anticipate(seen, incoming, source)
             self._turn(seen, sum(a for _, a in seen))
         else:
             self._front = None
-        if sound or felt:
-            incoming = sum(predictions[:len(sound)])
-            if felt:
-                incoming = incoming + (1 - _KEEP) * sum(predictions[-len(felt):])
-            self._expect(incoming)
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
         # энергии входа, которую вернувшаяся волна сняла с общего остатка.
         prediction = sum(predictions)
@@ -1781,7 +1811,7 @@ class Core:
                 old = self.H
                 self.medium.field = self._propagate()
                 # Погашение относится только к фронту, который сейчас ушёл.
-                self._matched = None
+                self._matched = self._motion_residual = None
                 if self._pending is not None:
                     self._pending.mul_(_KEEP)
                     if self._absorbed is not None:
@@ -1799,15 +1829,6 @@ class Core:
             if m > 0:
                 if self._forecast is not None and ci.numel():
                     self._forecast = self._clamp_wave(self._forecast, Zs, 0.0)
-                if self._pending is not None:
-                    views = [z for row, _, _, z, dream, _ in on
-                             if z is not None and not dream and self._key_at[row].startswith(_AREAS[THING])]
-                    if views:
-                        rest = self._pending if self._absorbed is None else self._pending - self._absorbed
-                        # Одновременные виды отвечают на один остаток. Повтор совпавшего вида
-                        # не даёт удвоенного гашения, независимый источник остаётся слышен.
-                        cancelled = self._resonance(rest, views)
-                        self._absorbed = cancelled if self._absorbed is None else self._absorbed + cancelled
                 self._instar(on)
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
