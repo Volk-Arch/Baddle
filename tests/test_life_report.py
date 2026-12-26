@@ -70,3 +70,16 @@ class LifeReportTests(TestCase):
         self.assertEqual([q["updates"] for q in facts["quarters"]],[1,2,2,2])
         self.assertNotIn("prediction",facts)
         self.assertTrue(any("0.2 с" in hint for _,_,hint,_ in facts["highlights"]))
+
+    def test_interference_and_forecast_error_are_measured_independently(self):
+        root=self.archive(True)
+        log=root/"timeline.jsonl"
+        rows=[json.loads(line) for line in log.read_text(encoding="utf8").splitlines()]
+        for index, values in ((1,(1,1,0)),(2,(0,0,3)),(5,(0,1,0))):
+            rows[index]["stats"]["prediction"].update(zip(("cancelled","residual","unmet"), values))
+        log.write_text("".join(json.dumps(r)+"\n" for r in rows),encoding="utf8")
+        data,facts=life_report.summarize(root)
+        self.assertEqual(data[2][16], [0,3,3,0,0,3])
+        self.assertEqual(facts["prediction"]["ratio"],11/5)
+        self.assertEqual(facts["prediction"]["interference"],dict(contacts=1,removed=.6))
+        self.assertIsNone(facts["quarters"][1]["prediction"]["interference"]["removed"])

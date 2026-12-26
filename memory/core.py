@@ -9,12 +9,17 @@
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, NamedTuple
+
 import numpy as np
 
 from house.device import torch_device
 from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, cancellation_gain, stein
 from memory import echo, timewaves
 from memory.crystal import K_BONDS, N_UNITS  # noqa: F401
+
+if TYPE_CHECKING:
+    from torch import Tensor
 
 TAU_S = 1.5
 GRAIN_S = 0.03
@@ -33,6 +38,25 @@ WORD, THING, CHUNK, BODY, PLACE, MOTOR, OTHER = range(7)
 def grain_of(t: float) -> int:
     """Час мира `t` → зерно, в котором он лежит."""
     return int(np.floor(float(t) / GRAIN_S + 1e-6))
+
+
+class MotionReturn(NamedTuple):
+    """Оба выхода встречи в координатах связей, до проекции к органам."""
+    observed: Tensor
+    expected: Tensor
+    cancelled: Tensor
+
+    @property
+    def residual(self):
+        return self.observed - self.cancelled
+
+    @property
+    def unmet(self):
+        return self.expected - self.cancelled
+
+    @property
+    def error(self):
+        return self.observed - self.expected
 
 
 class Core:
@@ -129,9 +153,28 @@ class Core:
         power = reply.abs().square().sum()
         return cancellation_gain((signal.conj() @ reply).real, power)
 
+    def _cancelled(self, signal, reply):
+        """Только согласованная часть встречной волны, без усиления."""
+        return self._gain(signal, reply) * reply
+
+    def _resonance(self, expected, modes, observed=None):
+        """Каждый контакт возвращает лишь согласованную амплитуду своей моды.
+        Совпадающие контакты делят доступную мощность обеих волн.
+        """
+        if not modes:
+            return expected * 0
+        torch, _ = torch_device()
+        v = torch.stack(modes)
+        amplitude = (v.conj() @ expected).real
+        if observed is not None:
+            amplitude = amplitude.minimum((v.conj() @ observed).real)
+        reply = v.T @ (amplitude.clamp_min(0) / self.n).to(v.dtype)
+        reply = self._cancelled(expected, reply)
+        return reply if observed is None else self._cancelled(observed, reply)
+
     def counterwave(self, wave, prediction=None):
         """Чтение MA без записи. Возвращает остаток входа, причину в координатах hop и остаток после возврата."""
-        r = wave if prediction is None else wave - self._gain(wave, prediction) * prediction
+        r = wave if prediction is None else wave - self._cancelled(wave, prediction)
         M = self._MA_tot
         back = M.conj() * r[:, None]
         cause = self._scatter_bonds(back) / self._lat.k
@@ -616,9 +659,13 @@ class Core:
                 self._rp_cache[k] = torch.exp(1j * TWO_PI * torch.rand(self.n, generator=gen, device=dev)).to(torch.complex64)
         return self._rp_cache[key_p], self._rp_cache[key_m]
 
-    def _poles(self, channels):
+    def _pairs(self, channels):
         torch, _ = torch_device()
-        return torch.stack([p - m for p, m in (self._motor_port(str(ch)) for ch in channels)])
+        return torch.stack([torch.stack(self._motor_port(str(ch))) for ch in channels]).unbind(1)
+
+    def _poles(self, channels):
+        a, b = self._pairs(channels)
+        return a - b
 
     def motor_read(self, channels, cue=None):
         """Тяга MM от поля без пробы, подкрепления и записи следа действия."""
@@ -643,17 +690,50 @@ class Core:
         times = (np.arange(count-1, -1, -1) - count / 2) * tick
         return area / MOMENT_S * (timewaves.phase(omega, times) @ drive)
 
-    def motor_echo(self, channels, stroke):
-        """Копия выхода регулятора в единицах хода за миг. Прогноз до нового входа."""
-        poles = self._poles(channels)
-        m = poles.new_tensor(stroke) @ poles / np.sqrt(2.)
+    def motor_echo(self, channels, stroke, *, change=None):
+        """Разность полюсов переносит ход. Сумма переносит изменение скорости.
+        Обе моды одной пары пишутся и читаются на одних и тех же связях MM.
+        Установившийся привод возбуждает только разностную моду.
+        """
+        pos, neg = self._pairs(channels)
+        m = pos.new_tensor(stroke) @ (pos - neg)
+        if change is not None:
+            m = m + pos.new_tensor(change) @ (pos + neg)
+        m = m / np.sqrt(2.)
         prediction = m * 0 if self.MM is None else self._bond_read_back(self._MM_tot, m)
         return m, prediction
 
     def expect_motion(self, prediction):
-        """Встречная волна до появления вида. Подтверждать её может только вход."""
-        if self.MM is not None:
-            self._expect(self._gather_back(prediction))
+        """Одна копия на экспозицию. До встречи с рецепторами она не даёт тяги."""
+        self._efference = self._front, prediction
+
+    def settle_motion(self, motor, dt):
+        """Встреча на границе экспозиции. Измерение и прогноз одного сдвига
+        складываются в базисе hop. Тишина оставляет невыполненный прогноз.
+        """
+        if self._efference is None:
+            return None
+        before, expected = self._efference
+        self._efference = None
+        observed = self.sensory_front()
+        modes = list(self._front[4]) if self._front is not None else []
+        if before is not None:
+            observed = observed - before[2]
+            # Убывание волны встречает противоположную фазу старого контакта.
+            modes.extend(-u for u in before[4])
+        self._matched = self._resonance(expected, modes, observed)
+        result = MotionReturn(observed, expected, self._matched)
+        if motor is not None:
+            self.motor_return(motor, result.error, dt)
+        return result
+
+    def return_front(self):
+        """Исходный уровень плюс необъяснённый ход. Рецепторы остаются сырыми."""
+        front = self.sensory_front()
+        return front if self._matched is None else front - self._matched
+
+    def release_motion(self):
+        self._efference = self._matched = None
 
     def motor_return(self, m, error, dt):
         """Ошибка Δu − MM†m действует на те же рёбра. Подвижность ограничена
@@ -675,7 +755,7 @@ class Core:
                 wave = wave + self._pending
                 if self._absorbed is not None:
                     wave = wave - self._absorbed
-            missing = self._lat.gather(wave) - self.sensory_front()
+            missing = self._lat.gather(wave) - self.return_front()
             reply = self._read_hop(self._MM_tot, missing)
             drive = drive + reply / (np.sqrt(2.) * self.n)
         # Комплексная амплитуда на выходе. Свободный ход за любой интервал
@@ -1198,16 +1278,31 @@ class Core:
 
     def orienting(self) -> bool:
         # По Коши 2n·проекция² ≤ 2‖волна‖². Ниже точности gain остаётся единицей.
-        return self._pending is not None and 2 * float(self._pending.norm())**2 > np.finfo(np.float32).eps
+        motion = self._matched if self._efference is None else self._efference[1]
+        return any(w is not None and 2 * float(w.norm())**2 > np.finfo(np.float32).eps
+                   for w in (self._pending, motion))
 
     def orient(self, cues) -> np.ndarray:
         """Глаз проверяет виды на ещё не погашенном ожидании. Шум единичной волны оставляет слабый ответ слабым."""
         gain = self.tuned(THING, cues)
-        if self._pending is None or not len(cues):
+        if not len(cues) or (self._pending is None and self._matched is None and self._efference is None):
             return gain
         torch, _ = torch_device()
         z = torch.exp(1j * torch.as_tensor(cues, device=self.H.device)).to(self.H.dtype)
-        response = self._projection(self._pending, z)
+        # Пробные виды глаза имеют единичную амплитуду. Снимаем мощность
+        # только в совпавшей моде, не перенормируя её на самое сильное пятно.
+        if self._matched is not None:
+            modes = torch.stack([self._lat.hop(cue) for cue in z])
+            amplitude = (1 - self._projection(self._matched, modes)).clamp_min(0.)
+            gain = gain * amplitude.square().cpu().numpy()
+        pending = self._pending
+        if self._efference is not None:
+            # Чтение до прихода входа. В моторную петлю этот приор не входит.
+            prior = self._gather_back(self._efference[1])
+            pending = prior if pending is None else pending + prior
+        if pending is None:
+            return gain
+        response = self._projection(pending, z)
         # Встречная волна гасит только совпавшее. Противофаза не добавляет нового свидетельства.
         if self._absorbed is not None:
             explained = (z @ self._absorbed.conj()).real / self.n
@@ -1267,7 +1362,7 @@ class Core:
         # ── L4: волновая подача через полную воду кристалла ME + MA (быстрое + глубокая память после сна!) ──
         y = self._bond_read(self._ME_tot + self._MA_tot, src_w)
         # Встречная волна снимает собственное эхо до проекции на сборки.
-        y = y - self._gain(y, src_w) * src_w
+        y = y - self._cancelled(y, src_w)
         sc = self._response(y, slice(m))
         # Доли тока пропорциональны мощности. Суммарная доля — амплитуда отклика, не более единицы.
         amplitude = sc.norm()
@@ -1486,8 +1581,7 @@ class Core:
         wave = self._lat.step(self.H, area=self.medium.area)
         if self._front is None:
             return _KEEP * wave
-        _, _, u, level = self._front
-        return _KEEP * wave + self._reflection(u, level, (1 - _KEEP) * wave.abs())
+        return _KEEP * wave + self._reflection(self.return_front(), self._front[3], (1 - _KEEP) * wave.abs())
 
     def _reflection(self, source, level, amplitude):
         """Отклик прежнего порядка без записи следующего фронта."""
@@ -1510,13 +1604,18 @@ class Core:
             now = fresh.sgn() * sum(a for _, a, _ in self._incident)
         # Сначала переносятся отдельные входы, затем складываются токи.
         # Фаза суммы потеряла бы величину движения единственного сустава.
-        z, u = (now, self._lat.hop(now.sgn()) * sum(a for _, a, _ in self._incident)) if self._incident else (0, 0)
+        modes = []
+        z = u = 0
+        if self._incident:
+            modes.append(self._lat.hop(now.sgn()))
+            z, u = now, modes[-1] * sum(a for _, a, _ in self._incident)
         for x, w in waves[len(self._incident):]:
-            z, u = z + w * x, u + w * self._lat.hop(x)
+            modes.append(self._lat.hop(x))
+            z, u = z + w * x, u + w * modes[-1]
         a = sum(w*w for _, w in waves) / strength
-        self._front = raw, z, u, a
+        self._front = raw, z, u, a, modes
         if prev is not None:
-            _, old, v, b = prev
+            _, old, v, b, _ = prev
             nbr = self._lat.nbr
             turn = timewaves.bond_current(v, z, nbr) - timewaves.bond_current(u, old, nbr)
             self._deposit(self.ME[0], self._ME_tot, turn * (a * b * GRAIN_S / TAU_S))
@@ -1659,6 +1758,8 @@ class Core:
             for k in range(k_seg, k_next):
                 old = self.H
                 self.medium.field = self._propagate()
+                # Погашение относится только к фронту, который сейчас ушёл.
+                self._matched = None
                 if self._pending is not None:
                     self._pending.mul_(_KEEP)
                     if self._absorbed is not None:
@@ -1680,13 +1781,10 @@ class Core:
                     views = [z for row, _, _, z, dream, _ in on
                              if z is not None and not dream and self._key_at[row].startswith(_AREAS[THING])]
                     if views:
-                        V = torch.stack(views)
                         rest = self._pending if self._absorbed is None else self._pending - self._absorbed
                         # Одновременные виды отвечают на один остаток. Повтор совпавшего вида
                         # не даёт удвоенного гашения, независимый источник остаётся слышен.
-                        overlap = (V.conj() @ rest).real.clamp_min(0) / self.n
-                        reply = V.T @ overlap.to(V.dtype)
-                        cancelled = self._gain(rest, reply) * reply
+                        cancelled = self._resonance(rest, views)
                         self._absorbed = cancelled if self._absorbed is None else self._absorbed + cancelled
                 self._instar(on)
                 codes = torch.stack(lit).cpu().numpy()

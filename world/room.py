@@ -14,20 +14,33 @@ from world.room_link import DT, SUBSTEPS, PORTS, SENSES, DriveHistory, Observati
 from world.sources import _RunBase
 
 
+def emission(bc, previous, opening):
+    """First controller output, before transmission. The hold and the initial
+    slope use the same exposure interval. No later tick can reach either.
+    """
+    hold = bc.motor_stroke(np.asarray(opening)[None], DT)
+    return hold, np.subtract(opening, previous) * SUBSTEPS
+
+
 class RoomBody:
     """Transduce signals. No world metadata, reward schedule or action selection."""
+    @staticmethod
+    def receptor_phases(bc):
+        rng = np.random.default_rng(int(bc.seed) + 79)
+        return {(k, sign): rng.uniform(0, 2 * np.pi, bc.n) for k in SENSES for sign in (-1, 1)}
+
     def __init__(self, rt):
         from hearing.stream import SoundStream
         self.rt = rt
         bc = rt.substrate.belief_core
         self.ear = SoundStream(bc)
-        rng = np.random.default_rng(int(bc.seed) + 79)
-        self.phases = {(k, sign): rng.uniform(0, 2 * np.pi, bc.n) for k in SENSES for sign in (-1, 1)}
+        self.phases = self.receptor_phases(bc)
         self.strength = math.sqrt(bc.n / len(SENSES))
         self.prev = None
         self.steps = self.touches = self.updates = 0
         self.comparison = None
         self.channels = ["room." + p for p in PORTS]
+        self.last_drive = None
         self.elapsed = 0.
 
     def watch(self, rgb, dt=DT):
@@ -36,6 +49,9 @@ class RoomBody:
             raise ValueError("Expected a positive exposure")
         self.elapsed += dt
         self.prev = None
+        self.last_drive = None
+        self.comparison = None
+        self.rt.substrate.belief_core.release_motion()
         self.rt.see(rgb, None, dict(t=self.elapsed, fov_deg=90., toe=0.), dt)
         self.rt.live(dt)
 
@@ -54,7 +70,7 @@ class RoomBody:
             old = self.prev or s
             self.touches += int(s["touch"] > 0 and old["touch"] == 0)
             law = dict(t=self.elapsed, fov_deg=90., toe=0., baseline=.068,
-                       eye_h=1.36 - .22 * math.sin(s["tilt"] * 1.32), gravity=9.81,
+                       eye_h=1.36 + .22 * math.sin(s["tilt"] * 1.32), gravity=9.81,
                        neck=s["pan"] * 1.4, neck_pitch=s["tilt"] * 1.32,
                        yaw_rate=s["spin"] * 1.6, g_lon=(s["speed"] - old["speed"]) / tick)
             rt.body.sense(law, tick)
@@ -77,36 +93,36 @@ class RoomBody:
         rows, tick = (history.body, DT / SUBSTEPS) if history is not None else (
             np.array([[obs.body[k] for k in SENSES]]), DT)
         dt = len(rows) * tick
-        # The world keeps moving while the cortex reads a frame. Age the bonds
-        # for the uncovered interval without presenting invented camera frames.
+        self.comparison = None
+        motor = None
+        if history is not None and self.last_drive is not None and bc._front is not None:
+            stroke, change = emission(bc, self.last_drive, history.drive[0])
+            source, expected = bc.motor_echo(self.channels, stroke, change=change)
+            if stroke.any() or change.any():
+                motor = source
+            bc.expect_motion(expected)
+        else:
+            bc.release_motion()
+
+        # Only now can the rest of the interval affect the organism.
+        self.last_drive = None if history is None else history.drive[-1].copy()
         if dt > DT:
             bc._age(dt - DT)
-        self.comparison = None
-        copy = history is not None and self.prev is not None and bc._front is not None
-        if copy:
-            before = bc.sensory_front()
-            # Same exposure as the skin and cochlea. Keep physical phase, but
-            # a delayed frame is still one observation of a bounded signal.
-            stroke = bc.motor_stroke(history.drive, tick) * (DT / dt)
-            motor, expected = bc.motor_echo(self.channels, stroke)
-            bc.expect_motion(expected)
-
         law = self._sense(rows, tick)
         rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False, exposure=DT)
         law["exposure_s"] = DT
-        paired = rt.see(obs.left, obs.right, law, dt)["paired"]
+        exposure = rt.see(obs.left, obs.right, law, dt, defer_gaze=True)
         rt.live(DT)
-        if copy:
-            observed = bc.sensory_front() - before
-            error = observed - expected
-            if stroke.any():
-                bc.motor_return(motor, error, DT)
-                self.updates += 1
-            self.comparison = {k: float(v.norm()) * bc.x_min for k, v in
-                               (("observed", observed), ("expected", expected), ("error", error))}
+        result = bc.settle_motion(motor, DT)
+        if result is not None:
+            self.updates += int(motor is not None)
+            self.comparison = {name: float(getattr(result, name).norm()) * bc.x_min
+                               for name in ("observed", "expected", "error", "cancelled", "residual", "unmet")}
+        if "next_gaze" in exposure:
+            exposure["next_gaze"]()
         self.steps += 1
         # The incoming image was not available during the previous setpoint.
-        return dict(zip(PORTS, bc.motor_flow(self.channels, DT))), bool(paired)
+        return dict(zip(PORTS, bc.motor_flow(self.channels, DT))), bool(exposure["paired"])
 
 
 def telemetry(frame, applied, learner=None):
@@ -187,7 +203,9 @@ class RoomRun(_RunBase):
             self.terminal.close()
             # A later source's reward must not reinforce this body's last move.
             with self.rt._core:
-                self.rt.substrate.belief_core._EM = None
+                bc = self.rt.substrate.belief_core
+                bc._EM = None
+                bc.release_motion()
 
     def state(self):
         return {**super().state(), "mode": "room", "stats": self.stats, "range": self.rewind.limits(),

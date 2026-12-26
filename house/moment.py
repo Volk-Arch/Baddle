@@ -32,7 +32,7 @@ def motor_moment(rt, law, dt: float) -> dict:
     return rt.acts.motor(law, dt, reading, hor, rt.gaze.eye, rt.gaze.held, rt.body.flow)
 
 
-def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
+def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False) -> dict:
     """Миг глаза по кадру пары → след {paired, pulls}. `law` — закон источника этого кадра: часы, шея, тело в мире (кузов,
     оптика, отолиты), толчки и тяги; поза тела — на времени этого кадра (`Body.pose_at`)."""
     with rt._core:
@@ -50,11 +50,20 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float) -> dict:
     rt.path.lie(arc, going, odo, law)                                  # путь по дуге, по которой тело идёт, ждёт исхода
     memory(rt, m, frame=frame, law=law)                                # вид под глазом — вещам, раскладка — местам, V1 — образам
     pulls = rt.acts.moment(m, law, own["when"], float(dt), gaze)       # что сделал акт → тяги звеньев, что назвал закон
-    with rt._core:
-        template = rt.thing.template if rt.thing.minded() else None    # мысль вещи не держит — поле не смещено
-    rt.gaze.next(m, rt.place.mismatch(m["head"], want), template, rt.path.reading, going,
-                 rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)    # что держит мысль — шаблоном вида кандидатов
-    return {"paired": bool(m["paired"]), "pulls": pulls}
+
+    def next_gaze():
+        with rt._core:
+            template = rt.thing.template if rt.thing.minded() else None
+        rt.gaze.next(m, rt.place.mismatch(m["head"], want), template, rt.path.reading, going,
+                     rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)
+
+    result = {"paired": bool(m["paired"]), "pulls": pulls}
+    if defer_gaze:
+        # В комнате свет и тело получают общую экспозицию до следующей тяги глаза.
+        result["next_gaze"] = next_gaze
+    else:
+        next_gaze()
+    return result
 
 
 def memory(rt, m: dict, frame=None, law=None) -> None:

@@ -148,7 +148,7 @@ def play(bc, free, keep):
     wave = bc.H_play
     if bc._incident:
         heard = sum(a * z.sgn() for z, a, _ in bc._incident)
-        wave = wave - bc._gain(wave, heard) * heard
+        wave = wave - bc._cancelled(wave, heard)
     score = (bc.Z[:m] @ wave.conj()).real / bc.n
     # У независимых единичных частей E/n оценивает оставшуюся длину.
     energy = wave.abs().square().sum()
@@ -157,7 +157,7 @@ def play(bc, free, keep):
     hit = (score > noise.clamp_min(.5)) & bc.live[:m] & (bc.area[:m] == WORD)
     # Совпавшее со входом тоже погашено, но в поле вторично не излучается.
     reply = hit.to(wave.dtype) @ bc.Z[:m]
-    rest = wave - bc._gain(wave, reply) * reply
+    rest = wave - bc._cancelled(wave, reply)
     bc.H_play = rest * bc._advance * keep if rest.norm() * bc.x_min * keep > .5 else None
     return score * hit * free[:m]
 

@@ -38,9 +38,15 @@ def rounded(values):
 def prediction(rows):
     """Compare squared residuals to predicting zero change on the same exposures."""
     measured = [row[16] for row in rows if row[16] is not None]
-    baseline = math.fsum(observed**2 for observed, _, _ in measured)
-    error = math.fsum(residual**2 for _, _, residual in measured)
-    return dict(samples=len(measured), ratio=error/baseline if baseline else None)
+    baseline = math.fsum(p[0]**2 for p in measured)
+    error = math.fsum(p[2]**2 for p in measured)
+    result = dict(samples=len(measured), ratio=error/baseline if baseline else None)
+    # A post-exposure measurement cannot count as an earlier forecast.
+    if measured and all(len(p) == 6 for p in measured):
+        residual = math.fsum(p[4]**2 for p in measured)
+        result["interference"] = dict(contacts=sum(p[3] > 0 for p in measured),
+                                      removed=1-residual/baseline if baseline else None)
+    return result
 
 
 def summarize(out):
@@ -133,6 +139,8 @@ def summarize(out):
             if reciprocal:
                 sample=stats.get("prediction")
                 metric=None if sample is None else [sample[k] for k in ("observed","expected","error")]
+                if sample and "residual" in sample:
+                    metric.extend(sample[k] for k in ("cancelled","residual","unmet"))
             else:
                 metric=stats["surprises"]
             row=[a["elapsed"],a["offset"],*a["sizes"],zone,*rounded([pose[0],pose[2],stats["yaw"],stats["hour"],

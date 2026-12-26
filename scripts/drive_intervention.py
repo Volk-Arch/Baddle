@@ -2,9 +2,9 @@
 
 ABA disconnects slide in the middle block. AAA repeats the same setpoints
 without disconnection. The rig drives the actuators, never the learner.
-Every readout uses the same positive stroke captured after regulation.
-Both the full MM echo and its projection on the positive encoder wave are
-reported. Echo amplitude is neither contact pressure nor autonomous skill.
+Each end reading uses the same first output and slope.
+The means measure the actual forecast made by the animal before sensing.
+Echo amplitude is neither contact pressure nor autonomous skill.
 
 The encoder projection includes interference from the rest of the sensory
 field. Compare the ABA and AAA trajectories and inspect both RMS errors.
@@ -17,6 +17,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 import numpy as np
 
@@ -24,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from house.runtime import Runtime
 from scripts.life_evaluate import fingerprint
-from world.room import RoomBody
+from world.room import RoomBody, emission
 from world.room_link import DT, PORTS, SENSES, SUBSTEPS, Room
 
 # Saturated acceleration, then its reverse, then back to rest. This allows the
@@ -57,8 +58,9 @@ def _trial(disconnect, template=None):
     def project(wave):
         return float((axis.conj() @ wave).real) / bc.n
 
-    def echo(stroke):
-        y = bc.motor_echo(body.channels, stroke)[1]
+    def echo(template):
+        stroke, edge = emission(bc, template[SLOT-1, -1], template[SLOT, 0])
+        y = bc.motor_echo(body.channels, stroke, change=edge)[1]
         return dict(encoder=project(y), rms=float(y.norm()) * bc.x_min)
 
     prefix = sha256()
@@ -86,27 +88,30 @@ def _trial(disconnect, template=None):
                 if max_delta > 1e-6:
                     raise ValueError("Transmission changed the motor copy")
                 if not result:
-                    stroke = bc.motor_stroke(template[SLOT], tick=DT / SUBSTEPS)
-                    result["before"] = echo(stroke)
+                    result["before"] = echo(template)
 
                 for j, frame in enumerate(frames):
                     if name == "active":
                         prefix.update(fingerprint(frame.senses).encode())
                         prefix.update(frame.history.body.tobytes())
-                    if j == SLOT:
-                        prior = bc.sensory_front().clone()
-                        predicted = bc.motor_echo(body.channels, stroke)[1]
                     # Only the actual transduced exposure and regulator history.
                     # Ignore the proposed command. This is an open-loop rig.
-                    body.respond(frame.senses, frame.history)
-                    if j == SLOT:
-                        observed = bc.sensory_front() - prior
-                        readings.append([span, project(predicted), project(observed),
-                                         float((observed - predicted).norm()) * bc.x_min,
-                                         float(observed.norm()) * bc.x_min])
-            names = ("encoder_span", "predicted", "observed", "mm_error_rms", "zero_error_rms")
+                    if j != SLOT:
+                        body.respond(frame.senses, frame.history)
+                        continue
+                    prior = bc.sensory_front().clone()
+                    with patch.object(bc, "expect_motion", wraps=bc.expect_motion) as meter:
+                        body.respond(frame.senses, frame.history)
+                    meter.assert_called_once()
+                    predicted = meter.call_args.args[0]
+                    observed = bc.sensory_front() - prior
+                    readings.append([span, project(predicted), project(observed),
+                                     body.comparison["error"], body.comparison["observed"],
+                                     body.comparison["residual"], body.comparison["unmet"]])
+            names = ("encoder_span", "predicted", "observed", "mm_error_rms", "zero_error_rms",
+                     "residual_rms", "unmet_rms")
             means = dict(zip(names, np.mean(readings, axis=0).tolist(), strict=True))
-            result[name] = dict(gain=gain, end=echo(stroke), mean=means)
+            result[name] = dict(gain=gain, end=echo(template), mean=means)
     if body.updates != len(CYCLE) * REPEATS * 3:
         raise ValueError("Not all commanded exposures reached motor learning")
     result.update(prefix=prefix.hexdigest(), max_copy_delta=max_delta, max_encoder_drift=max_drift,

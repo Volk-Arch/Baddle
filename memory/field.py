@@ -51,6 +51,7 @@ class BeliefCore(Core):
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
         self._ax_buf, self._zc_buf = None, None
         self._forecast = self._pending = self._absorbed = None
+        self.release_motion()
         self._front = None
         self._rp_cache: dict = {}
         self.Z = None
@@ -164,6 +165,7 @@ class BeliefCore(Core):
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
         self._forecast = self._pending = self._absorbed = None
+        self.release_motion()
         self._incident.clear()
         self._front = None
         self._echoes.clear()
