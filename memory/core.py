@@ -1785,6 +1785,12 @@ class Core:
             self._turn(seen, sum(a for _, a in seen), [predictions[i] for i in indices])
         else:
             self._front = None
+        # Внешне услышанное слово (`rt.hear`) заряжает то же ожидание MA, что и речевой поток уха,
+        # чтобы взгляд находил названный предмет по слову и после сна.
+        word_preds = [predictions[len(sound) + len(light) + i]
+                      for i, r in enumerate(held) if int(self.area[r]) == WORD]
+        if word_preds:
+            self._expect((1.0 - _KEEP) * sum(word_preds))
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
         # энергии входа, которую вернувшаяся волна сняла с общего остатка.
         prediction = sum(predictions)

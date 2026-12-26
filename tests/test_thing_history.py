@@ -298,7 +298,8 @@ class ThingHistoryTests(TestCase):
         def step_see(frame, dt: float):
             nonlocal sim_t
             sim_t += dt
-            rt.see(frame, None, {"fov_deg": 90.0, "t": sim_t}, dt)
+            # Фиксируем взгляд, чтобы тестировать именно ретинотопный след стоячего поля без саккадического подавления.
+            rt.see(frame, None, {"fov_deg": 90.0, "t": sim_t}, dt, defer_gaze=True)
             rt.live(dt)
 
         sim_t = 0.0

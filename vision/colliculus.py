@@ -46,7 +46,19 @@ def saccade_field(sight, field, mem=None) -> tuple:
     if e <= 1e-12:
         return np.zeros_like(zz), np.zeros_like(zz)
     sal = np.where(seen, form / e, 0.0)                             # невидимое не манит
-    col_a = np.abs(field.coarse_col())                              # цвет-оппонентность (Itti & Koch 2001): объект на сером фоне
+    # Цвет-оппонентность (Itti & Koch 2001): берём мгновенный цвет кадра `sight.fine.hue`
+    # (если есть), чтобы новый цветной объект был заметен с первого кадра, не проигрывая
+    # 6× старому объекту, успевшему накопиться на медленном холсте `field.col`.
+    fine = sight.fine if hasattr(sight, "fine") else None
+    if fine is not None and fine.hue is not None:
+        from vision.eye import parent_cells, parvo_eye
+        hue = fine.hue.detach().cpu().numpy() if hasattr(fine.hue, "detach") else np.asarray(fine.hue)
+        par = parent_cells(default_eye(), parvo_eye()).ravel()
+        nc = zz.size
+        col_a = (np.bincount(par, weights=np.abs(hue).ravel(), minlength=nc) /
+                 np.maximum(np.bincount(par, minlength=nc), 1)).reshape(zz.shape)
+    else:
+        col_a = np.abs(field.coarse_col())
     col_a = np.where(np.isfinite(col_a) & seen, col_a, 0.0)
     cm = float(col_a[seen].mean()) if seen.any() else 0.0
     if cm > 1e-6:
@@ -276,5 +288,9 @@ class Gaze:
         if not build.sum() > 0.0:
             self.u = u
             return
-        target = (float((build * cx).sum() / build.sum()), float((build * cy).sum() / build.sum()))
+        # Популяционный вектор именно победившего бугра (Lee, Rohrer & Sparks 1988),
+        # чтобы десятки мелких фовеальных клеток старого объекта не перетягивали средний
+        # вектор от более сильного нового пика на периферии.
+        hill = build * K[int(np.argmax(build))].reshape(build.shape)
+        target = (float((hill * cx).sum() / hill.sum()), float((hill * cy).sum() / hill.sum()))
         self.held, self.taken, self.u = target, 0.0, None                   # разряд тратит поле
