@@ -73,7 +73,7 @@ def report(folder):
                 **summarize(goals), waking_intervals=blocks)
 
 
-def clip(folder, path, first, last, title):
+def clip(folder, path, first, last, title, *, eye=False):
     """Standalone REWIND with both unmodified views and time-aligned mono PCM."""
     from api.rewind_export import export_html
     from world.rewind import Rewind
@@ -92,27 +92,32 @@ def clip(folder, path, first, last, title):
             row = json.loads(line)
             s = row["stats"]
             images.seek(row["offset"])
-            views = tuple(images.read(n) for n in row["sizes"][:2])
+            sizes = row["sizes"]
+            first_view = images.read(sizes[0])
+            if eye:
+                images.seek(sizes[1], 1)
+            views = first_view, images.read(sizes[2 if eye else 1])
             audio.seek(s["audio_offset"])
             pcm = audio.read(s["audio_bytes"])
-            if len(pcm) != s["audio_bytes"] or row["n"] != i or list(map(len, views)) != row["sizes"][:2]:
+            if len(pcm) != s["audio_bytes"] or row["n"] != i or list(map(len, views)) != [sizes[0], sizes[2 if eye else 1]]:
                 raise ValueError(f"Incomplete exposure {i}")
             rw.push(i, views, s, pcm=np.frombuffer(pcm, "<i2").astype(np.float32)/32768.)
     with path.open("wb") as page:
-        page.writelines(export_html(rw.snapshot(), caption=title))
+        page.writelines(export_html(rw.snapshot(), caption=title, eye=eye))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--clip", nargs=2, type=int, metavar=("FIRST", "LAST"))
+    parser.add_argument("--eye", action="store_true", help="Use the recorded left eye as the second camera.")
     parser.add_argument("--title", default="Baddle · REWIND")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.clip:
         if not args.output:
             parser.error("Specify --output for the clip")
-        clip(args.folder, args.output, *args.clip, args.title)
+        clip(args.folder, args.output, *args.clip, args.title, eye=args.eye)
     else:
         raw = json.dumps(report(args.folder), ensure_ascii=False, indent=2, allow_nan=False)
         if args.output:

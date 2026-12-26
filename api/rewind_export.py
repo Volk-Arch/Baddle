@@ -12,7 +12,7 @@ from world.room_link import DT
 ROOT = Path(__file__).resolve().parent
 
 
-def export_html(frames, *, caption="", single=False, dt=DT):
+def export_html(frames, *, caption="", single=False, dt=DT, eye=False):
     # Send incrementally so downloading a minute of footage does not triple memory use.
     yield b"""<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -28,6 +28,8 @@ body{margin:24px auto;padding:0 10px;max-width:960px;background:#0a0a0f;font-fam
     yield b'<script type="application/json" id="rw-record">'
     meta = dict(first=frames[0].seq, dt=dt, single=single, width=Rewind.WIDTH, height=Rewind.HEIGHT,
                 service=evidence(frames), caption=caption)
+    if eye:
+        meta["eye"] = True
     if not single and any(f.pcm for f in frames):
         meta["audioRate"] = PCM_RATE
     yield json.dumps(meta).replace("<", "\\u003c").encode("ascii")[:-1] + b',"frames":['

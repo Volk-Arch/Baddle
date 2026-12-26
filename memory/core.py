@@ -1302,7 +1302,34 @@ class Core:
         """Неподтверждённая часть ожидания в фазах рецепторов, до переноса в MM."""
         return self._pending if self._absorbed is None else self._pending - self._absorbed
 
-    def _anticipate(self, contacts, incoming, source):
+    def _resonant_gain(self, response):
+        """Контраст откликов над флуктуациями одной квадратуры. Усиления нет."""
+        power = response.square() + .5 / self.n
+        return power / power.max()
+
+    def _induced(self, currents, acoustic):
+        """Каждый рецептор возбуждает собственный ответ MA до сложения.
+
+        Непогашенный фронт избирательно пропускает согласованные отклики.
+        При отсутствии следа проницаемость всех направлений одинакова.
+        Вход в кристалл и запись опыта этим ослаблением не затронуты.
+        """
+        # Сравниваем токи в единицах непрерывного источника. Если ухо
+        # передало лишь старый хвост без притока, он не соревнуется со светом.
+        k = len(self._incident)
+        if k:
+            currents = [y * (acoustic / (1. - _KEEP)) for y in currents[:k]] + currents[k:]
+        rest = self.expectation()
+        if rest is not None and len(currents) > 1:
+            torch, _ = torch_device()
+            y = torch.stack(currents)
+            # Направление слабее единичной флуктуации не нормируем до полного.
+            modes = y * (np.sqrt(self.n) / (1. + y.abs().square().sum(1, keepdim=True)).sqrt())
+            gain = self._resonant_gain(self._projection(rest, modes))
+            currents = (y * gain[:, None]).unbind()
+        return (1. - _KEEP) * sum(currents)
+
+    def _anticipate(self, contacts, incoming, source, observed):
         """Встречаются только физический вход и ответ уже прожитых связей.
 
         Согласованные проекции в одном направлении складываются, встречные
@@ -1312,8 +1339,7 @@ class Core:
         ahead = self._reflection(source, 1., 1. - _KEEP)
         self._expect(incoming + ahead)
         rest = self.expectation()
-        observed = sum(a * z for z, a in contacts)
-        match = self._resonance(rest, [z for z, _ in contacts], observed)
+        match = self._resonance(rest, contacts, observed)
         self._absorbed = match if self._absorbed is None else self._absorbed + match
 
     def orienting(self) -> bool:
@@ -1348,8 +1374,7 @@ class Core:
             explained = (z @ self._absorbed.conj()).real / self.n
             # Волны зависимы. На разности складываем границы шума обеих проекций.
             response = (response - explained.clamp_min(0) - self._floor(self._absorbed)).clamp_min(0)
-        power = response.square() + 0.5 / self.n
-        return gain * (power / power.max()).cpu().numpy()
+        return gain * self._resonant_gain(response).cpu().numpy()
 
     def tuned(self, area: int, cues) -> np.ndarray:
         torch, _dev = torch_device()
@@ -1633,7 +1658,7 @@ class Core:
         gain = level * (1 + level**2 * power).rsqrt()
         return amplitude * gain * reply
 
-    def _turn(self, waves, strength):
+    def _turn(self, waves, strength, incoming=None):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
         # Ухо отдаёт приток за действительное время контакта. Только для
@@ -1658,6 +1683,18 @@ class Core:
             modes.append(self._lat.hop(x))
             z, u = z + w * x, u + w * modes[-1]
         a = sum(w*w for _, w in waves) / strength
+        if incoming is not None:
+            # Для порядка слуховой фронт — свежий приток, а не хвост уха.
+            # Один и тот же u читает ME до записи и поступает на сверку MM.
+            contacts = [x for x, _ in waves[len(self._incident):]]
+            fraction = 0.
+            if self._incident:
+                contacts.append(now.sgn())
+                # The ear supplies an integrated trace. Only the fraction
+                # replenished by this grain may recharge an expectation.
+                trace = sum(x for x, _, _, _ in self._incident)
+                fraction = self._gain(fresh, trace)
+            self._anticipate(contacts, self._induced(incoming, fraction), u, z)
         self._front = raw, z, u, a, modes
         if prev is not None:
             _, old, v, b, _ = prev
@@ -1707,15 +1744,10 @@ class Core:
             self.H[ear] = self.medium.project(sum(a * z for z, a in sound))
         # В порядке участвуют сами рецепторы. Имя, образ по памяти и сон
         # не становятся новым наблюдением и не учат моторные связи.
-        sustained = optical + list(range(len(waves)-len(felt), len(waves)))
         seen = sound + views + felt
         if seen:
-            # The ear brings an impulse. Retinal and skin currents persist
-            # across grains and replenish the charge lost in one grain.
-            incoming = sum(predictions[:len(sound)]) + (1 - _KEEP) * sum(predictions[i] for i in sustained)
-            source = sum(waves[i][1] * sources[i] for i in [*range(len(sound)), *sustained])
-            self._anticipate(seen, incoming, source)
-            self._turn(seen, sum(a for _, a in seen))
+            indices = [*range(len(sound)), *optical, *range(len(waves)-len(felt), len(waves))]
+            self._turn(seen, sum(a for _, a in seen), [predictions[i] for i in indices])
         else:
             self._front = None
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли

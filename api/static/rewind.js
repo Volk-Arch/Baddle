@@ -469,6 +469,7 @@ const rewindPanel = (() => {
   }
   if (offline) {
     el('save').remove();
+    if (offline.eye) cameras[1].textContent = 'Глаз Baddle';
     if (offline.single) {
       el('compare').style.display='none';
       panel.querySelector('.rw-switch').style.display='none';

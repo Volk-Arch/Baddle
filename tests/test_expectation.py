@@ -6,12 +6,57 @@ import torch
 
 from memory.core import GRAIN_S, TAU_S, THING
 from memory.field import BeliefCore
+from scripts.expectation_probe import branches
+from scripts.mentor_gesture import FRAMES, contrast, validate_pair
 from scripts.mentor_goals import contraction
 from scripts.mentor_life import ExpectationTrace
 from world.room_link import DT
 
 
 class ExpectationTests(TestCase):
+    def test_greeting_pair_requires_a_shared_prefix_and_reports_both_signs(self):
+        a = np.zeros((FRAMES, 2, 8, 8, 3), np.uint8)
+        b = a.copy()
+        with self.assertRaises(ValueError):
+            validate_pair(a, b)
+        b[6:14, :, 3, 3, :] = 1
+        onset = validate_pair(a, b)
+        still = np.zeros((FRAMES, 2))
+        wave = still.copy()
+        wave[onset:onset+15] = [.2, -.4]
+        report = contrast(still, wave, onset)
+        self.assertEqual(report["before_rms"], 0.)
+        np.testing.assert_allclose(report["lift_delta"], [.1, -.2])
+        b[0] = 1
+        with self.assertRaises(ValueError):
+            validate_pair(a, b)
+
+    def test_coherence_suppresses_rival_currents_but_cannot_supply_a_current(self):
+        self.prepare()
+        bc = self.bc
+        a, b = self.z, 1j*self.z
+        passive = bc._induced([a, b], 0.)
+        self.assertFalse(bc._induced([a, -a], 0.).any())
+        bc._pending = a.clone()
+        self.assertFalse(bc._induced([0*a, 0*b], 0.).any())
+        selected = bc._induced([a, b], 0.)
+        torch.testing.assert_close(bc._induced([b, a], 0.), selected)
+        torch.testing.assert_close((a.conj() @ selected).real, (a.conj() @ passive).real)
+        self.assertLess(float((b.conj() @ selected).real), float((b.conj() @ passive).real))
+        alone = bc._induced([b], 0.)
+        bc.incident(a, 1., fresh=0.*a)
+        torch.testing.assert_close(bc._induced([a, b], 0.), alone)
+        bc._incident.clear()
+        bc._absorbed = bc._pending.clone()
+        torch.testing.assert_close(bc._induced([a, b], 0.), passive)
+
+    def test_conflicting_patterns_retain_the_primed_sign_until_confirmation(self):
+        left, right = branches(0)
+        for record, sign in ((left, 1.), (right, -1.)):
+            alone, short, long, met = record
+            self.assertTrue(all(x*sign > 0 for x in (alone, short, long)))
+            self.assertLess(met*sign, 0.)
+
     def test_distance_to_frozen_expectation_penalizes_overshoot(self):
         self.assertAlmostEqual(contraction(1., dict(shift=.5, motion_rms=.5)), .75)
         self.assertLess(contraction(1., dict(shift=.5, motion_rms=2.)), 0.)
