@@ -79,7 +79,7 @@ class InnerEye:
     """Стоячее поле в системе головы: моды крупных клеток ⊕ набегание (`loom`) ⊕ плотный слой мелких; шаг — одна запись на кадр,
     наружу — лишь чтения."""
 
-    __slots__ = ("eye", "V", "_ecc", "_alpha", "_width", "_theta", "_sig", "_fsig", "_c", "_rec",
+    __slots__ = ("eye", "V", "_ecc", "_alpha", "_width", "_theta", "_sig", "_fsig", "_c", "_rec", "_graph_pool",
                  "_mu0", "_e0", "_g0", "_rot", "_d0", "_foe", "_area", "_P0", "loom", "tex",
                  "lum", "col", "alive", "zl0", "seen0", "slip", "magno", "travel", "look_out", "unabsorbed")
 
@@ -104,6 +104,7 @@ class InnerEye:
         self._sig = None  # σ клетки, рад
         self._c = None
         self._rec = {}  # записи шага по окну
+        self._graph_pool = None  # общий пул CUDA-графов для всех окон взгляда (ограниченная VRAM)
         self._mu0 = None  # необъяснённое последнего шага
         self._e0 = None  # остаток последнего шага, энергией
         self._g0 = (0.0, 0.0)  # взгляд шага, рад, система головы
@@ -722,7 +723,10 @@ class InnerEye:
             io.body = body
             self._rec[key] = io
             if look.key is not None:
-                capture(io, io.body, (self.V, self.loom, self.tex, self.lum, self.col, self.alive, self.zl0, self.seen0))
+                if cuda and self._graph_pool is None:
+                    self._graph_pool = torch.cuda.graph_pool_handle()
+                capture(io, io.body, (self.V, self.loom, self.tex, self.lum, self.col, self.alive, self.zl0, self.seen0),
+                        pool=self._graph_pool)
         io.look = look
         return io
 

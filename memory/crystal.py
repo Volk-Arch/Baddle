@@ -499,7 +499,10 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
         io = vars(graphs).get(key)
         if io is None:
             io = SimpleNamespace(graph=None, wave=x.clone())
-            capture(io, lambda buffers: fn(buffers.wave, *args))
+            pool = vars(graphs).get("pool")
+            if pool is None:
+                pool = graphs.pool = torch.cuda.graph_pool_handle()
+            capture(io, lambda buffers: fn(buffers.wave, *args), pool=pool)
             vars(graphs)[key] = io
         io.wave.copy_(x)
         return replay(io).clone()

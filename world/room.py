@@ -180,7 +180,8 @@ def telemetry(frame, applied, learner=None):
                                utterances=speech["count"], speaking=bool(speech["key"]))
     if learner is not None:
         stats.update(touches=learner.touches, updates=learner.updates, prediction=learner.comparison,
-                     body_s=learner.elapsed, exposure_s=learner.steps * DT, gaze=learner.rt.gaze.eye)
+                     body_s=learner.elapsed, exposure_s=learner.steps * DT, gaze=learner.rt.gaze.eye,
+                     retinal_overlap=learner.rt.gaze.retinal_overlap)
     return stats
 
 
@@ -190,7 +191,8 @@ class RoomRun(_RunBase):
         self._init_readout(rt)
         saved = rt.world_state if spawn == "continue" else None
         if dual is None:
-            dual = not saved or saved["physics"].get("arms", 1) == 2
+            arms = saved["physics"]["arms"] if (saved and "arms" in saved["physics"]) else 1
+            dual = not saved or arms == 2
         self.saved = saved
         self.fork = fork
         self.kiosk = Kiosk() if os.environ.get("BADDLE_WORLD_WEB") == "1" else None

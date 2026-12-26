@@ -25,10 +25,10 @@ def torch_device() -> tuple:
     return _T
 
 
-def capture(io, body, held=()) -> None:
+def capture(io, body, held=(), pool=None) -> None:
     """`body(io)` графом → `io.graph`, `io.out`; разогрев на боковом потоке не двигает `held`. Без видеокарты — ничего
     (`io.graph` остаётся None, `replay` делает шаг прямо). Запись владеет всем, к чему обращается: рабочие места cuBLAS —
-    заново и до записи, и после (`released`)."""
+    заново и до записи, и после (`released`). Общий `pool` позволяет последовательным графам делить один пул VRAM."""
     torch, dev = torch_device()
     if dev.type != "cuda":
         return
@@ -42,7 +42,7 @@ def capture(io, body, held=()) -> None:
         t.copy_(k)
     io.graph = torch.cuda.CUDAGraph()
     released()
-    with torch.cuda.graph(io.graph, capture_error_mode="thread_local"):
+    with torch.cuda.graph(io.graph, pool=pool, capture_error_mode="thread_local"):
         io.out = body(io)
     released()
 

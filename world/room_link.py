@@ -124,7 +124,7 @@ class Room:
             self.startup["arms"] = 2
         self._mode = None
         if resume is not None:
-            arms = resume.get("arms", 1)
+            arms = resume["arms"] if "arms" in resume else 1
             if arms not in (1, 2):
                 raise ValueError("Invalid arm count in saved world")
             if arms == 2 and not dual:
@@ -231,7 +231,9 @@ class Room:
                 raise ConnectionError("Мир закрыл канал при запуске двух рук. Проверьте версию Baddle_World.")
             raise ConnectionError("Godot закрыл соединение")
         seq, values, a, b, audio, state, query = json.loads(line)
-        if state.get("arms", 1) != self.startup.get("arms", 1):
+        got_arms = state["arms"] if "arms" in state else 1
+        want_arms = self.startup["arms"] if "arms" in self.startup else 1
+        if got_arms != want_arms:
             raise ValueError("Число рук в ответе мира не совпадает с запросом. Обновите Baddle_World.")
         if (seq != self.seq + 1 or len(values) != len(self.senses) or not all(map(math.isfinite, values))
                 or type(audio) is not int or not 0 < audio <= 4410 * 900 or audio % 4410

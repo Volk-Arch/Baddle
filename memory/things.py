@@ -62,13 +62,20 @@ class ThingFloor:
         bc = self.rt.substrate.belief_core
         return bc._forecast is not None or bc.orienting() or bc.now().minded(THING)
 
-    def template(self, views) -> np.ndarray:
-        """ШАБЛОН ВНИМАНИЯ (Desimone & Duncan 1995; Treue & Martinez-Trujillo 1999): усиление ∈ [0, 1] каждого кандидата
-        взгляда (`Gaze.next`) — его периринальный код (тот же закон вида, что у вещи под глазом, без учёбы) против вещей, что
-        держит мысль (`BeliefCore.orient`), всех кандидатов разом. Под замком ядра (взгляд зовёт вне его). → (k,)."""
+    def template(self, views, drive=None) -> np.ndarray:
+        """Ток карты взгляда после резонанса с доступными видами. Фон коры не обучается."""
+        views = np.asarray(views)
+        current = np.ones(len(views)) if drive is None else np.array(drive, dtype=float)
+        # Как под фовеей, пустое окно не имеет фазы. Иначе angle(0)
+        # породил бы единичную волну, а вычитание фона — мнимый вид.
+        valid = (current > 0.) & (np.ptp(views, axis=1) > 0.)
+        if not valid.any():
+            return current
         bc = self.rt.substrate.belief_core
         with self.rt._core:
-            return bc.orient(bc.project_rows(self.cortex.codes(views)))
+            phases = bc.project_rows(self.cortex.codes(views[valid]))
+            current[valid] = bc.orient(phases, current[valid])
+        return current
 
     def looking_at(self, law) -> "tuple[str | None, float | None, bool]":
         """Слово, азимут в радианах относительно тела и признак тождества.

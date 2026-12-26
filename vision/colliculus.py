@@ -2,7 +2,7 @@
 возврата (`ior`). Миг взгляда две половины: куда глаз смотрит сейчас (`now`: навстречу голове — VOR — или туда, куда
 разрядилось поле) и куда смотреть дальше (`next`: побуждение ⊕ разрыв ⊕ покой входят в поле карты, оно оседает за миг и
 разряжается, когда клетка накопления перешла порог). ВАЖНОЕ — то, что держит мысль, и то, где продолжение порвалось: сверху
-место ПРЕДСКАЗЫВАЕТ раскладку (`PlaceFloor.mismatch`), мысль даёт ШАБЛОН — усиление кандидатов по их виду (`template`), открытость
+место ПРЕДСКАЗЫВАЕТ раскладку (`PlaceFloor.mismatch`), мысль перераспределяет ток по виду (`template`), открытость
 пути зовёт одним профилем лучей (`path_rest`), акт держит свою цель (`Acts.wanted`), копия своего акта гасит свой разрыв
 (`Acts.mine`). Всё это взгляду ДАНО домом (`house/moment`): сам он читает лишь снимок мига. Взгляд держит саму цель; глаз —
 её зажатый носитель в орбите: за орбитой глаз ждёт у упора, цель доносит голова (Guitton & Volle 1987). Тело идёт за
@@ -92,7 +92,7 @@ class Gaze:
         self.held = None                 # держимая цель, рад, система головы (за орбитой — дальше глаза); None — не держит
         self.eye = None                  # рад, система головы; None — ещё не смотрел
         self.velocity = np.zeros(2)      # собственная скорость глаза без встречного поворота головы, рад/с
-        self.retinal_overlap = None     # измерение последней встречи для наблюдателя
+        self.retinal_overlap = None      # измерение последней встречи для телеметрии наблюдателя
         self.jump = 0.0                  # пройденный за миг угол без VOR, рад
         self.taken = 0.0                 # сколько вида под фовеей холст уже впитал
         self.u = None                    # мембрана поля карты (кольца × спицы), в обычном побуждении; None — в покое
@@ -199,9 +199,8 @@ class Gaze:
         водителя — Lappi & Lehtonen 2013). ЗОНА ФИКСАЦИИ — бугор на держимой цели: фовея у цели ⊕ клетка, что цель вмещает; её держит
         лишь невзятое полем (`taken`; разрыв не держит) — взятый вид глаз отпускает, — и она тормозит клетки накопления.
         Держимая цель едет со сдвигом куска под фовеей (`InnerEye.held_shift`); не покрывает видимого — держать нечем.
-        МЫСЛЬ ЗОВЁТ ШАБЛОНОМ: клеткам, что могут разрядиться, `template(коды вида у них с поля)` даёт усиление 0…1 (внимание к
-        признаку — Treue & Martinez-Trujillo 1999; Desimone & Duncan 1995); мысль вещи не держит (`template` None) — поле не
-        смещено, виды кандидатов не читаются. САККАДА — когда клетка накопления (вне зоны)
+        Ожидание перераспределяет ток видящих клеток до порога разряда. Когда
+        `template` отсутствует, виды кандидатов не читаются. САККАДА — когда клетка накопления (вне зоны)
         перешла порог; популяционный вектор её бугра задаёт цель глаза (Lee, Rohrer & Sparks 1988), разряд тратит поле."""
         from body.self_motion import EYE_RANGE, HEAD_REACH
         from house.laws import MOMENT_S
@@ -241,9 +240,13 @@ class Gaze:
         top = float(prio.max())
         rest = top * path_rest(sight, reading, going, own["ahead"], width)
         # Локальное совпадение измеренного движения с прогнозом привода
-        # на той же сетчатке. Не переносим пик к центру и не задаём цель.
+        # на той же сетчатке. Раскладываем массу совпадения по пятну карты `K`,
+        # а в зоне фиксации не ослабляем совпавший ход собственной руки IOR.
+        K = self._geometry()[0]
         if overlap is not None:
-            rest = rest + top * overlap * free
+            spot = (K @ overlap.ravel()).reshape(overlap.shape)
+            mask = np.where(zone, 1.0, free) if zone is not None else free
+            rest = rest + top * spot * mask
         if wanted is not None and float(wanted.max()) > 0.0:
             rest = rest + top * wanted / float(wanted.max()) * free
         def tension(ax, ay):                                   # держать глаз там: пружина орбиты (с шеей — всей цепи)
@@ -253,19 +256,18 @@ class Gaze:
         drive = prio + broke
         if zone is not None:
             # взятое — сколько вида под фовеей холст уже впитал (впитывание во времени, `InnerEye._surface`): новое держит
-            #   глаз ~τ, знакомое отпускает скорее; свой скачок не впитывается — магно гасит его копия
+            #   глаз ~τ, знакомое отпускает скорее; активное совпадение хода руки в фовее остаётся невпитанным.
             self.taken = 1.0 - float(fld.unabsorbed)
+            if overlap is not None:
+                self.taken *= max(0.0, 1.0 - float(overlap[zone].sum()))
             drive = np.where(zone, prio * (1.0 - self.taken), drive)
-        gain = np.ones_like(prio)
-        can = a & (drive * free + rest > ordinary * (1.0 + cost))           # клетки, что могут разрядиться
-        if template is not None and can.any():
-            codes = view_at(sight, np.stack([cx[can], cy[can]], axis=1), None, fld, VIEW_PARTS)   # узнают с поля, как вещь
-            gain[can] = np.clip(np.asarray(template(codes), dtype=float), 0.0, 1.0)
-        x = np.where(a, (drive * gain * free + rest) / ordinary - cost - 1.0, -1.0)
+        if template is not None:
+            codes = view_at(sight, np.stack([cx[a], cy[a]], axis=1), None, fld, VIEW_PARTS)
+            drive[a] = template(codes, drive[a])
+        x = np.where(a, (drive * free + rest) / ordinary - cost - 1.0, -1.0)
         # поле после разряда: клетки накопления — в покое, клетки фиксации — у своего входа (фиксация тонична — Munoz &
         #   Wurtz 1993)
         u = self.u if self.u is not None else np.where(zone, x, -1.0) if zone is not None else np.full_like(x, -1.0)
-        K = self._geometry()[0]
         n = K @ a.ravel().astype(float)
         f = np.where(a.ravel(), np.clip(u.ravel(), 0.0, None) / np.maximum(n, 1.0), 0.0)   # активность в пятнах
         inh = (f.sum() - K @ f).reshape(x.shape)

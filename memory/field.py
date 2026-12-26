@@ -109,7 +109,8 @@ class BeliefCore(Core):
         if area == THING and not onset and not replay and now is not None and zin is not None:
             r_now = self._r(now)
             link = self._view_link[r_now] if r_now in self._view_link else None
-            if link is not None and float((link[0].conj() @ zin).real / self.n) <= HALF_SATURATED:
+            ref = link[0] if (link is not None and link[0] is not None) else self.Z[r_now]
+            if float((ref.conj() @ zin).real / self.n) <= HALF_SATURATED:
                 self._fold_views([r_now])
                 self._view_link.pop(r_now, None)
                 self._src = [e for e in self._src if e[0] != r_now]
@@ -321,6 +322,8 @@ class BeliefCore(Core):
                     self._bond_write_both(self.ME[0], self._ME_tot, link[2], link[0] * step_me)
                 if not self._same_phase((link[2].conj() @ center_m).real / self.n):
                     self._bond_write_both(self.ME[0], self._ME_tot, link[2], center_m * step_me)
+                # Границы свёрнутой дуги больше не нужны; освобождаем GPU-векторы сразу.
+                link[0] = link[2] = None
         if delta is not None:
             # На каждом узле вход замещает только сонаправленную часть старого тока.
             power = delta.abs().square().sum(1, keepdim=True)
@@ -431,7 +434,13 @@ class BeliefCore(Core):
         for i in range(1, len(tau)):
             tau[i] = max(tau[i], tau[i - 1])
         tau = torch.as_tensor(tau, dtype=self.span.dtype, device=dev)
-        return tau[lv - lo], tau[(lv - lo + 1).clamp(max=hi - lo)]
+        own = tau[lv - lo]
+        above = tau[(lv - lo + 1).clamp(max=hi - lo)]
+        # Этажи речи (фраза/абзац) продлевают след только речевых сборок.
+        # Зрительные вещи и телесные контакты не живут внутри 40-секундной фразы,
+        # поэтому их след тает за TAU_S и вовремя освобождается в `_sweep()`.
+        speech = self._speech()
+        return torch.where(speech, own, torch.full_like(own, TAU_S)), torch.where(speech, above, torch.full_like(above, TAU_S))
 
     def _speech(self):
         m = self._m

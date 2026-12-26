@@ -766,16 +766,28 @@ class Core:
     def motor_current(self, rest):
         """Ток до инерции привода. Можно измерить без разряда и без записи."""
         field = self.H
-        # И H, и ответ MM приходят на одну пару полюсов. Общая мощность
-        # ограничивает оба тока вместе, без лишнего деления MM на √n.
-        current = field
+        # Спонтанная флуктуация невыученного поля H входит в мере одной связи (1/√k),
+        # тогда как согласованный ответ MM (сумма по k связям) не ослабляется.
+        spont = 1.0 / float(np.sqrt(self._lat.k))
+        current = field * spont
         if self.MM is not None:
-            missing = self._lat.gather(field if rest is None else field + rest)
+            base = field
+            # Уже подтверждённая/погашенная мода `_absorbed` больше не требует движения.
+            if self._absorbed is not None:
+                ab = self._absorbed
+                ab2 = float(ab.norm().square())
+                if ab2 > 1e-12:
+                    proj = ((base.conj() @ ab).real / ab2).clamp_min(0.0)
+                    base = base - proj * ab
+            # Продолжающееся поле H — фоновый ток (1/√k), непогашенное ожидание `rest` —
+            # ведущий сигнал MM (тот же `rest`, что ведёт взгляд в `orient()`).
+            wave = base * spont if rest is None else base * spont + rest
+            missing = self._lat.gather(wave)
             # MM связывает ход с изменением входа. Торможение даёт только
             # необъяснённое изменение за эту экспозицию. Постоянный контакт
             # не вызывает бесконечной обратной тяги после совпадения.
             if self._motion_residual is not None:
-                missing = missing - self._motion_residual
+                missing = missing - self._motion_residual * spont
             current = current + self._read_hop(self._MM_tot, missing)
         return current / (self.n + current.norm().square()).sqrt()
 
@@ -852,14 +864,16 @@ class Core:
                                device=dev)
 
     def prepare(self, size: int):
-        """Проекция входа ширины `size` → `n` фаз по сиду среды (`R̃ ~ CN(0, 1)`)."""
+        """Проекция входа ширины `size` → `n` фаз по сиду среды (`R̃ ~ CN(0, 1)`).
+        Горячие покадровые проекторы (`size <= 512`) лежат на GPU; редкие крупные
+        (раскладка места `3640` = 477 МБ) остаются в ОЗУ хоста, не занимая VRAM."""
         key = (self.n, self._seed, int(size))
         if key not in _R:
             rng = np.random.default_rng(self._seed + 1)
             shape = (self.n, int(size))
             R = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(np.complex64)
             torch, dev = torch_device()
-            _R[key] = torch.as_tensor(R, device=dev) if dev.type == "cuda" else R
+            _R[key] = torch.as_tensor(R, device=dev) if (dev.type == "cuda" and int(size) <= 512) else R
         return _R[key]
 
     def project(self, e) -> np.ndarray:
@@ -1350,37 +1364,42 @@ class Core:
         # По Коши 2n·проекция² ≤ 2‖волна‖². Ниже точности gain остаётся единицей.
         motion = self._motion_unmet if self._efference is None else self._efference[1]
         return any(w is not None and 2 * float(w.norm())**2 > np.finfo(np.float32).eps
-                   for w in (self._pending, motion, self._matched))
+                   for w in (self.expectation(), motion, self._matched))
 
-    def orient(self, cues) -> np.ndarray:
-        """Глаз проверяет виды на ещё не погашенном ожидании. Шум единичной волны оставляет слабый ответ слабым."""
+    def orient(self, cues, drive=None) -> np.ndarray:
+        """Перераспределение тока видимых клеток. Для пробы входы единичны."""
         gain = self.tuned(THING, cues)
+        drive = np.ones(len(cues)) if drive is None else np.asarray(drive)
+        rest = self.expectation()
         motion = self._motion_unmet if self._efference is None else self._efference[1]
-        if not len(cues) or (self._pending is None and self._matched is None and motion is None):
-            return gain
+        if not len(cues) or (rest is None and self._matched is None and motion is None):
+            return drive * gain
         torch, _ = torch_device()
         z = torch.exp(1j * torch.as_tensor(cues, device=self.H.device)).to(self.H.dtype)
         # Пробные виды глаза имеют единичную амплитуду. Снимаем мощность
         # только в совпавшей моде, не перенормируя её на самое сильное пятно.
         if self._matched is not None:
-            modes = torch.stack([self._lat.hop(cue) for cue in z])
-            amplitude = (1 - self._projection(self._matched, modes)).clamp_min(0.)
+            # Батч-обработка без 364-кратного Python-цикла и пика временной VRAM.
+            proj = torch.cat([self._projection(self._matched, self._lat.hop(chunk)) for chunk in z.split(16)])
+            amplitude = (1 - proj).clamp_min(0.)
             gain = gain * amplitude.square().cpu().numpy()
-        pending = self._pending
         if motion is not None:
             # Прогноз собственного движения влияет на выбор пробы глазом.
             # Вход, память и обратная тяга MM от этого чтения не меняются.
             prior = self._gather_back(motion)
-            pending = prior if pending is None else pending + prior
-        if pending is None:
-            return gain
-        response = self._projection(pending, z)
-        # Встречная волна гасит только совпавшее. Противофаза не добавляет нового свидетельства.
-        if self._absorbed is not None:
-            explained = (z @ self._absorbed.conj()).real / self.n
-            # Волны зависимы. На разности складываем границы шума обеих проекций.
-            response = (response - explained.clamp_min(0) - self._floor(self._absorbed)).clamp_min(0)
-        return gain * self._resonant_gain(response).cpu().numpy()
+            rest = prior if rest is None else rest + prior
+        if rest is not None and drive.any():
+            # Та же проницаемость, что у входов MA. На карте конкурируют
+            # доли уже пришедшего тока, поэтому деление клетки на две
+            # с тем же видом не меняет её суммарный отклик.
+            response = self._projection(rest, z)
+            if self._absorbed is not None:
+                # Поглощение не источник. При отрицательном перекрытии
+                # с погашенной модой доступно не больше, чем пришло.
+                response = response.minimum(self._projection(rest + self._absorbed, z))
+            transmitted = drive * self._resonant_gain(response).double().cpu().numpy()
+            drive = transmitted * (drive.sum() / transmitted.sum())
+        return drive * gain
 
     def tuned(self, area: int, cues) -> np.ndarray:
         torch, _dev = torch_device()
@@ -1610,6 +1629,9 @@ class Core:
                 if link is None:
                     link = [zin.clone(), None, zin.clone()]
                     self._view_link[r] = link
+                elif link[2] is None:
+                    link[0] = zin.clone()
+                    link[2] = zin.clone()
                 for w_wave in word_waves:
                     if link[1] is None:
                         link[1] = w_wave.clone()
