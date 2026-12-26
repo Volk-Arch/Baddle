@@ -12,6 +12,8 @@ from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
 from world.room_link import DT, SUBSTEPS, PORTS, SENSES, DriveHistory, Observation, Room
 from world.sources import _RunBase
+from world import mentor_voice
+from world.vocal_feedback import VocalFeedback
 
 
 def emission(bc, previous, opening):
@@ -136,6 +138,13 @@ def telemetry(frame, applied, learner=None):
     fields = ("zone", "region", "hour", "pose", "yaw", "in_car", "route", "hits", "distance")
     stats = {key: frame.state[key] for key in fields}
     stats.update(body=frame.senses.body, motors=applied)
+    # External measuring instruments only. Never pass these fields to respond().
+    person = frame.state.get("mentor")
+    if person:
+        speech = frame.state["lesson"]
+        stats["mentor"] = dict(action=person["action"], position=person["pose"],
+                               distance=math.dist(person["pose"], stats["pose"]),
+                               utterances=speech["count"], speaking=bool(speech["key"]))
     if learner is not None:
         stats.update(touches=learner.touches, updates=learner.updates, prediction=learner.comparison,
                      body_s=learner.elapsed, exposure_s=learner.steps * DT, gaze=learner.rt.gaze.eye)
@@ -155,11 +164,16 @@ class RoomRun(_RunBase):
         self.terminal = Terminal(self.room.root, self.kiosk is not None, saved.get("desktop") if saved else None,
                                  feed=os.environ.get("BADDLE_WORLD_FEED")=="1")
         self.rewind = Rewind()
+        site = saved["physics"].get("spawn") if saved else spawn
+        tail = saved.get("vocal_tail", "") if saved else ""
+        self.speaker = VocalFeedback(tail) if site in mentor_voice.SITES else None
         self.learner = RoomBody(rt)
         self.stats = {}
 
     def _loop(self):
         try:
+            if self.speaker:
+                self.rt.subscribe(self.speaker)
             with self.room as room:
                 bc = self.rt.substrate.belief_core
                 hour = None
@@ -177,18 +191,20 @@ class RoomRun(_RunBase):
                 room.display = self.terminal.tick()
                 while not self.stop_event.is_set():
                     # In live sessions Godot keeps driving while respond() runs.
+                    clips = self.speaker.begin() if self.speaker else ()
                     frame = room.drive(action or None)
                     if self.stop_event.is_set():
                         break
                     if frame.history is None:
                         raise RuntimeError("Обновите Baddle_World для записи сигналов приводов")
                     ticks = frame.history.ticks
+                    heard = self.speaker.mix(frame, clips) if self.speaker else frame.senses
                     applied = dict(zip(PORTS, frame.history.drive.mean(0, dtype=np.float64).tolist()))
                     room.display = self.terminal.tick(key_contacts(frame.query))
                     with self.rt._core:
                         if bc is not self.rt.substrate.belief_core:
                             raise RuntimeError("Память сменилась во время сеанса. Перезапустите мир.")
-                        action, self.paired = self.learner.respond(frame.senses, frame.history)
+                        action, self.paired = self.learner.respond(heard, frame.history)
                         # Schedule the house's existing consolidation once per simulated night.
                         current = frame.state["hour"]
                         if hour is not None and hour < 23 <= current:
@@ -197,16 +213,20 @@ class RoomRun(_RunBase):
                         hour = current
                         self.rt.world_state = dict(physics=frame.state, nights=nights, desktop=self.terminal.save(),
                                                    rng=bc._motor_rng.bit_generator.state)
+                        if self.speaker and self.speaker.tail.size:
+                            self.rt.world_state["vocal_tail"] = self.speaker.snapshot()
                     if self.kiosk and frame.query and not frame.query.startswith("@"):
                         room.answer = self.kiosk.lookup(frame.query)
                     self.stats = dict(telemetry(frame, applied, self.learner), nights=nights)
                     self.stats.update(ticks=ticks, intent=frame.state["servo"]["intent"],
                                       previous_ticks=frame.history.previous_ticks)
-                    self.rewind.push(frame.seq, frame.views, self.stats)
+                    self.rewind.push(frame.seq, frame.views, self.stats, pcm=heard.pcm)
                     self._tick_done(frame.senses.left, ticks * DT / SUBSTEPS)
         except Exception as exc:
             self._fail(exc, "Baddle World: ")
         finally:
+            if self.speaker:
+                self.rt.unsubscribe(self.speaker)
             self.terminal.close()
             # A later source's reward must not reinforce this body's last move.
             with self.rt._core:

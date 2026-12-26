@@ -297,7 +297,14 @@ def _stop():
         return jsonify({"ok": True, "was_running": False})
     was = run.is_alive()
     run.stop()
-    return jsonify({"ok": True, "was_running": was, **run.state()})
+    return jsonify({"ok": True, "was_running": was, **_drive_state(run)})
+
+
+def _drive_state(run):
+    st = run.state()
+    if st.get("mode") == "room" and run.rewind is not None:
+        st["has_audio"] = run.rewind.has_audio()
+    return st
 
 
 @bp.route("/api/sim/drive/frame.jpg")
@@ -328,8 +335,7 @@ def api_sim_drive_state():
     run = rt.drive_run
     if run is None:
         return jsonify({"ok": True, "running": False})
-    st = run.state()
-    return jsonify({"ok": True, **st})
+    return jsonify({"ok": True, **_drive_state(run)})
 
 
 def _room_archive():
@@ -346,6 +352,24 @@ def api_rewind_download():
         return Response(status=404)
     return Response(export_html(frames), mimetype="text/html", headers={
         "Content-Disposition": 'attachment; filename="Baddle-REWIND.html"', "Cache-Control": "no-store"})
+
+
+@bp.get("/api/sim/rewind/audio/<int:first>/<int:last>")
+def api_rewind_audio(first, last):
+    """Freeze a selected interval. Missing blocks retain their place as silence."""
+    from base64 import b64encode
+    from world.rewind import PCM_RATE
+
+    if first > last:
+        return jsonify(ok=False), 400
+    archive = _room_archive()
+    frames = () if archive is None else archive.snapshot()
+    clip = [f for f in frames if first <= f.seq <= last]
+    if len(clip) != last-first+1 or not any(f.pcm for f in clip):
+        return jsonify(ok=False), 404
+    reply = jsonify(audioRate=PCM_RATE, pcm=[b64encode(f.pcm).decode("ascii") if f.pcm else None for f in clip])
+    reply.headers["Cache-Control"] = "no-store"
+    return reply
 
 
 @bp.get("/api/sim/rewind/assembly")

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from world.rewind import Rewind
+from world.rewind import PCM_RATE, Rewind
 from world.assembly import evidence
 from world.room_link import DT
 
@@ -28,6 +28,8 @@ body{margin:24px auto;padding:0 10px;max-width:960px;background:#0a0a0f;font-fam
     yield b'<script type="application/json" id="rw-record">'
     meta = dict(first=frames[0].seq, dt=dt, single=single, width=Rewind.WIDTH, height=Rewind.HEIGHT,
                 service=evidence(frames), caption=caption)
+    if not single and any(f.pcm for f in frames):
+        meta["audioRate"] = PCM_RATE
     yield json.dumps(meta).replace("<", "\\u003c").encode("ascii")[:-1] + b',"frames":['
     for i, f in enumerate(frames):
         if i:
@@ -35,6 +37,8 @@ body{margin:24px auto;padding:0 10px;max-width:960px;background:#0a0a0f;font-fam
         frame = dict(views=[None if single and j==0 else b64encode(jpg).decode("ascii") for j,jpg in enumerate(f.views)],
                      changes=[[] if single and j==0 else np.flatnonzero(mask).tolist()
                               for j,mask in enumerate(f.changes)], telemetry=None if single else f.telemetry)
+        if not single and f.pcm:
+            frame["pcm"] = b64encode(f.pcm).decode("ascii")
         yield json.dumps(frame, allow_nan=False).replace("<", "\\u003c").encode("ascii")
     yield b"]}</script><script>"
     yield (ROOT / "static/rewind.js").read_bytes()

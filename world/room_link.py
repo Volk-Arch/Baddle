@@ -12,13 +12,15 @@ import subprocess
 from dataclasses import dataclass
 
 import numpy as np
+from world import mentor_voice
 
 DT = 0.1
 SUBSTEPS = 6
 PORTS = ("drive", "turn", "pan", "tilt", "slide", "lift", "reach", "grip")
 SENSES = ("speed", "spin", "pan", "tilt", "slide", "lift", "reach", "grip", "touch", "bump")
 SHAPE = (216, 384, 3)
-SITES = ("home", "screen", "street", "garage", "car", "track", "park", "school", "library", "terminal", "lab", "workshop", "bench", "night")
+SITES = ("home", "screen", "street", "garage", "car", "track", "park", "school", "library", "terminal",
+         "lab", "workshop", "bench", "night", *mentor_voice.SITES)
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,8 @@ class Room:
 
     def __enter__(self):
         try:
+            if self.startup.get("resume", self.startup).get("spawn") in mentor_voice.SITES:
+                mentor_voice.prepare(self.root)
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
                 listener.bind(("127.0.0.1", 0))
                 listener.listen(1)

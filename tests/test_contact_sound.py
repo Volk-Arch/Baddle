@@ -85,7 +85,9 @@ class ContactSoundTests(TestCase):
     def test_regulated_contact_is_audible_only_after_the_measured_tick(self):
         with Room("home") as room:
             goal = dict(zip(PORTS, room.drive().state["servo"]["intent"]))
-            goal.update(reach=1., grip=1.)
+            # Press the fixed tabletop to isolate the 900-sample wooden tap.
+            # Contact with a movable block now also produces sliding sound.
+            goal.update(lift=-.16, grip=1.)
             frames = [room.drive(goal), room.drive(), room.drive(), room.drive()]
 
         pressure = np.concatenate([f.history.body[:, SENSES.index("touch")] for f in frames])
@@ -103,6 +105,29 @@ class ContactSoundTests(TestCase):
         index = first // SUBSTEPS
         with Room(resume=frames[index].state) as room:
             np.testing.assert_array_equal(room.drive().senses.pcm, frames[index+1].senses.pcm)
+
+    def test_sliding_block_is_audible_after_the_tap_and_resumes_mid_slide(self):
+        with Room("home") as room:
+            goal = dict(zip(PORTS, room.drive().state["servo"]["intent"]))
+            goal.update(reach=1., grip=1.)
+            frames = [room.drive(goal), room.drive(), room.drive(), room.drive()]
+        pressure = np.concatenate([f.history.body[:, SENSES.index("touch")] for f in frames])
+        first = int(np.flatnonzero(pressure > 0)[0])
+        self.assertTrue(np.all(pressure[first:] > 0))
+        pcm = np.concatenate([f.senses.pcm for f in frames])
+        start = math.ceil((first + 1) * 2205 / SUBSTEPS)
+        self.assertFalse(pcm[:start].any())
+        self.assertTrue(pcm[start:start+10].any())
+        self.assertTrue(pcm[start+900:].any())
+        self.assertFalse(frames[-1].state["impact_sound"]["pulses"])
+        self.assertTrue(frames[-1].state["impact_sound"]["tracks"])
+        self.assertTrue(frames[-1].senses.pcm.any())
+        # The first tick was determined before the snapshot. Subsequent
+        # Jolt contacts are recomputed after loading a new physics world.
+        index = first // SUBSTEPS
+        with Room(resume=frames[index].state) as room:
+            n = math.ceil(2205 / SUBSTEPS)
+            np.testing.assert_array_equal(room.drive().senses.pcm[:n], frames[index+1].senses.pcm[:n])
 
     def test_legacy_last_tick_second_tap_and_independent_chassis_impact(self):
         with Room("home") as room:

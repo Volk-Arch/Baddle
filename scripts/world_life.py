@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from house.runtime import Runtime
 from world.room import RoomRun
+from world import mentor_voice
 from world.room_link import installation, SITES
 
 
@@ -151,7 +152,6 @@ class ObservedLife(RoomRun):
 def main(out, seconds, site, web, *, resume=None, limit=None, feed=False, continuous=False):
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    digest = freeze(out)
     os.environ["BADDLE_WORLD_WEB"] = "1" if web else "0"
     os.environ["BADDLE_WORLD_FEED"] = "1" if feed and web else "0"
     rt = Runtime(auto_load=False, data_path=out / "final.baddle")
@@ -163,6 +163,10 @@ def main(out, seconds, site, web, *, resume=None, limit=None, feed=False, contin
         if not rt.world_state:
             raise ValueError("A saved world is required for a branch")
         site="continue"
+    spawn = rt.world_state["physics"].get("spawn") if resume is not None else site
+    if spawn in mentor_voice.SITES:
+        mentor_voice.prepare(installation()[0])
+    digest = freeze(out)
     write(out / "run.json", dict(started=stamp(), seconds=seconds, site=site, web=web, source=digest,
                                   control="reciprocal-mm",parent=parent,limit=limit,feed=feed,continuous=continuous))
     initial = rt.save(out / "initial.baddle",activate=False)

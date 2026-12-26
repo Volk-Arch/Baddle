@@ -14,6 +14,7 @@ const rewindPanel = (() => {
   let live = true, playing = false, running = false, point = null, events = [];
   let generation = 0, imageKey = '', requestId = 0;
   let backwards = false, clipEnd = 0;
+  let audioContext, listening = null;
   let service = offline?.service, inspecting = 0, focusedMove = null, assembling = false;
   let serviceRequest = 0;
   const catalog = {1:['RAM','#67dec3'],2:['SSD','#7baff8'],3:['COOL','#ffba75'],4:['CELL','#c59df8']};
@@ -159,6 +160,7 @@ const rewindPanel = (() => {
   el('before').onclick = () => seek(focusedMove.before);
   el('after').onclick = () => seek(focusedMove.confirmed);
   el('fragment').onclick = () => {
+    stopAudio();
     playing = true; backwards = assembling;
     clipEnd = backwards ? Math.max(first,focusedMove.before-4) : Math.min(last,focusedMove.confirmed+5);
     show(backwards ? focusedMove.confirmed+5 : focusedMove.before-4);
@@ -245,6 +247,81 @@ const rewindPanel = (() => {
       pct(b.grip) + '  ·  касание ' + pct(b.touch) + '  ·  удар ' + pct(b.bump);
   }
 
+  // Sound is opt-in. Use one sample clock for the selected clip so irregular
+  // exposures cannot drift away from the camera images over a long replay.
+  function stopAudio() {
+    if (!listening) return;
+    const job = listening;
+    listening = null;
+    job.abort.abort();
+    if (job.source) {
+      job.source.onended = null;
+      job.source.stop();
+      job.source.disconnect();
+    }
+    el('audio').textContent = 'Со звуком';
+    el('audio').setAttribute('aria-pressed','false');
+  }
+
+  el('audio').onclick = async () => {
+    if (listening) return seek(at);
+    const start = live && at === last ? first : at, end = last;
+    const job = listening = {abort: new AbortController()};
+    playing = true; backwards = false; clipEnd = 0;
+    el('audio').textContent = 'Загрузка…';
+    el('audio').setAttribute('aria-pressed','true');
+    show(start);
+    try {
+      audioContext ??= new AudioContext();
+      await audioContext.resume();
+      if (listening !== job) return;
+      let audioRate, pcm;
+      if (offline) {
+        audioRate = offline.audioRate;
+        pcm = offline.frames.slice(start - first).map(f => f.pcm);
+      } else {
+        const response = await fetch('/api/sim/rewind/audio/' + start + '/' + end,
+                                     {cache:'no-store', signal:job.abort.signal});
+        if (!response.ok) throw Error();
+        ({audioRate, pcm} = await response.json());
+      }
+      if (listening !== job) return;
+      const blocks = pcm.map(data => data ? atob(data) : '');
+      const offsets = [0];
+      for (const block of blocks)
+        offsets.push(offsets.at(-1) + (block.length / 2 || Math.round(dt * audioRate)));
+      const buffer = audioContext.createBuffer(1, offsets.at(-1), audioRate);
+      const out = buffer.getChannelData(0);
+      blocks.forEach((block, i) => {
+        for (let p = 0; p < block.length; p += 2) {
+          const word = block.charCodeAt(p) | (block.charCodeAt(p + 1) << 8);
+          out[offsets[i] + p / 2] = (word >= 32768 ? word - 65536 : word) / 32768;
+        }
+      });
+      const source = job.source = audioContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioContext.destination);
+      source.onended = () => { if (job === listening) seek(end); };
+      el('audio').textContent = 'Пауза звука';
+      let i = 0;
+      const t0 = audioContext.currentTime;
+      source.start(t0);
+      function followAudio() {
+        if (job !== listening) return;
+        if (!offline && !driveTabActive()) return seek(at);
+        const sample = (audioContext.currentTime - t0) * audioRate;
+        while (i + 1 < blocks.length && offsets[i + 1] <= sample) i++;
+        if (at !== start + i) show(start + i);
+        requestAnimationFrame(followAudio);
+      }
+      followAudio();
+    } catch {
+      if (job !== listening) return;
+      seek(at);
+      el('audio').textContent = 'Звук недоступен';
+    }
+  };
+
   function show(frame, follow = false) {
     if (!last) return;
     live = follow;
@@ -272,6 +349,7 @@ const rewindPanel = (() => {
   }
 
   function seek(frame, follow = false) {
+    stopAudio();
     playing = false;
     clipEnd = 0;
     show(frame, follow);
@@ -294,17 +372,19 @@ const rewindPanel = (() => {
   el('next').onclick = () => skip(1);
   el('clear').onclick = clear;
   el('play').onclick = () => {
+    if (listening) return seek(at);
     backwards = false; clipEnd = 0;
     playing = !playing;
     show(playing && at === last ? first : at);
   };
   el('reverse').onclick = () => {
+    stopAudio();
     if (playing && backwards) return seek(at);
     playing = true; backwards = true; clipEnd = 0;
     show(at === first ? last : at);
   };
   setInterval(() => {
-    if (!playing || (!offline && !driveTabActive())) return;
+    if (!playing || listening || (!offline && !driveTabActive())) return;
     if (backwards) return at<=(clipEnd || first) ? seek(at) : show(at-1);
     if (clipEnd && at>=clipEnd) seek(at);
     else if (at >= last) seek(last, true);
@@ -336,6 +416,7 @@ const rewindPanel = (() => {
   };
 
   function reset() {
+    stopAudio();
     generation++;
     serviceRequest++; service = null; inspecting = 0; focusedMove = null; assembling = false;
     el('service').hidden = el('parts').hidden = true;
@@ -356,6 +437,8 @@ const rewindPanel = (() => {
     if (s.range[1] < last) reset();
     const fresh = last !== s.range[1];
     [first, last] = s.range;
+    if (listening && at < first) seek(first);
+    el('audio').hidden = !(offline ? offline.audioRate : s.has_audio);
     if (point && point.seq < first) clear();
     dt = s.dt;
     running = s.running;

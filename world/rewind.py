@@ -1,4 +1,4 @@
-"""Bounded time index for two stationary cameras. Input is JPEG only."""
+"""Bounded index for two stationary cameras and optional room audio."""
 from __future__ import annotations
 
 from collections import deque
@@ -9,6 +9,8 @@ from threading import Lock
 import numpy as np
 from PIL import Image
 
+PCM_RATE = 22050
+
 
 @dataclass(frozen=True)
 class Exposure:
@@ -17,6 +19,7 @@ class Exposure:
     changes: np.ndarray
     telemetry: dict | None
     markers: dict | None = None
+    pcm: bytes = b""  # Mono signed PCM16 LE, covering this exposure only.
 
     @property
     def region(self):
@@ -35,13 +38,21 @@ class Rewind:
         self._region = None
         self._reader = None
 
-    def push(self, seq, views, telemetry=None):
+    def push(self, seq, views, telemetry=None, *, pcm=None):
         def grid(jpg):
             with Image.open(BytesIO(jpg)) as im:
                 im.draft("RGB", (self.WIDTH, self.HEIGHT))
                 return np.asarray(im.convert("RGB").resize((self.WIDTH, self.HEIGHT), Image.Resampling.BOX),
                                   dtype=np.int16)
 
+        audio = b""
+        if pcm is not None:
+            # Inverse of Room's conversion. Keep the original gain and the
+            # actual number of samples, including long controller intervals.
+            samples = np.asarray(pcm, dtype=np.float32)
+            if samples.ndim != 1:
+                raise ValueError("REWIND expects mono audio")
+            audio = np.rint(samples * 32768.).clip(-32768, 32767).astype("<i2").tobytes()
         now = np.stack([grid(jpg) for jpg in views])
         region = telemetry.get("region") if telemetry else None
         if self._reference is None or region != self._region:
@@ -60,7 +71,11 @@ class Rewind:
                 self._reader = TagCamera()
             markers = self._reader.locate(views[1])
         with self._lock:
-            self._frames.append(Exposure(seq, views, changed, telemetry, markers))
+            self._frames.append(Exposure(seq, views, changed, telemetry, markers, audio))
+
+    def has_audio(self):
+        with self._lock:
+            return any(f.pcm for f in reversed(self._frames))
 
     def limits(self):
         with self._lock:
