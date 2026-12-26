@@ -1,0 +1,71 @@
+        <section id="rewind" hidden aria-label="Камеры города">
+          <header>
+            <strong>REWIND</strong>
+            <a href="/api/sim/rewind/archive" id="rw-save" download="Baddle-REWIND.html" title="Скачать две камеры и историю точек для просмотра без сервера">Сохранить HTML</a>
+            <div class="rw-switch">
+              <button type="button" data-view="0" aria-pressed="true">Общий план</button>
+              <button type="button" data-view="1" aria-pressed="false">Сверху</button>
+            </div>
+            <button type="button" id="rw-live" aria-pressed="true">Сейчас</button>
+          </header>
+          <p id="rw-caption" hidden></p>
+          <div id="rw-stage">
+            <img id="rw-img" alt="Запись камеры города" draggable="false">
+            <canvas id="rw-parts" width="800" height="450" hidden></canvas>
+            <i id="rw-marker" hidden></i>
+            <output id="rw-time"></output>
+            <output id="rw-zone"></output>
+          </div>
+          <div class="rw-transport">
+            <button id="rw-prev" type="button" title="Предыдущее изменение в точке или кадр" aria-label="Назад">‹</button>
+            <button id="rw-reverse" type="button" title="Воспроизводить назад" aria-label="Обратная перемотка">↶</button>
+            <button id="rw-play" type="button">Повтор</button>
+            <div id="rw-track">
+              <canvas id="rw-ticks" width="1000" height="12"></canvas>
+              <input id="rw-range" type="range" min="1" max="1" value="1" aria-label="Кадр записи">
+            </div>
+            <button id="rw-next" type="button" title="Следующее изменение в точке или кадр" aria-label="Вперёд">›</button>
+          </div>
+          <section id="rw-service" hidden>
+            <div class="rw-service-row">
+              <strong>ИСТОРИЯ ДЕТАЛЕЙ</strong>
+              <button id="rw-open" type="button" title="К кадру с наибольшим числом перемещённых деталей">Разобрано</button>
+              <button id="rw-restore" type="button" title="Показать, куда возвращать снятые детали">Как собрать</button>
+            </div>
+            <div id="rw-inventory" class="rw-service-row"></div>
+            <div id="rw-moves" class="rw-service-row"></div>
+            <p id="rw-evidence"></p>
+            <div id="rw-proof" hidden>
+              <button id="rw-before" type="button">До</button>
+              <button id="rw-after" type="button">После</button>
+              <button id="rw-fragment" type="button">Показать эпизод</button>
+            </div>
+          </section>
+          <footer><span id="rw-details"></span><button type="button" id="rw-clear" hidden>Снять точку</button></footer>
+          <div id="rw-compare">
+            <svg id="rw-map" viewBox="-56 -43 112 86" role="img" aria-label="Положение Baddle на плане города">
+              <rect x="-56" y="-43" width="112" height="86" fill="#1b3439"/>
+              <g fill="none" stroke="#455765" stroke-width="7">
+                <path d="M-49 -15H20 M-49 10H49 M-49 34H49 M-35 -38V38 M-11 -38V38 M14 -38V38 M37 6V38"/>
+                <ellipse cx="36" cy="-21" rx="12" ry="15"/>
+              </g>
+              <g fill="none" stroke="#a8babe" stroke-width=".45" stroke-dasharray="2 2">
+                <path d="M-49 -15H20 M-49 10H49 M-49 34H49 M-35 -38V38 M-11 -38V38 M14 -38V38 M37 6V38"/>
+                <ellipse cx="36" cy="-21" rx="12" ry="15"/>
+              </g>
+              <path fill="#398677" d="M19 15h12v14H19z"/>
+              <path fill="#998cca" d="M-28 -29h10v8h-10z"/>
+              <path fill="#c3a784" d="M-27 -3h8v6h-8z M-3.6 -3h7v6h-7z M4.6 -3h5v7h-5z M-27 19h8v7h-8z M-2 21h8v7h-8z"/>
+              <g font-size="3.3" font-family="system-ui" text-anchor="middle" fill="white">
+                <text x="36" y="-20">Автодром</text><text x="-23" y="-5">Библиотека</text>
+                <text x="-23" y="-31">Лаборатория</text>
+                <text x="2" y="-5">Дом</text><text x="25" y="23">Парк</text>
+                <text x="-23" y="18">Школа</text><text x="1" y="18">Мастерская</text>
+              </g>
+              <g id="rw-pin" stroke="#0c2025" stroke-width=".7">
+                <circle r="2.8" fill="#ffbf60"/><path d="M0 -6L-1.7 -2H1.7Z" fill="white"/>
+              </g>
+            </svg>
+            <div id="rw-body"></div>
+          </div>
+        </section>

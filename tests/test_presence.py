@@ -7,15 +7,18 @@ from memory.field import BeliefCore, GRAIN_S, THING, WORD
 
 
 class BodyTests(TestCase):
-    def test_road_width_distinguishes_breaks_at_equal_coverage(self):
-        from world.mini_city import road_sensory_features
-        images = np.zeros((2, 100, 100, 3), np.uint8)
-        images[0, :, 40:50] = 72
-        images[1, :, 40:60:2] = 72
-        solid, stripes = map(road_sensory_features, images)
-        np.testing.assert_array_equal(solid[:14], stripes[:14])
-        np.testing.assert_allclose(solid[14:], .1)
-        np.testing.assert_allclose(stripes[14:], .01)
+    def test_equal_coverage_different_views_habituate_separately(self):
+        from types import SimpleNamespace
+        from world.room import RoomBody
+        from world.room_link import SHAPE
+
+        images = np.zeros((2, *SHAPE), np.uint8)
+        images[0, :, :96] = 128
+        images[1, :, -96:] = 128
+        self.assertEqual(images[0].sum(), images[1].sum())
+        state = SimpleNamespace(recent=[], steps=10)
+        for i, fresh in [(0, True), (1, True), (0, False), (1, False)]:
+            self.assertEqual(RoomBody.novel(state, SimpleNamespace(left=images[i])), fresh)
 
     def test_credit_is_computed_before_combining_edges(self):
         from house.laws import Meaning, FATIGUE_KEEP

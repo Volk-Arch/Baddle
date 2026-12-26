@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Baddle</title>
 <link rel="stylesheet" href="/static/main.css">
+<link rel="stylesheet" href="/static/rewind.css">
 </head>
 <body>
 <div id="app">
@@ -155,13 +156,42 @@
                пришла, органу знать не дано, поэтому это не режимы работы, а способы подать одно
                и то же. Кнопки названы по ИСТОЧНИКУ, а не по действию: прежде «поехать» скрывало
                выбор мира, а рядом стояли явные «CARLA» и «запись» — выбор был, а видно его не было. -->
-          <span class="muted" style="font-size:12px;align-self:center;margin-right:4px;">мир для глаза:</span>
-          <button id="src-mini-city" type="button" class="drive-btn primary" title="3D-город без CARLA: стереопара на GPU + руль, педаль, шея и отолиты">🛣 3D-город</button>
+          <select id="world-site" class="drive-btn" aria-label="Начало опыта" title="Продолжить сохранённый мир или создать новый с текущей памятью">
+            <option value="continue">Продолжить мир</option>
+            <optgroup label="Заново с текущей памятью">
+              <option value="home">Дом · стол</option>
+              <option value="screen">Дом · экран</option>
+              <option value="street">Проспект</option>
+              <option value="garage">Гараж</option>
+              <option value="car">За рулём</option>
+              <option value="track">Автодром</option>
+              <option value="library">Библиотека</option>
+              <option value="terminal">Компьютер</option>
+              <option value="school">Школа</option>
+              <option value="lab">Лаборатория</option>
+              <option value="workshop">Мастерская</option>
+              <option value="bench">Сервисный стол</option>
+              <option value="park">Парк</option>
+              <option value="night">Ночной город</option>
+            </optgroup>
+          </select>
+          <button id="src-room" type="button" class="drive-btn primary" title="Запустить выбранную сцену с камерами REWIND">▶ Baddle World</button>
           <button id="src-ttt-human" type="button" class="drive-btn" title="Крестики-нолики 3×3: ты играешь за O кликом, Baddle — за X своим глазом">🎮 Крестики-нолики</button>
           <button id="src-dot" type="button" class="drive-btn" title="Жетон и цель: Baddle сам учится вести красный жетон к синей цели своим взглядом">🎯 Точка (моторика)</button>
           <button id="src-camera" type="button" class="drive-btn" title="Живая физическая стереокамера">👀 Стереокамера</button>
           <button id="src-stop" type="button" class="drive-btn" title="Остановить текущий источник">■ Стоп</button>
         </div>
+        <details id="world-branches">
+          <summary>Сохранения и ветви опыта</summary>
+          <p>Точка сохраняет город и память вместе. При возврате текущая жизнь автоматически сохраняется отдельной копией. В новой ветви меняется случайная составляющая пробных движений.</p>
+          <div class="drive-controls">
+            <button id="world-save" class="drive-btn" type="button">Сохранить точку</button>
+            <select id="world-list" class="drive-btn" aria-label="Точки сохранения"></select>
+            <button id="world-fork" class="drive-btn" type="button" disabled>Начать ветвь</button>
+          </div>
+          <output id="world-result" role="status"></output>
+        </details>
+        {% include 'rewind.html' %}
         <div id="ttt-panel" hidden style="margin-top:10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
           <div id="ttt-grid" style="display:grid;grid-template-columns:repeat(3,48px);gap:4px;">
             <button type="button" class="drive-btn ttt-cell" data-cell="0" style="height:48px;font-size:20px;padding:0"></button>
@@ -290,6 +320,7 @@
 <script src="/static/core.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/settings.js"></script>
+<script src="/static/rewind.js"></script>
 <script src="/static/interaction.js"></script>
 <script src="/static/thread.js"></script>
 </body>

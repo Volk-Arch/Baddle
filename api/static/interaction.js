@@ -74,6 +74,7 @@ async function startServerDrive(opts) {
       body: JSON.stringify(Object.assign({ restart: true }, (opts.body || {}))),
     });
     const j = await r.json();
+    if (j.ok) rewindPanel.reset(j.mode);
     // ⊙ ПРИЧИНА ОТКАЗА ПОКАЗЫВАЕТСЯ. Запись без пары сервер отвергает и присылает текст — молча
     //   ничего не запустить значило бы повторить тот самый класс, ради которого отказ и заведён.
     if (!j.ok) throw new Error(j.error || 'сервер не стартовал');
@@ -131,6 +132,7 @@ function attachServerDriveView() {
       //   то есть ровно у тех источников, ради которых контракт и заводился.
       if (res.paired !== undefined && res.paired !== null) showPairState(!!res.paired);
       let extra = '';
+      rewindPanel.update(res);
       const tttPanel = document.getElementById('ttt-panel');
       if (res.mode === 'ttt') {
         const s = res.stats || {};
@@ -150,11 +152,12 @@ function attachServerDriveView() {
         if (tttPanel) tttPanel.hidden = true;
         if (res.mode === 'dot' && res.stats) {
           extra = ` · ${res.stats.phase || ''} · приездов: ${res.stats.arrivals || 0} · ударов: ${res.stats.blows || 0}`;
-        } else if (res.mode === 'mini_city' && res.stats) {
-          extra = ` · ход ${res.stats.speed || 0} м/с · проехал ${(res.stats.dist || 0).toFixed(1)} м · ${res.stats.on_road ? 'на дороге' : 'вне дороги'} · касаний: ${res.stats.hits || 0}`;
+        } else if (res.mode === 'room') {
+          extra = ' · ' + (res.range[1] * res.dt).toFixed(1) + ' с мира · касаний руки: ' + (res.stats.touches || 0) + ' · подкреплений: ' + (res.stats.updates || 0);
+          extra += ' · новых видов: ' + (res.stats.surprises || 0) + ' · ' + (res.web ? 'Википедия доступна' : 'офлайн');
         }
       }
-      if (status) status.textContent = (srvState.say || '🏎 субстрат едет') + extra +
+      if (status) status.textContent = (res.mode === 'room' ? 'Baddle World' : (srvState.say || '🏎 субстрат едет')) + extra +
         (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
     } catch (e) { /* keep polling */ }
   }, 500);
@@ -162,7 +165,10 @@ function attachServerDriveView() {
 async function stopServerDrive() {
   if (srvState.pollId) { clearInterval(srvState.pollId); srvState.pollId = null; }
   srvState.on = false;
-  try { await fetch('/api/sim/drive/stop', { method: 'POST' }); } catch (e) { /* already down */ }
+  try {
+    const r = await fetch('/api/sim/drive/stop', { method: 'POST' });
+    rewindPanel.update(await r.json());
+  } catch (e) { /* already down */ }
   const status = document.getElementById('cam-status'); if (status) status.textContent = 'остановлено';
   const strm = document.getElementById('drive-stream'); if (strm) { strm.style.display = 'none'; }   // the fetch loop exits on srvState.on=false + revokes its blob
 }
@@ -175,6 +181,7 @@ setInterval(async () => {
   try {
     const res = await (await fetch('/api/sim/drive/state')).json();
     if (res && res.ok && res.running) attachServerDriveView();
+    else if (res && res.mode === 'room') rewindPanel.update(res);
   } catch (e) { /* server quiet */ }
 }, 3000);
 
@@ -183,7 +190,7 @@ setInterval(async () => {
 //    «запись» кнопкой, а камера с видео жили в ДРУГОЙ вкладке — то есть один и тот же вход был
 //    разложен по четырём разным местам в двух формах. Вход один; это способы его подать.
 const SOURCES = {
-  'src-mini-city': { body: { source: 'mini_city' },                    say: 'мини-город (без CARLA)' },
+  'src-room':      { body: { source: 'world' },                        say: 'Baddle World' },
   'src-ttt':       { body: { source: 'ttt', human: false },            say: 'крестики-нолики (авто)' },
   'src-ttt-human': { body: { source: 'ttt', human: true },             say: 'игра с Baddle (ты — ◯)' },
   'src-dot':       { body: { source: 'dot' },                          say: 'точка (рука)' },
@@ -219,7 +226,7 @@ Object.keys(SOURCES).forEach((id) => {
 const srcStopBtn = document.getElementById('src-stop');
 if (srcStopBtn) srcStopBtn.addEventListener('click', () => { stopServerDrive(); });
 
-async function startSource(id) {
+async function startSource(id, fork = false) {
   const src = SOURCES[id];
   if (!src) return;
   if (srvState.on) await stopServerDrive();
@@ -230,8 +237,55 @@ async function startSource(id) {
     if (b) b.classList.toggle('primary', k === id);
   });
   srvState.say = src.say;                       // подпись состояния — имя ИСТОЧНИКА, не действия
-  await startServerDrive({ body: src.body, say: src.say });
+  const body = id === 'src-room' ? { ...src.body, spawn: document.getElementById('world-site').value, fork } : src.body;
+  await startServerDrive({ body, say: src.say });
 }
+
+(() => {
+  const field = key => document.getElementById('world-' + key);
+  const status = field('result'), list = field('list');
+  let busy = false;
+  const request = async (path, body) => {
+    const response = await fetch('/api/sim/world/' + path, body ? {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
+    } : {cache:'no-store'});
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error);
+    return data;
+  };
+  async function perform(task) {
+    if (busy) return;
+    busy = true;
+    field('fork').disabled = field('save').disabled = true;
+    try {
+      await task();
+      const { names } = await request('branches');
+      list.replaceChildren(...names.map(name => new Option(
+        name.replace(/^(....)(..)(..)-(..)(..)(..)-(.{4}).*/, '$3.$2.$1  $4:$5:$6 · $7'), name)));
+      if (!names.length) list.add(new Option('Нет сохранений', ''));
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      field('fork').disabled = !list.value;
+      field('save').disabled = busy = false;
+    }
+  }
+  field('branches').ontoggle = () => { if (field('branches').open) perform(async () => {}); };
+  field('save').onclick = () => perform(async () => {
+    status.textContent = 'Сохраняю город и память…';
+    await request('branches', {});
+    status.textContent = 'Точка сохранена.';
+  });
+  field('fork').onclick = () => perform(async () => {
+    const name = list.value;
+    status.textContent = 'Сохраняю текущую жизнь и загружаю выбранную…';
+    await stopServerDrive();
+    const { backup } = await request('restore', {name});
+    status.textContent = 'Текущая жизнь сохранена в ' + backup + '.';
+    field('site').value = 'continue';
+    await startSource('src-room', true);
+  });
+})();
 
 
 // ── SSE event bus — the substrate pushes events (thought); subscribers handle

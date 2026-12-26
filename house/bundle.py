@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import time
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -224,9 +225,10 @@ class PersistenceMixin:
                 "meaning": self.path.meaning_to_dict(),    # смысл прочтённого — прожит исходом акта
                 "acts": self.acts.to_dict(self.body.t_sum),
                 "night": self.night.to_dict(),
+                "world": deepcopy(self.world_state),
             }
 
-    def save(self, path: str | Path | None = None) -> dict[str, Any]:
+    def save(self, path: str | Path | None = None, *, activate=True) -> dict[str, Any]:
         target = (Path(path).expanduser().resolve() if path is not None
                   else (self.data_path or default_data_path()))
         try:
@@ -247,14 +249,14 @@ class PersistenceMixin:
             os.replace(tmp_path, target)
             self._last_save_ts = time.time()
             self._last_save_error = None
-            if self.data_path is None:
+            if activate and self.data_path is None:
                 self.data_path = target
             return {"ok": True, "path": str(target), "bytes": nbytes}
         except Exception as e:
             self._last_save_error = str(e)
             return {"ok": False, "error": str(e), "path": str(target)}
 
-    def _load_from_file(self, path: str | Path) -> None:
+    def _load_from_file(self, path: str | Path, *, activate=True) -> None:
         """Связка → новая жизнь дома: прожитое органов собирается целиком (отказ на середине прежнюю жизнь не трогает) и
         занимает дом разом под замком ядра; рабочее (бой, входы глаза, голоса) — заново, дом бодрствует, сутки — те же,
         что у мира дома; ключи мира гаснут, сердце бьётся заново."""
@@ -312,15 +314,17 @@ class PersistenceMixin:
             night.wake(data["night"])
             self.night, self._pressure = night, 0.0
             self._arm_heart()                                     # ключи мира погасли — сердце бьётся заново
-        self.data_path = source
+            self.world_state = data.get("world")
+            if activate:
+                self.data_path = source
 
-    def load(self, path: str | Path | None = None) -> dict[str, Any]:
+    def load(self, path: str | Path | None = None, *, activate=True) -> dict[str, Any]:
         target = (Path(path).expanduser().resolve() if path is not None
                   else (self.data_path or default_data_path()))
         if not target.exists():
             return {"ok": False, "error": "file not found", "path": str(target)}
         try:
-            self._load_from_file(target)
+            self._load_from_file(target, activate=activate)
             return {"ok": True, "path": str(target)}
         except Exception as e:
             self._last_save_error = f"load failed: {e}"

@@ -69,6 +69,7 @@ class Runtime(PersistenceMixin):
         self.voice_thread = None                       # внутренний голос — вне такта, один
         self._birth_organs()
         self._apply_runtime_config_file()              # сеттер рта берёт имя под замком ядра — после рождения органов
+        self.world_state = None  # Optional operator checkpoint, separate from the sensory inputs.
         self.data_path: Optional[Path] = (
             Path(data_path).expanduser().resolve() if data_path is not None
             else (default_data_path() if auto_load else None)

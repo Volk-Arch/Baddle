@@ -1,0 +1,385 @@
+// This viewer never sends actions. Scrubbing only changes the external camera frame.
+const rewindPanel = (() => {
+  const panel = document.getElementById('rewind');
+  const record = document.getElementById('rw-record');
+  const offline = record && JSON.parse(record.textContent);
+  const el = name => document.getElementById('rw-' + name);
+  const range = el('range');
+  const canvas = el('ticks');
+  const cameras = panel.querySelectorAll('[data-view]');
+  const zones = {home:'Дом', garage:'Гараж', park:'Парк', street:'Улица', library:'Библиотека', terminal:'Компьютер',
+                 track:'Автодром', school:'Школа', workshop:'Мастерская', lab:'Лаборатория', bench:'Сервисный стол'};
+  let displayed = 0;
+  let camera = 0, first = 0, last = 0, at = 0, dt = 0.1;
+  let live = true, playing = false, running = false, point = null, events = [];
+  let generation = 0, imageKey = '', requestId = 0;
+  let backwards = false, clipEnd = 0;
+  let service = offline?.service, inspecting = 0, focusedMove = null, assembling = false;
+  let serviceRequest = 0;
+  const catalog = {1:['RAM','#67dec3'],2:['SSD','#7baff8'],3:['COOL','#ffba75'],4:['CELL','#c59df8']};
+  const partName = code => offline?.single ? '№ ' + code : (catalog[code] || ['№ ' + code])[0];
+  const dist = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const home = m => dist(m.target,service.starts[m.code].xy) <= 10;
+  function pathAt(seq) {
+    // Cancel a completed return. Only the observed endpoints are evidence.
+    const path = [];
+    for (const m of service.moves) {
+      if (m.confirmed > seq) continue;
+      const i = path.findLastIndex(p => p.code === m.code);
+      if (i >= 0 && dist(path[i].origin, m.target) <= 10) path.splice(i,1);
+      else path.push(m);
+    }
+    return path.reverse();
+  }
+  function top() {
+    camera = 1;
+    cameras.forEach(c => c.setAttribute('aria-pressed', String(Number(c.dataset.view) === camera)));
+    clear();
+  }
+  function pick(m) {
+    focusedMove = m;
+    inspecting = m.code;
+    top();
+    seek(m.confirmed);
+    renderParts(displayed);
+  }
+  function largest() {
+    let best = [], seq = first;
+    for (const m of service.moves) {
+      const path = pathAt(m.confirmed);
+      if (path.length > best.length) {best = path; seq = m.confirmed;}
+    }
+    if (best.length) {
+      const end = service.moves.find(m=>m.confirmed>seq)?.before ?? service.last;
+      let most = -1;
+      for (let i=seq; i<=end; i++) {
+        const tags=service.tags[i];
+        if (!tags) continue;
+        const visible=Object.keys(tags).length;
+        if (visible>most) {most=visible;seq=i;}
+        if (most===Object.keys(service.starts).length) break;
+      }
+    }
+    return {best,seq};
+  }
+  function drawParts(seq, tags) {
+    const layer = el('parts');
+    layer.hidden = camera !== 1 || !tags;
+    const ctx = layer.getContext('2d');
+    ctx.clearRect(0,0,800,450);
+    if (layer.hidden) return;
+    for (const [id,p] of Object.entries(tags)) {
+      const selected = inspecting === Number(id);
+      if (!selected && inspecting) continue;
+      ctx.lineWidth = selected ? 3 : 1.8;
+      ctx.strokeStyle = selected ? '#ffd58a' : '#8af1d9';
+      ctx.beginPath(); ctx.arc(...p,34,0,Math.PI*2); ctx.stroke();
+    }
+    const m = focusedMove;
+    if (!m) return;
+    const from = assembling ? m.target : m.origin, to = assembling ? m.origin : m.target;
+    // A visual comparison, not a claim about the unobserved path.
+    for (const [p,label,color] of [[from,'ОТКУДА','#f5cf8a'],[to,'КУДА','#a8ffe8']]) {
+      ctx.fillStyle = '#111524e8'; ctx.fillRect(p[0]-37,p[1]-69,74,21);
+      ctx.fillStyle = color; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText(label,p[0],p[1]-54);
+      ctx.lineWidth = 2;ctx.strokeStyle = color;ctx.setLineDash([6,4]);
+      ctx.strokeRect(p[0]-48,p[1]-41,96,82);ctx.setLineDash([]);
+    }
+  }
+  function renderParts(seq) {
+    el('service').hidden = !service || !Object.keys(service.starts).length;
+    if (el('service').hidden) {el('parts').hidden = true;return;}
+    const tags = service.tags[seq];
+    drawParts(seq,tags);
+    const inv = el('inventory');
+    inv.replaceChildren();
+    for (const [key,reference] of Object.entries(service.starts)) {
+      const code = Number(key), observed = tags?.[key];
+      const b = document.createElement('button'), state = document.createElement('small');
+      b.textContent = partName(code);
+      b.style.setProperty('--ink',catalog[key]?.[1] || '#96c9de');
+      b.setAttribute('aria-pressed',String(code===inspecting));
+      state.textContent = !observed ? 'Нет в кадре' : seq < reference.frame ? 'Нет образца' :
+        dist(observed,reference.xy)<=10 ? 'На исходном месте' : 'Смещена';
+      b.append(state);
+      b.onclick = () => {
+        inspecting = inspecting === code ? 0 : code;
+        focusedMove = null;
+        top();seek(seq);renderParts(seq);
+      };
+      inv.append(b);
+    }
+    const list = el('moves');
+    list.replaceChildren();
+    const choices = assembling ? largest().best : service.moves;
+    const relevant = choices.filter(m => assembling || !inspecting || m.code===inspecting);
+    relevant.forEach((m,i) => {
+      const b = document.createElement('button');
+      b.textContent = (assembling ? (i+1)+' · ' : (m.confirmed*dt).toFixed(1)+' с · ') +
+        partName(m.code) + (assembling ? '' : home(m) ? ' ↩' : ' ↗');
+      b.dataset.current = String(focusedMove === m || (!focusedMove && seq>=m.before && seq<=m.confirmed));
+      b.onclick = () => pick(m);
+      list.append(b);
+    });
+    el('restore').setAttribute('aria-pressed',String(assembling));
+    el('proof').hidden = !focusedMove;
+    el('fragment').textContent = assembling ? 'Повтор в обратную сторону' : 'Показать эпизод';
+    let message = assembling ? 'Обратный порядок от кадра с максимальной разборкой. Выберите шаг, чтобы увидеть исходное место.' :
+      'Выберите метку в верхней камере или модуль. ↗ смещение, ↩ возврат. Учитываются три устойчивых наблюдения подряд.';
+    if (!relevant.length) message = 'Пока нет подтверждённых перемещений для этого выбора.';
+    if (focusedMove) {
+      const m = focusedMove;
+      message = partName(m.code) + ' · кадры ' + m.before + ' → ' + m.after + ' · ' + m.missing +
+        ' без видимой метки. Показаны две наблюдавшиеся позиции.' + (assembling ? ' Для сборки верните модуль на место «Куда».' : '');
+    }
+    el('evidence').textContent = message;
+  }
+  async function refreshService() {
+    const request = ++serviceRequest;
+    try {
+      const reply = await (await fetch('/api/sim/rewind/assembly', {cache:'no-store'})).json();
+      if (request !== serviceRequest) return;
+      service = reply.service;
+      if (focusedMove) focusedMove = service?.moves.find(m=>m.confirmed===focusedMove.confirmed && m.code===inspecting);
+      renderParts(displayed);
+    } catch { /* Live viewer can retry on the next frame. */ }
+  }
+  el('open').onclick = () => {
+    inspecting = 0; focusedMove = null; assembling = false;
+    top();seek(largest().seq);renderParts(at);
+  };
+  el('restore').onclick = () => {
+    inspecting = 0; focusedMove = null; assembling = !assembling;
+    top();
+    if (assembling) seek(largest().seq);
+    else seek(at);
+    renderParts(at);
+  };
+  el('before').onclick = () => seek(focusedMove.before);
+  el('after').onclick = () => seek(focusedMove.confirmed);
+  el('fragment').onclick = () => {
+    playing = true; backwards = assembling;
+    clipEnd = backwards ? Math.max(first,focusedMove.before-4) : Math.min(last,focusedMove.confirmed+5);
+    show(backwards ? focusedMove.confirmed+5 : focusedMove.before-4);
+  };
+
+  function timeline() {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#ffc77b';
+    for (const frame of events) {
+      const px = (frame - first) / Math.max(1, last - first) * (canvas.width - 4);
+      ctx.fillRect(px, 1, 4, 10);
+    }
+    el('clear').hidden = !point;
+    el('details').textContent = point
+      ? 'Изменений в точке за время записи: ' + events.length + ' · стрелки листают изменения'
+      : 'Нажмите на изображение, чтобы увидеть историю участка.' + (offline ? '' : ' Камеры хранят последние 60 с мира.');
+  }
+
+  async function history() {
+    const id = ++requestId;
+    if (!point) return;
+    if (offline) {
+      const x = Math.min(offline.width - 1, Math.floor(point.x * offline.width));
+      const y = Math.min(offline.height - 1, Math.floor(point.y * offline.height));
+      events = [];
+      offline.frames.forEach((frame, i) => {
+        if (frame.telemetry?.region === point.region && frame.changes[camera].includes(y * offline.width + x))
+          events.push(first + i);
+      });
+      timeline();
+      return;
+    }
+    try {
+      const r = await fetch('/api/sim/rewind/' + camera + '/history?seq=' + point.seq + '&x=' + point.x + '&y=' + point.y);
+      if (!r.ok || id !== requestId) return;
+      const data = await r.json();
+      if (id !== requestId) return;
+      events = data.changes;
+      timeline();
+    } catch { /* Next state poll retries while live. */ }
+  }
+
+  function clear() {
+    requestId++;
+    point = null;
+    events = [];
+    el('marker').hidden = true;
+    timeline();
+  }
+
+  async function bodyAt(key, seq) {
+    const text = el('body');
+    let sample = offline && offline.frames[seq - first].telemetry;
+    if (!offline) {
+      try {
+        const response = await fetch('/api/sim/rewind/body/' + seq, {cache: 'no-store'});
+        if (response.ok) sample = (await response.json()).telemetry;
+      } catch { /* The requested frame may have expired. */ }
+    }
+    if (imageKey !== key) return;
+    if (!sample) { text.textContent = ''; return; }
+    el('map').style.display = sample.pose ? '' : 'none';
+    if (sample.pose) {
+      const [x,,z] = sample.pose;
+      el('pin').setAttribute('transform', 'translate(' + x + ' ' + z + ') rotate(' + (-sample.yaw*180/Math.PI) + ')');
+      const minutes = Math.floor(sample.hour * 60);
+      const clock = [Math.floor(minutes/60), minutes%60].map(v => String(v).padStart(2,'0')).join('∶');
+      el('zone').textContent = (zones[sample.zone] || sample.zone) + (sample.in_car ? ' · в авто' : '') + '   ' + clock;
+      if (point && point.region != null && sample.region !== point.region) clear();
+      if (point) point.region = sample.region;
+    }
+    const pct = v => Math.round(100 * v) + '%';
+    const b = sample.body, m = sample.motors;
+    const command = Object.keys(m).length
+      ? 'Тяга ' + (m.drive || 0).toFixed(2) + '  ·  поворот ' + (m.turn || 0).toFixed(2) +
+        '  ·  взгляд ' + (m.pan || 0).toFixed(2) + ' / ' + (m.tilt || 0).toFixed(2) +
+        '\nРука    вбок ' + (m.slide || 0).toFixed(2) + '  ·  вверх ' + (m.lift || 0).toFixed(2) +
+        '  ·  вперёд ' + (m.reach || 0).toFixed(2) + '  ·  сжать ' + (m.grip || 0).toFixed(2)
+      : 'Исходное наблюдение';
+    const route = sample.pose ? 'Пройдено ' + sample.route.toFixed(1) + ' м  ·  на машине ' +
+      sample.distance.toFixed(1) + ' м  ·  столкновений ' + sample.hits + '\n' : '';
+    text.textContent = route + command + '\nХод ' + b.speed.toFixed(2) + ' м/с  ·  захват ' +
+      pct(b.grip) + '  ·  касание ' + pct(b.touch) + '  ·  удар ' + pct(b.bump);
+  }
+
+  function show(frame, follow = false) {
+    if (!last) return;
+    live = follow;
+    at = Math.max(first, Math.min(last, frame));
+    range.value = at;
+    el('live').setAttribute('aria-pressed', String(live));
+    el('live').textContent = running ? 'Сейчас' : 'В конец';
+    el('play').textContent = playing ? 'Пауза' : 'Повтор';
+    el('reverse').setAttribute('aria-pressed',String(playing && backwards));
+    const key = generation + '-' + camera + '-' + at;
+    if (key === imageKey) return;
+    imageKey = key;
+    const img = new Image();
+    img.onload = () => {
+      if (key !== imageKey) return;
+      displayed = at;
+      el('img').src = img.src;
+      el('time').textContent = (at * dt).toFixed(1) + ' с  ·  № ' + at;
+      bodyAt(key, at);
+      renderParts(at);
+    };
+    img.onerror = () => { if (key === imageKey) imageKey = ''; };
+    img.src = offline ? 'data:image/jpeg;base64,' + offline.frames[at-first].views[camera]
+                      : '/api/sim/rewind/' + camera + '/' + at + '.jpg?g=' + generation;
+  }
+
+  function seek(frame, follow = false) {
+    playing = false;
+    clipEnd = 0;
+    show(frame, follow);
+  }
+
+  function skip(dir) {
+    if (!point) return seek(at + dir);
+    const indices = dir > 0 ? events : [...events].reverse();
+    const frame = indices.find(n => (n - at) * dir > 0);
+    seek(frame ?? (dir > 0 ? last : first));
+  }
+  cameras.forEach(b => b.onclick = () => {
+    camera = Number(b.dataset.view);
+    cameras.forEach(c => c.setAttribute('aria-pressed', String(c === b)));
+    clear();
+    show(at, live);
+  });
+  el('live').onclick = () => seek(last, true);
+  el('prev').onclick = () => skip(-1);
+  el('next').onclick = () => skip(1);
+  el('clear').onclick = clear;
+  el('play').onclick = () => {
+    backwards = false; clipEnd = 0;
+    playing = !playing;
+    show(playing && at === last ? first : at);
+  };
+  el('reverse').onclick = () => {
+    if (playing && backwards) return seek(at);
+    playing = true; backwards = true; clipEnd = 0;
+    show(at === first ? last : at);
+  };
+  setInterval(() => {
+    if (!playing || (!offline && !driveTabActive())) return;
+    if (backwards) return at<=(clipEnd || first) ? seek(at) : show(at-1);
+    if (clipEnd && at>=clipEnd) seek(at);
+    else if (at >= last) seek(last, true);
+    else show(at + 1);
+  }, offline ? offline.dt * 1000 : 100);
+  range.oninput = () => seek(Number(range.value));
+  el('img').onclick = e => {
+    if (displayed < first) return;
+    const rect = e.target.getBoundingClientRect();
+    if (camera === 1 && service?.tags[displayed]) {
+      const p = [(e.clientX-rect.left)*800/rect.width,(e.clientY-rect.top)*450/rect.height];
+      const selected = Object.entries(service.tags[displayed]).find(([,xy]) => dist(xy,p) < 34);
+      if (selected) {
+        clear();
+        inspecting = Number(selected[0]); assembling = false; focusedMove = null;
+        seek(displayed);renderParts(displayed);
+        return;
+      }
+    }
+    point = {x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height, seq: displayed,
+             region: offline ? offline.frames[displayed - first].telemetry?.region : undefined};
+    const mark = el('marker');
+    mark.style.left = (point.x * 100) + '%';
+    mark.style.top = (point.y * 100) + '%';
+    mark.hidden = false;
+    seek(displayed);
+    bodyAt(imageKey, displayed);
+    history();
+  };
+
+  function reset() {
+    generation++;
+    serviceRequest++; service = null; inspecting = 0; focusedMove = null; assembling = false;
+    el('service').hidden = el('parts').hidden = true;
+    displayed = last = at = 0;
+    el('zone').textContent = el('body').textContent = '';
+    live = true;
+    playing = false;
+    panel.hidden = true;
+    imageKey = '';
+    el('img').removeAttribute('src');
+    clear();
+  }
+  function update(s) {
+    if (s.mode !== 'room' || !s.range[1]) {
+      if (!panel.hidden) reset();
+      return;
+    }
+    if (s.range[1] < last) reset();
+    const fresh = last !== s.range[1];
+    [first, last] = s.range;
+    if (point && point.seq < first) clear();
+    dt = s.dt;
+    running = s.running;
+    panel.hidden = false;
+    range.min = first;
+    range.max = last;
+    show(live ? last : at, live);
+    if (!offline && fresh && (service || s.stats?.region === 'bench')) refreshService();
+    if (fresh && point) history();
+    timeline();
+  }
+  if (offline) {
+    el('save').remove();
+    if (offline.single) {
+      el('compare').style.display='none';
+      panel.querySelector('.rw-switch').style.display='none';
+      el('zone').textContent='Видео  /  01';
+      el('img').alt='Локальная видеозапись';
+    }
+    if (offline.caption) {el('caption').hidden = false; el('caption').textContent = offline.caption;}
+    if (service || offline.single) top();
+    update({mode: 'room', range: [offline.first, offline.first + offline.frames.length - 1],
+            dt: offline.dt, running: false, stats: {}});
+    seek(first);
+  }
+  return {reset, update};
+})();

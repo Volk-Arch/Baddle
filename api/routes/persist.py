@@ -22,8 +22,13 @@ def api_save():
 
 @bp.route("/api/load", methods=["POST"])
 def api_load():
+    from world.branches import session_lock
     data = request.get_json(silent=True) or {}
-    result = get_runtime().load(path=data.get("path"))
+    rt = get_runtime()
+    with session_lock:
+        if rt.drive_run is not None and rt.drive_run.is_alive():
+            return jsonify(ok=False, error="Перед загрузкой остановите источник"), 409
+        result = rt.load(path=data.get("path"))
     return jsonify(result), (200 if result["ok"] else 404)
 
 

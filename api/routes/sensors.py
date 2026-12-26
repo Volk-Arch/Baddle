@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, request
 
 from speech.mouth import wav_bytes
+from world.branches import branches, checkpoint, restore, session_lock
 from .._core import get_runtime
 
 bp = Blueprint("sensors", __name__)
@@ -212,21 +213,37 @@ def api_mind_state():
 # ── drive: live world, record or stereo camera — one route
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
+    with session_lock:
+        return _start()
+
+
+def _start():
     """Body: {source: "camera" (index) | "record" (record — required, n, loop) | none — the live world (duration_s, fps,
     spawn, carla_port); restart}; one session at a time, each source at its own pace; a run declares itself on start."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
+    sources = (None, "room", "world", "ttt", "dot", "camera", "record", "carla", "free_run")
+    if not isinstance(data, dict) or data.get("source") not in sources:
+        return jsonify(ok=False, error="Неизвестный источник"), 400
+    from world.room_link import SITES
+    if data.get("source") in ("room", "world") and data.get("spawn", "continue") not in ("continue", *SITES):
+        return jsonify(ok=False, error="Нет такой стартовой точки"), 400
     existing = rt.drive_run
     if existing is not None and existing.is_alive():
         if not data.get("restart"):
             return jsonify({"ok": True, "already_running": True})
         existing.stop()
+        if existing.is_alive():
+            return jsonify({"ok": False, "error": "Предыдущий источник ещё останавливается"}), 409
     # органу не дано знать, откуда пара
-    if data.get("source") == "mini_city":
-        from world.mini_city import MiniStreetRun
-        run = MiniStreetRun(rt)
+    if data.get("source") in ("room", "world"):
+        from world.room import RoomRun
+        try:
+            run = RoomRun(rt, spawn=data.get("spawn", "continue"), fork=data.get("fork") is True)
+        except (OSError, ValueError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
         run.start()
-        return jsonify({"ok": True, "mode": "mini_city"})
+        return jsonify({"ok": True, "mode": "room"})
     if data.get("source") == "ttt":
         from world.arcade import TTTRun
         run = TTTRun(rt, human=bool(data.get("human", False)))
@@ -269,6 +286,11 @@ def api_sim_drive_start():
 @bp.route("/api/sim/drive/stop", methods=["POST"])
 def api_sim_drive_stop():
     """→ the final state."""
+    with session_lock:
+        return _stop()
+
+
+def _stop():
     rt = get_runtime()
     run = rt.drive_run
     if run is None:
@@ -308,6 +330,94 @@ def api_sim_drive_state():
         return jsonify({"ok": True, "running": False})
     st = run.state()
     return jsonify({"ok": True, **st})
+
+
+def _room_archive():
+    return getattr(get_runtime().drive_run, "rewind", None)
+
+
+@bp.get("/api/sim/rewind/archive")
+def api_rewind_download():
+    from api.rewind_export import export_html
+    archive = _room_archive()
+    frames = archive.snapshot() if archive is not None else ()
+    if not frames:
+        return Response(status=404)
+    return Response(export_html(frames), mimetype="text/html", headers={
+        "Content-Disposition": 'attachment; filename="Baddle-REWIND.html"', "Cache-Control": "no-store"})
+
+
+@bp.get("/api/sim/rewind/assembly")
+def api_rewind_assembly():
+    from world.assembly import evidence
+    archive = _room_archive()
+    data = evidence(archive.snapshot()) if archive else None
+    return jsonify(ok=True, service=data)
+
+
+@bp.get("/api/sim/rewind/<int:camera>/<int:seq>.jpg")
+def api_rewind_frame(camera, seq):
+    archive = _room_archive()
+    jpg = archive.jpeg(camera, seq) if archive is not None and camera in (0, 1) else None
+    if jpg is None:
+        return Response(status=404)
+    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@bp.get("/api/sim/rewind/body/<int:seq>")
+def api_rewind_body(seq):
+    archive = _room_archive()
+    frame = archive.exposure(seq) if archive is not None else None
+    if frame is None:
+        return jsonify(ok=False), 404
+    return jsonify(ok=True, telemetry=frame.telemetry)
+
+
+@bp.get("/api/sim/rewind/<int:camera>/history")
+def api_rewind_history(camera):
+    archive = _room_archive()
+    if archive is None or camera not in (0, 1):
+        return jsonify(ok=False), 404
+    x, y = [request.args.get(k, -1.0, type=float) for k in ("x", "y")]
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        return jsonify(ok=False, error="x, y ∈ [0, 1]"), 400
+    return jsonify(ok=True, changes=archive.history(camera, x, y, request.args.get("seq", type=int)))
+
+
+@bp.get("/api/sim/world/branches")
+def api_world_branches():
+    rt = get_runtime()
+    return jsonify(ok=True, names=branches(rt), saved=rt.world_state is not None)
+
+
+@bp.post("/api/sim/world/branches")
+def api_world_checkpoint():
+    rt = get_runtime()
+    with session_lock:
+        if not rt.world_state:
+            return jsonify(ok=False, error="Сначала запустите Baddle World и дождитесь первого кадра"), 409
+        try:
+            return jsonify(ok=True, name=checkpoint(rt))
+        except OSError as exc:
+            return jsonify(ok=False, error=str(exc)), 500
+
+
+@bp.post("/api/sim/world/restore")
+def api_world_restore():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(ok=False, error="Нужно имя сохранения"), 400
+    rt = get_runtime()
+    with session_lock:
+        try:
+            backup = restore(rt, data.get("name"))
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 404
+        except RuntimeError as exc:
+            return jsonify(ok=False, error=str(exc)), 409
+        except OSError as exc:
+            return jsonify(ok=False, error=str(exc)), 500
+        return jsonify(ok=True, backup=backup, saved=rt.world_state is not None)
 
 
 @bp.route("/api/sim/ttt/move", methods=["POST"])

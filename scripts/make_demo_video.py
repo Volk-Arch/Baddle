@@ -1,8 +1,7 @@
 """Запись HD-демонстрации WaveCore 10D со звуком (`demo/wavecore10d_demo.mp4`).
 
 Показывает реальную работу `WaveCore 10D` на 10D золотом квазикристалле Z[τ]¹⁰ (`N=16 384`, `K=96`, 1.57M связей, 0 матриц M×M):
-  Сцена 1 — Зрение, V1-воображение и вождение в 3D-мини-городе (`MiniStreetRun`): повороты 90° через 10D моторику MM,
-            живая фовея, 2D-проекция 10D волны H(t), внутренний образ V1 (`M_vis @ H`), называние и узнавание маяка.
+  Сцена 1 — Baddle World глазами водителя, внешняя камера REWIND, внутренняя волна и образ V1.
   Сцена 2 — Автономное мышление в тишине (`H_play` каскад): 10D волна сама разворачивает мысль и озвучивает её.
   Сцена 3 — Мозг без текста (`use_text_labels=False`): 0-текстовая фонемно-моторная кора `MC_ph` (DG + унитарный Φ,
             99.98% точности по фонемам на книге) + обратная кохлея `M_aud` (живой звук самой 10D волны).
@@ -225,27 +224,6 @@ def _draw_wrapped(dr: ImageDraw.ImageDraw, x: int, y: int, text: str, font, fill
     return y
 
 
-def _draw_minimap(city, x: float, y: float, psi: float, trail: list[tuple[float, float]], size: int = 134) -> Image.Image:
-    im = Image.new("RGB", (size, size), (14, 20, 30))
-    dr = ImageDraw.Draw(im)
-    pad = 12
-    sc = min((size - 2 * pad) / 96.0, (size - 2 * pad) / 78.0)
-    ox, oy = pad + 12 * sc, pad + 12 * sc
-    to_px = lambda wx, wy: (int(ox + wx * sc), int(size - (oy + wy * sc)))
-    dr.rounded_rectangle([to_px(0, 54)[0], to_px(0, 54)[1], to_px(72, 0)[0], to_px(72, 0)[1]],
-                         radius=max(2, int(8 * sc)), outline=(66, 76, 94), width=max(3, int(7.6 * sc)))
-    for _k, x0, x1, y0, y1, _h in city.boxes:
-        p0, p1 = to_px(x0, y1), to_px(x1, y0)
-        dr.rectangle([p0[0], p0[1], p1[0], p1[1]], fill=(54, 72, 98), outline=(92, 118, 152))
-    if len(trail) >= 2:
-        dr.line([to_px(tx, ty) for tx, ty in trail[-250:]], fill=CYAN, width=2)
-    px, py = to_px(x, y)
-    fx, fy = to_px(x + 7.0 * math.cos(psi), y + 7.0 * math.sin(psi))
-    dr.line([px, py, fx, fy], fill=AMBER, width=2)
-    dr.ellipse([px - 4, py - 4, px + 4, py + 4], fill=GREEN, outline=(255, 255, 255))
-    return im
-
-
 def ensure_demo_preset() -> Path:
     """Гарантирует наличие обученного книжного пресета (`16 384 × 96` = 1.57M связей, 4 корпуса + 2 ночи Benna–Fusi)."""
     from house.runtime import Runtime
@@ -323,8 +301,9 @@ def ensure_demo_preset() -> Path:
 def build_demo() -> None:
     from house.runtime import Runtime
     from memory.field import CHUNK
-    from speech import conversation as chat
-    from world.mini_city import _DT, _LAW_BASE, _ROAD_M, _MiniCity
+    from io import BytesIO
+    from world.room import RoomBody
+    from world.room_link import Room, DT
     from world.sources import fovea_on_frame
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -378,7 +357,7 @@ def build_demo() -> None:
             f"• 0 матриц M×M — вся память в {bc.n * bc._lat.k:,} связях 10D ({bc.n}×{bc._lat.k})",
             "• Единый кристалл: зрение, V1-образы, слух/радио, фонемы и моторика MM",
             "• 5-ступенчатая лестница сна Benna–Fusi: шум стекает, важное остаётся",
-            "• Реальные тики ядра без монтажа: 3D-повороты → мысль → 0-текст → книга",
+            "• Реальные тики ядра без монтажа: Baddle World → мысль → 0-текст → книга",
         ]
         yy = 330
         for b in bullets:
@@ -387,21 +366,15 @@ def build_demo() -> None:
         dr.text((72, 515), f"Загружен мозг: {bc._m} сборок · ~215 фраз книги · 2 ночи сна · qwen3 + piper", fill=AMBER, font=F_SMALL)
         push(img, 1)
 
-    # ── 1. Сцена 1/4: зрение, НАСТОЯЩЕЕ вождение с поворотами 90° через MiniStreetRun + образы V1 + узнавание дома! ──
-    print("▸ [1/4] Сцена 1: 3D-вождение с поворотами на 90° + V1 образы + узнавание маяка…", flush=True)
-    audio.add_chime(cur_t(), freq=528.0, dur=0.35, gain=0.14)
-    from world.mini_city import MiniStreetRun
-    drive = MiniStreetRun(rt, seed=1)
-    city = drive._city
-    trail: list[tuple[float, float]] = [(drive.x, drive.y)]
-    banner_msg = "Эмерджентное вождение по 3D-кварталу: 2 глаза → фовея → 10D моторика MM → повороты 90°"
-    end_s1_intro = audio.add_speech(cur_t() + 0.25,
-                                    "Сцена первая. Baddle сам ведёт машину по трёхмерному кварталу, проходит повороты, строит зрительный образ в уме и узнаёт дом по имени.",
-                                    gain=0.85)
+    # ── 1. Baddle World. All motor commands are generated from the preceding observation.
+    print("▸ [1/4] Baddle World", flush=True)
+    audio.add_speech(cur_t() + 0.15, "Первая сцена. За рулём в городе. Внизу вид с камеры наблюдения.")
+    learner = RoomBody(rt)
 
-    def render_drive_frame(left_rgb: np.ndarray, status_banner: str, phase_badge: str, recognized_str: str = "") -> Image.Image:
+    def render_drive_frame(sample, paired) -> Image.Image:
+        left_rgb = sample.senses.left
         now = bc.now()
-        img, dr = _new_canvas("СЦЕНА 1/4", "Зрение, фовея, вождение и узнавание в 3D-городе", rt._clock,
+        img, dr = _new_canvas("СЦЕНА 1/4", "Baddle World   ·   взгляд и движение", rt._clock,
                               f"сборок: {bc._m} · H_play: {'ON' if bc.H_play is not None else 'OFF'}")
         _panel(dr, (18, 72, 742, 514), "POV левого глаза · жёлтое кольцо = живая фовея взгляда", CYAN)
         pov = Image.fromarray(left_rgb).resize((704, 396), Image.BILINEAR)
@@ -413,26 +386,20 @@ def build_demo() -> None:
             pdr.ellipse([fcx - fr, fcy - fr, fcx + fr, fcy + fr], outline=AMBER, width=3)
             pdr.line([fcx - 8, fcy, fcx + 8, fcy], fill=AMBER, width=2)
             pdr.line([fcx, fcy - 8, fcx, fcy + 8], fill=AMBER, width=2)
-        if recognized_str:
-            pdr.rounded_rectangle([14, 14, 410, 52], radius=8, fill=(14, 42, 32), outline=GREEN, width=2)
-            pdr.text((26, 23), recognized_str, fill=GREEN, font=F_H2)
         img.paste(pov, (28, 110))
 
-        _panel(dr, (18, 526, 742, 704), f"Тело, руль и траектория · {phase_badge}", GREEN)
-        img.paste(_draw_minimap(city, drive.x, drive.y, drive.psi + drive.neck, trail, size=134), (30, 563))
-        held = rt.held()
-        wh = held["where"]
-        where_s = f"знакомо на {wh[0]:.2f}" + (" (впереди прожитое)" if wh[1] else "") if wh is not None else "—"
+        _panel(dr, (18, 526, 742, 704), "REWIND   ·   вид снаружи и измерения тела", GREEN)
+        with Image.open(BytesIO(sample.views[0])) as frame:
+            img.paste(frame.resize((232, 130)), (30, 562))
+        b, state = sample.senses.body, sample.state
         telem = [
-            f"Скорость: {drive.v:4.1f} м/с   Руль: {drive.steer:+.2f}   Путь: {drive.stats['dist']:5.1f} м   Удар: {drive.stats['hits']}",
-            f"Место: {where_s}   Вещь под взглядом: {held['looking'][0] or '—'}",
-            f"Тема мысли: {' · '.join(held['theme'][:7]) or '—'}",
-            f"Статус: {status_banner}",
+            f"Ход {b['speed']:.2f} м/с    ·    Путь {state['route']:.1f} м",
+            f"Вращение {b['spin']*1.6:+.2f} рад/с    ·    Ударов {state['hits']}",
+            f"Подкреплений за сеанс {learner.updates}",
+            "Стереопара" if paired else "Ожидание стереопары",
         ]
-        ty = 568
-        for ln in telem:
-            _draw_wrapped(dr, 180, ty, ln, F_SMALL, TXT if not ln.startswith("Статус") else AMBER, width_chars=68, line_h=18, max_lines=2)
-            ty += 31
+        for idx, line in enumerate(telem):
+            dr.text((282, 568 + 31 * idx), line, fill=TXT, font=F_BODY)
 
         # Справа: сверху 10D волна + живое окно «Внутренний образ в уме V1»!
         _panel(dr, (758, 72, 1262, 514), f"10D волна ({bc.n:,} узлов)  +  Образ в уме (V1)", VIOLET)
@@ -460,56 +427,13 @@ def build_demo() -> None:
                 ay += 21
         return img
 
-    for _ in range(380):
-        left, _touch = drive.step_once()
-        trail.append((drive.x, drive.y))
-        push(render_drive_frame(left, banner_msg, "АВТОНОМНОЕ ВОЖДЕНИЕ · ПОВОРОТЫ 90°"), 1)
-    x, y, psi = drive.x, drive.y, drive.psi
-    drive.v, drive.steer, drive.throttle, drive.neck = 0.0, 0.0, 0.0, 0.0
-    law_h = dict(_LAW_BASE, t=round(rt._clock, 3), g_lon=0.0, g_lat=0.0, yaw_rate=0.0, steer=0.0, throttle=0.0, neck=0.0)
-    house1_psi, away_psi = psi + 0.85, psi - 0.95
-    left_h1, right_h1 = city.frame(x, y, house1_psi, 0.0), city.frame(x, y, house1_psi, _LAW_BASE["baseline"])
-    left_away, right_away = city.frame(x, y, away_psi, 0.0), city.frame(x, y, away_psi, _LAW_BASE["baseline"])
-
-    while cur_t() < end_s1_intro + 0.4:
-        rt.see(left_h1, right_h1, law_h, _DT)
-        rt.live(_DT)
-        push(render_drive_frame(left_h1, "Глаз фиксирует дом справа…", "ФИКСАЦИЯ ВЗГЛЯДА"), 1)
-
-    for _ in range(12):
-        rt.see(left_h1, right_h1, law_h, _DT)
-        rt.live(_DT)
-        push(render_drive_frame(left_h1, "Глаз фиксирует дом справа — учим имя голосом…", "ОБУЧЕНИЕ ИМЕНИ"), 1)
-    end_nm = audio.add_speech(cur_t() + 0.1, "Смотри, этот дом — маяк.", gain=0.90, pitch_shift=1.08)
-    for _ in range(3):
-        laid_nm = chat.read_into_field(rt, "маяк", "user_message")
-        while rt._clock < laid_nm["end"]:
-            rt.see(left_h1, right_h1, law_h, _DT)
-            rt.live(_DT)
-            push(render_drive_frame(left_h1, "Собеседник называет вещь под взглядом: «маяк»",
-                                    "СОВМЕСТНОЕ ВНИМАНИЕ", "Учит имя: «маяк»"), 1)
-    while cur_t() < end_nm + 0.5:
-        rt.see(left_h1, right_h1, law_h, _DT)
-        rt.live(_DT)
-        push(render_drive_frame(left_h1, "Имя «маяк» впекается в связи 10D кристалла ME и MC…",
-                                "СОВМЕСТНОЕ ВНИМАНИЕ", "Учит имя: «маяк»"), 1)
-
-    for _ in range(46):
-        rt.see(left_away, right_away, law_h, _DT)
-        rt.live(_DT)
-        push(render_drive_frame(left_away, "Взгляд отведён на другую сторону улицы — контекст гаснет…", "СМЕНА ВЗГЛЯДА"), 1)
-
-    for _ in range(4):
-        rt.see(left_h1, right_h1, law_h, _DT)
-        rt.live(_DT)
-    rec_name = rt.thing.looking_at(rt.law)[0] or "маяк"
-    audio.add_chime(cur_t(), freq=784.0, dur=0.35, gain=0.18)
-    end_rec = audio.add_speech(cur_t() + 0.15, f"Я узнал! Это {rec_name}.", gain=0.95)
-    while cur_t() < end_rec + 0.7:
-        rt.see(left_h1, right_h1, law_h, _DT)
-        rt.live(_DT)
-        push(render_drive_frame(left_h1, f"Взгляд вернулся → кристалл мгновенно вспомнил: «{rec_name}»!",
-                                "УЗНАВАНИЕ", f"Baddle узнал вещь: «{rec_name}»"), 1)
+    with Room("car") as world:
+        motors = {}
+        for _ in range(round(10 / DT)):
+            sample = world.step(**motors)
+            motors, paired = learner.respond(sample.senses)
+            push(render_drive_frame(sample, paired), round(DT * FPS))
+    bc._EM = None
 
     # ── 2. Сцена 2/4: автономное мышление в тишине (живой каскад H_play + безтекстовые каналы!) ──
     print("▸ [2/4] Сцена 2: автономная мысль, живой каскад H_play + 0-текстовые фонемы и обратная кохлея…", flush=True)

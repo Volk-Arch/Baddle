@@ -1,0 +1,90 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;script-src 'unsafe-inline';style-src 'unsafe-inline'">
+<title>Две ветви · Baddle World</title>
+<style>
+/*STYLE*/
+.lanes{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:21px 0 12px}
+.map{position:relative;padding:0 10px;background:#0a1920}
+.map canvas{width:100%;display:block}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:13px 17px}
+.tiles span{font-size:13px;color:var(--dim)}
+.tiles b{display:block;color:var(--ink);font-size:18px}
+#meta{font:12px Consolas,monospace;overflow-wrap:anywhere;color:var(--dim)}
+input{flex:1;height:14px;border-radius:9px;background:#23414b!important;min-width:50px}
+.caption{font-size:14px;color:var(--dim)}.caption b{color:var(--y)}
+@media(max-width:700px){.lanes{grid-template-columns:1fr}.controls{position:sticky;bottom:0}.tiles{padding:8px 12px}.tiles span{font-size:11px}.map canvas{width:80%;margin:auto}}
+</style>
+<main>
+<header><div class="brand"><span class="sig"><i></i><i></i></span>BADDLE <span>WORLD</span></div><div class="kicker">АРХИВ / ДВЕ ВЕТВИ</div></header>
+<div class="title"><h1>Две жизни из одной точки</h1><div id="stamp"></div></div>
+<p>Скопировали память, положение тела, мир и состояние генератора случайных чисел. В одной ветви после долгих повторов изменили длительность и разброс случайных движений. Обе копии продолжают учиться.</p>
+<div class="lanes"></div>
+<section class="controls"><button id="play">▶</button><button id="back">‹</button><button id="next">›</button>
+<input id="seek" type="range" value="1" min="1" aria-label="Общий кадр">
+<span id="time"></span><button id="speed">1×</button></section>
+<div class="title"><h2>Проверка условий</h2></div>
+<p id="same"></p>
+<p class="caption"><b>Масштаб карт одинаков.</b> Белая точка обозначает начало. Путь суммирует смещения тела. Число клеток показывает охват пространства с шагом 50 см. Удаление измеряется по прямой от начальной точки.</p>
+<div class="scroll"><table><thead><tr><th>Ветвь</th><th>Решения</th><th>Клетки</th><th>Удаление, м</th><th>Новые виды</th><th>Касания</th><th>Удары</th></tr></thead><tbody></tbody></table></div>
+<p>Это отдельный опыт с одним начальным состоянием. Новый режим меняет способ исследования, поэтому разницу между ветвями нельзя приписывать только приобретённым знаниям. У режима нет сведений об улицах, координатах или назначении предметов.</p>
+<details><summary>Контрольные суммы SHA-256</summary><p id="meta"></p></details>
+<footer>REWIND &nbsp; / &nbsp; BADDLE WORLD</footer>
+</main>
+<script id="pair" type="application/json"><!--PAIR--></script>
+<script>
+(()=>{
+const el=id=>document.getElementById(id),d=JSON.parse(el('pair').textContent),colors=['#7de0c5','#ffca82'];
+const n=d.frames,lanes=d.lanes,labels=['А   /   Обычная проба','Б   /   Длинная проба'];
+const div=(p,tag,t)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;p.append(e);return e;};
+const cards=lanes.map((r,i)=>{
+  const section=div(document.querySelector('.lanes'),'section');
+  const header=div(section,'div');header.className='tabs';
+  div(header,'b',labels[i]).style.color=colors[i];const badge=div(header,'small');
+  const img=div(section,'img');img.alt=labels[i];
+  const box=div(section,'div');box.className='tiles';
+  const values=['Путь, м','Клетки','Удаление, м','Касания'].map(l=>div(div(box,'span',l),'b'));
+  const map=div(section,'div');map.className='map';
+  const c=div(map,'canvas');c.width=740;c.height=218;
+  const row=div(document.querySelector('tbody'),'tr'),s=d.stats[i];
+  [i?'Б':'А',s.decisions,s.cells,s.furthest,s.surprises,s.touches,s.hits].forEach(v=>div(row,'td',v));
+  return {badge,img,values,c};
+});
+let x=-Infinity,y=-Infinity,a=Infinity,b=Infinity;
+for(const r of lanes)for(const p of r){x=Math.max(x,p[0]);y=Math.max(y,p[1]);a=Math.min(a,p[0]);b=Math.min(b,p[1]);}
+const scale=Math.min(684/(x-a||1),168/(y-b||1)),X=u=>370+(u-(x+a)/2)*scale,Y=v=>109+(v-(y+b)/2)*scale;
+function paint(ctx,r,k,color){
+ ctx.clearRect(0,0,740,218);ctx.fillStyle='#18343c';ctx.beginPath();
+ const step=scale>30 ? .5 : 2;
+ for(let u=Math.floor(a/step)*step;u<=x+step;u+=step)ctx.fillRect(X(u),0,1,218);
+ for(let v=Math.floor(b/step)*step;v<=y+step;v+=step)ctx.fillRect(0,Y(v),740,1);
+ ctx.moveTo(X(r[0][0]),Y(r[0][1]));ctx.lineWidth=3;ctx.strokeStyle=color;
+ for(let j=1;j<=k;j++)ctx.lineTo(X(r[j][0]),Y(r[j][1]));ctx.stroke();
+ for(const [j,size,fill] of [[0,6,'white'],[k,9,color]]){
+   ctx.fillStyle=fill;ctx.beginPath();ctx.arc(X(r[j][0]),Y(r[j][1]),size,0,2*Math.PI);ctx.fill();
+ }
+}
+let k=0,p=null,rate=1;
+const stop=()=>{clearInterval(p);p=null;el('play').textContent='▶';};
+function show(j){
+ k=Math.max(0,Math.min(n-1,j));el('seek').value=k+1;
+ cards.forEach(({badge,img,values,c},i)=>{
+   const r=lanes[i],v=r[k];img.src='data:image/jpeg;base64,'+v[9];
+   badge.textContent='Решений '+v[8];values.forEach((item,t)=>item.textContent=v[t+2]);
+   paint(c.getContext('2d'),r,k,colors[i]);
+ });
+ el('time').textContent=((k+1)/10).toFixed(1)+' с';
+ if(k===n-1)stop();
+}
+function play(){if(k===n-1)show(0);p=setInterval(()=>show(k+1),100/rate);el('play').textContent='Ⅱ';}
+el('seek').max=n;el('seek').oninput=e=>{stop();show(Number(e.target.value)-1);};
+el('play').onclick=()=>p?stop():play();
+el('back').onclick=()=>{stop();show(k-1);};
+el('next').onclick=()=>{stop();show(k+1);};
+el('speed').onclick=()=>{rate=rate===4?1:rate*2;el('speed').textContent=rate+'×';if(p){stop();play();}};
+el('stamp').textContent=n+' КАДРОВ  /  '+n/10+' С СИМУЛЯЦИИ';
+el('same').textContent='Проверены совпадение исходной памяти, кода, физического состояния и трёх начальных изображений. Длина общего участка по кадрам камеры и показаниям на карте — '+d.same_prefix+'.';
+el('meta').textContent='Память '+d.parent+'   /   Исходники '+d.source+'   /   Начальные снимки '+d.initial_images;
+show(0);
+})();
+</script></html>

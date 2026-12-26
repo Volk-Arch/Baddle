@@ -891,6 +891,8 @@ main > section:hover { border: none; }
   background: rgba(129, 140, 248, 0.16);
   color: #e0e7ff;
   border-color: var(--accent);
+  box-shadow: 0 0 8px rgba(129, 140, 248, 0.2);
+}
 
 /* ── Чистый двухколоночный макет показа (чат + живой 10D кристалл и V1 образ) ── */
 .showcase-grid {
@@ -1007,8 +1009,6 @@ main > section:hover { border: none; }
   .showcase-grid, #eye-shared { grid-template-columns: 1fr; }
 }
 
-  box-shadow: 0 0 8px rgba(129, 140, 248, 0.2);
-}
 .mind-actions {
   display: inline-flex;
   align-items: center;

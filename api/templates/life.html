@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data: blob:;script-src 'unsafe-inline';style-src 'unsafe-inline'">
+<title>Одна жизнь · Baddle World</title>
+<style>/*STYLE*/</style>
+<body>
+<main>
+<header>
+ <div class="brand"><span class="sig"><i></i><i></i></span> BADDLE <span>WORLD</span></div>
+ <div class="kicker">НАБЛЮДЕНИЕ &nbsp; / &nbsp; 01 &nbsp; &nbsp; <span id="mode"></span></div>
+</header>
+<div class="title"><h1>Одна жизнь без подсказок</h1><div id="stamp"></div></div>
+<div class="sub" id="sub"></div>
+<div class="layout">
+ <section id="viewer">
+  <div class="tabs"><div class="radar"><i></i><b id="zone"></b></div>
+    <div id="cams"><button>Камера</button><button>Сверху</button><button>Глаз</button></div>
+  </div>
+  <div class="screen"><img id="photo" draggable="false" alt="Кадр из жизни Baddle"><div class="pill" id="badge"></div><div id="tag"></div></div>
+  <div class="controls">
+   <button id="play" aria-label="Воспроизвести или остановить">▶</button><button id="back" aria-label="Назад">‹</button><button id="next" aria-label="Вперёд">›</button>
+   <div><b id="time"></b> <span id="max"></span></div>
+   <button id="speed" title="Смена скорости показа кадров">10 к/с</button>
+   <button id="full" aria-label="Развернуть" title="На весь экран">⛶</button>
+  </div>
+  <div class="ruler"><canvas id="strip" width="1300" height="70"></canvas><input id="seek" type="range" min="1" value="1" aria-label="Кадр"></div>
+  <div class="legend"><span>Контакт</span><span>Удар</span><span>Захват</span><small id="preview"></small></div>
+ </section>
+ <section class="side">
+  <div class="tabs"><div class="kicker">ПУТЬ</div><b id="length"></b></div>
+  <div class="mapWrap"><canvas id="map" width="628" height="420"></canvas><small id="place"></small></div>
+  <div class="dash"><div>Симуляция<b id="sim"></b></div><div>В городе<b id="hour"></b></div><div>Кадр<b id="number"></b></div></div>
+  <div class="hands"><div id="motors"></div><div id="held"></div></div>
+ </section>
+</div>
+<div class="title"><h2>Эпизоды</h2><div class="sub">Нажмите на событие для повтора</div></div>
+<div id="moments"></div>
+<p id="note"></p>
+<div class="score" id="totals"></div>
+<div class="title"><h2>Что изменилось в памяти</h2></div>
+<div id="evidence"></div>
+<div class="title"><h2>Четыре отрезка опыта</h2></div>
+<div class="sub">Равные части по числу кадров. Нажатие на строку переносит в начало отрезка.</div>
+<div class="scroll"><table><thead><tr><th>Начало</th><th>Путь, м</th><th>Касания</th><th>Удары</th><th>Новые виды</th><th>Подкрепления</th></tr></thead><tbody id="quarters"></tbody></table></div>
+<details>
+ <summary>Как устроен эксперимент и где полная запись</summary>
+ <p id="method"></p>
+ <p>События и карта получены из журнала симулятора. Сверху доступны две внешние камеры REWIND и левый глаз. В субстрат поступали стереопара, звук и показания тела. Алгоритм поощрял начало касания и зрительную новизну, снижал подкрепление при ударе. Цели, маршруты и названия предметов ему не передавались.</p>
+ <p>Путь показывает накопленный пробег, включая повторные движения. Цветные метки на шкале обозначают показания датчиков и физический захват. Статистика не измеряет осознанность и понимание речи. Изображения представлены без звука.</p>
+ <p id="fileInfo"></p>
+ <input type="file" id="load" accept=".bin"><p id="fileMsg" role="status"></p>
+ <div id="hash"></div>
+</details>
+<footer>REWIND &nbsp; / &nbsp; BADDLE WORLD <span id="day"></span></footer>
+</main>
+<script type="application/json" id="record"><!--ARCHIVE--></script>
+<script>/*PLAYER*/</script>
+</body></html>

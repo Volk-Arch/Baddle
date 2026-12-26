@@ -156,15 +156,21 @@ def main() -> None:
     assert r_wav2.status_code == 200 and len(r_wav2.data) > 4000
     print(f"   ✓ Кнопка «Волна H(t)» (/api/voice/wave_audio): {len(r_wav2.data)} байт WAV", flush=True)
 
-    # 6) Живой тест MiniStreetRun (вождение с передачей gear=-1 и саккулусом бордюра)
-    from world.mini_city import MiniStreetRun
-    run_city = MiniStreetRun(Runtime(), seed=1)
+    # 7) Движение с настоящей стереопарой, без команд оператора.
+    from world.room import RoomBody, RoomRun
+    from world.room_link import Room
+    run_city = RoomRun(Runtime(), spawn="car")
     run_city.start()
-    time.sleep(8.0)
+    try:
+        deadline = time.monotonic() + 90
+        while run_city.is_alive() and run_city.frames < 16 and time.monotonic() < deadline:
+            time.sleep(.05)
+    finally:
+        run_city.stop(10)
     st_city = run_city.state()
-    run_city.stop()
-    print(f"7) MiniStreetRun (8 с живого вождения): {st_city['stats']}  (ошибки: {st_city.get('error')})", flush=True)
-    assert not st_city.get("error") and st_city["stats"]["dist"] > 5.0
+    print(f"7) Baddle World {st_city}", flush=True)
+    assert not run_city.error and run_city.frames >= 16 and run_city.paired, run_city.error_tb
+    assert st_city["stats"]["distance"] > 0
 
     verify_radio()
 
@@ -210,16 +216,11 @@ def main() -> None:
     assert s_phase1 > 0.70 and s_trauma < -0.50 and s_relearn > 0.70
 
     # 9) Тест В: Внутренние визуальные образы V1 (`VisualCortex`: обратная сетчатка `M_vis` + HTTP-эндпоинты для UI!)
-    from world.mini_city import _MiniCity, _LAW_BASE
     rt_v = Runtime()
-    city_v = _MiniCity(seed=1)
-    f_l = city_v.frame(12.0, 0.0, 0.0, 0.0)
-    f_r = city_v.frame(12.0, 0.0, 0.0, _LAW_BASE["baseline"])
-    law_v = dict(_LAW_BASE, t=0.05, g_lon=0.0, g_lat=0.0, yaw_rate=0.0, steer=0.0, throttle=0.0, neck=0.0)
-    for step_v in range(5):
-        law_v["t"] = round(0.05 * (step_v + 1), 3)
-        rt_v.see(f_l, f_r, law_v, 0.05)
-        rt_v.live(0.05)
+    body_v = RoomBody(rt_v)
+    with Room("street") as world:
+        for _ in range(5):
+            body_v.respond(world.step().senses)
     img_v1 = rt_v.imagine_wave()
     jpg_v1 = rt_v.imagine_jpeg()
     jpg_cr = rt_v.crystal_jpeg()
