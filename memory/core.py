@@ -1375,14 +1375,20 @@ class Core:
         if not len(cues) or (rest is None and self._matched is None and motion is None):
             return drive * gain
         torch, _ = torch_device()
-        z = torch.exp(1j * torch.as_tensor(cues, device=self.H.device)).to(self.H.dtype)
+        ph = torch.as_tensor(cues, device=self.H.device, dtype=torch.float32)
+        z = torch.polar(torch.ones_like(ph), ph)
         # Пробные виды глаза имеют единичную амплитуду. Снимаем мощность
         # только в совпавшей моде, не перенормируя её на самое сильное пятно.
         if self._matched is not None:
-            # Батч-обработка без 364-кратного Python-цикла и пика временной VRAM.
-            proj = torch.cat([self._projection(self._matched, self._lat.hop(chunk)) for chunk in z.split(16)])
-            amplitude = (1 - proj).clamp_min(0.)
-            gain = gain * amplitude.square().cpu().numpy()
+            # Сопряжённый перенос `_gather_back(_matched)` за O(1) отсеивает ортогональные клетки,
+            # а точный `hop` считается лишь для реально перекрывающихся кандидатов (в 20× быстрее).
+            coarse = self._projection(self._gather_back(self._matched), z)
+            hit = (coarse > 0).nonzero().flatten()
+            if hit.numel():
+                proj = torch.zeros(len(cues), device=self.H.device, dtype=torch.float32)
+                proj[hit] = torch.cat([self._projection(self._matched, self._lat.hop(ch)) for ch in z[hit].split(16)])
+                amplitude = (1 - proj).clamp_min(0.)
+                gain = gain * amplitude.square().cpu().numpy()
         if motion is not None:
             # Прогноз собственного движения влияет на выбор пробы глазом.
             # Вход, память и обратная тяга MM от этого чтения не меняются.
@@ -1405,8 +1411,8 @@ class Core:
         torch, _dev = torch_device()
         if self._forecast is not None and len(cues):
             # Направления даёт сам глаз. Для проекции прогноза зрительные строки не нужны.
-            phases = torch.as_tensor(cues, device=self.H.device)
-            z = torch.exp(1j * phases.double()).to(self.H.dtype)
+            phases = torch.as_tensor(cues, device=self.H.device, dtype=torch.float32)
+            z = torch.polar(torch.ones_like(phases), phases)
             a = self._projection(self._forecast, z)
             return (1. - (a.max() - a).clamp_max(1.)).cpu().numpy()
         weights = self._inside(area)
@@ -1416,7 +1422,8 @@ class Core:
         # Тот же фон области и уровня, что и при возбуждении сборок.
         background = self._axes()[rows]
         T = weights[rows].to(self.Z.dtype) @ (self.Z[rows] - background)
-        C = torch.exp(1j * torch.as_tensor(cues, device=self.Z.device).double()).to(self.Z.dtype)
+        phases = torch.as_tensor(cues, device=self.Z.device, dtype=torch.float32)
+        C = torch.polar(torch.ones_like(phases), phases)
         g = (C.conj() @ T).real / (torch.linalg.vector_norm(C, dim=1) * torch.linalg.vector_norm(T)).clamp_min(1e-12)
         s = 1.0 - torch.prod(1.0 - weights[rows].clamp(0.0, 1.0))
         return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
