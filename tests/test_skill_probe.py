@@ -45,6 +45,17 @@ class SkillProbeTests(TestCase):
                 for t in (66, 72)
             ]
             trace = probe._drive(state, cmd, 2)
-            constructor.assert_called_once_with(resume=state)
+            constructor.assert_called_once_with(resume=state, dual=False)
             self.assertEqual([c.args[0] for c in drive.call_args_list], [cmd, None])
             np.testing.assert_allclose(trace[:, 0], .1)
+
+    def test_second_hand_trace_keeps_separate_contacts_and_positions(self):
+        state = dict(ticks=60, arms=2)
+        with patch.object(probe, "Room") as constructor:
+            drive = constructor.return_value.__enter__.return_value.drive
+            drive.return_value = SimpleNamespace(
+                state=dict(ticks=66, hand=[1., 0., 0.], left_hand=[-1., 0., 0.]),
+                senses=SimpleNamespace(body=dict(touch=.1, left_touch=.7)))
+            trace = probe._drive(state, None, 1)
+            constructor.assert_called_once_with(resume=state, dual=True)
+            np.testing.assert_allclose(trace[0], [.1, 1., 0., 0., .7, -1., 0., 0.])

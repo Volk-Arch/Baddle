@@ -108,8 +108,10 @@ class ObservedLife(RoomRun):
             np.savez(self.output / "cues.npz", **{str(i): a.cpu().numpy() for i, a in self.cues.items()})
         if n in (1, 4, 5, 10, 20, 40, 64, 100, 200, 500, 1000):
             self.read_cues(n)
-        changes = {k: p[k] for k in ("held","radio","lamp","door","drawer_target","review","page",
+        grips = {k: p[k] for k in ("held", "left_held") if k in p}
+        changes = {k: p[k] for k in ("radio","lamp","door","drawer_target","review","page",
                                       "query","web","in_car","zone","region","hits")}
+        changes.update(grips)
         changes["door"] = int(changes["door"] > .5)
         if "desktop" in self.rt.world_state:
             changes.update(self.terminal.counters())
@@ -119,7 +121,7 @@ class ObservedLife(RoomRun):
         self.last_visual = changes
         row = dict(n=n, elapsed=round(elapsed,3), offset=offset, sizes=list(map(len,images)),
                    paired=self.paired, stats=stats, assemblies=bc._m, imagery=len(self.rt.imagery._seen_keys),
-                   events=physics, held=p["held"], props=[v[0] for v in p["props"]])
+                   events=physics, **grips, props=[v[0] for v in p["props"]])
         self.log.write(json.dumps(row, separators=(",",":"), allow_nan=False)+"\n")
         if n <= 64:
             write(self.output / ("state-%03d.json" % n), p)

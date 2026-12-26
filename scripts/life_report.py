@@ -14,7 +14,9 @@ from PIL import Image
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from world.room_link import PORTS
+from world.room_link import PORTS, DUAL_PORTS
+
+LEFT_PORTS=DUAL_PORTS[len(PORTS):]
 
 NAMES={"home":"Дом","street":"Улица","car":"Автомобиль","garage":"Гараж","lab":"Лаборатория",
        "school":"Школа","park":"Парк","library":"Библиотека","workshop":"Мастерская","track":"Автодром",
@@ -65,8 +67,9 @@ def summarize(out):
     regions=set()
     seen=set()
     distances=[]
-    held=None
-    contact=bumps=paired=0
+    held={}
+    pressure=[]
+    bumps=paired=0
     previous=None
     nights=0
     origin=read(out/"state-001.json") if run["site"]=="continue" else None
@@ -85,6 +88,8 @@ def summarize(out):
             if n==1 and origin:
                 inherited_nights=stats["nights"]
             body=stats["body"]
+            if n==1:
+                dual=reciprocal and "left_touch" in body
             change=a["events"]
             for key in ("presses","requests","received","voices","screenings","provider","feed_requests","feed_received"):
                 if key in change:
@@ -97,7 +102,7 @@ def summarize(out):
             if previous is not None:
                 distances.append(math.dist(previous,pose))
             previous=pose
-            contact+=int(body["touch"]>0)
+            pressure.append(body["touch"]>0 or body.get("left_touch",0)>0)
             bumps+=int(body["bump"]>.05)
             if first_contact is None and stats["touches"]>0:
                 first_contact=n
@@ -119,21 +124,24 @@ def summarize(out):
                         last_press=n
                 if change.get("door") and activities["door"]==1:
                     highlights.append([n,"Дверь","Автоматика реагирует на приближение",1])
-            code=a["held"]
-            if held and code!=held["code"]:
-                held["release"]=n
-                held=None
-            if code>=0:
+            for hand,key in (("right","held"),("left","left_held")):
+                code=a.get(key,-1)
+                if hand in held and code!=held[hand]["code"]:
+                    held.pop(hand)["release"]=n
+                if code<0:
+                    continue
                 p=a["props"][code]
-                if not held:
+                if hand not in held:
                     name=OBJECTS[code] if code<len(OBJECTS) else f"предмет №{code}"
-                    held=dict(code=code,name=name,start=n,origin=p,peak=0.,distance=0.,travel=0.,release=None)
-                    episodes.append(held)
-                held["last"]=n
-                held["end"]=p
-                held["peak"]=max(held["peak"],p[1]-held["origin"][1])
-                held["distance"]=math.dist(p,held["origin"])
-                held["travel"]=max(held["travel"],held["distance"])
+                    held[hand]=dict(hand=hand,code=code,name=name,start=n,origin=p,
+                                    peak=0.,distance=0.,travel=0.,release=None)
+                    episodes.append(held[hand])
+                grip=held[hand]
+                grip["last"]=n
+                grip["end"]=p
+                grip["peak"]=max(grip["peak"],p[1]-grip["origin"][1])
+                grip["distance"]=math.dist(p,grip["origin"])
+                grip["travel"]=max(grip["travel"],grip["distance"])
             # Keep the original positions for archive playback. Column 16 is
             # either the legacy novelty count or this interval's unrounded norms.
             if reciprocal:
@@ -145,12 +153,17 @@ def summarize(out):
                 metric=stats["surprises"]
             row=[a["elapsed"],a["offset"],*a["sizes"],zone,*rounded([pose[0],pose[2],stats["yaw"],stats["hour"],
                  body["touch"],body["bump"],stats["route"]-inherited_route]),stats["touches"],stats["updates"],stats["hits"]-inherited_hits,
-                 metric,a["assemblies"],a["imagery"],code,stats["nights"]-inherited_nights,
+                 metric,a["assemblies"],a["imagery"],a["held"],stats["nights"]-inherited_nights,
                  *rounded([stats["motors"].get(k,0.) for k in PORTS])]
             if reciprocal:
                 body_s=round(stats["body_s"],6)
                 zone_seconds[zone]+=body_s-(data[-1][29] if data else 0.)
                 row.extend([body_s,round(stats["exposure_s"],6),rounded(stats["intent"])])
+                # Append at 32. Both clocks and the full setpoint stay at 29–31.
+                if dual:
+                    row.append(dict(left_motors=rounded([stats["motors"][k] for k in LEFT_PORTS]),
+                                    left_held=a["left_held"],left_touch=round(body["left_touch"],3),
+                                    grip=round(body["grip"],3),left_grip=round(body["left_grip"],3)))
             data.append(row)
     # Separate these simulator labels from the video-only assembly evidence.
     def span(e):
@@ -161,8 +174,9 @@ def summarize(out):
         duration=f" ≈ {span(e):.1f} с" if reciprocal and span(e)>0 else ""
         if not reciprocal:
             duration=f" {span(e):.1f} с"
+        side={"right":" правой рукой","left":" левой рукой"}[e["hand"]] if dual else ""
         highlights.append([e["start"],e["name"].capitalize(),
-                           f'Захват{duration} · смещение {e["distance"]*100:.0f} см',4])
+                           f'Захват{side}{duration} · смещение {e["distance"]*100:.0f} см',4])
     if not reciprocal and first_contact==5 and (out/"evaluation-initial.json").exists():
         highlights.append([4,"Развилка","Один и тот же момент перед касанием",2])
     highlights.append([limit,"Финиш" if end else "Сейчас","Последний кадр",3])
@@ -185,7 +199,7 @@ def summarize(out):
         segment=data[j:k]
         interval=dict(start=j+1,end=k,seconds=change_at(0),touch=change_at(13),hits=change_at(15),
                       updates=change_at(14),travel=change_at(12),
-                      pressure=sum(v[10]>0 for v in segment),bump=sum(v[11]>.05 for v in segment))
+                      pressure=sum(pressure[j:k]),bump=sum(v[11]>.05 for v in segment))
         if reciprocal:
             interval.update(prediction=prediction(segment),body_s=change_at(29),exposure_s=change_at(30))
         else:
@@ -196,7 +210,8 @@ def summarize(out):
                web=run["web"],start=status["start"],complete=bool(end and not end.get("error") and
                end["result"]["ok"] and (status["seconds"]>=status["goal"] or
                (run.get("limit") and limit>=run["limit"]))),total_size=total_size,
-               paired=paired,zones=zones,regions=len(regions),activities=activities,contact=contact,bumps=bumps,
+               paired=paired,zones=zones,regions=len(regions),activities=activities,contact=sum(pressure),bumps=bumps,
+               arms=2 if dual else 1,
                parent=run.get("parent"),feed=run.get("feed",False),wander=run.get("wander",False),
                furthest=round(distance,3),route=round(sum(distances),3),max_step=round(max(distances,default=0),3),
                highlights=highlights,episodes=episodes,quarters=intervals,terminal=terminal,summary=stats)

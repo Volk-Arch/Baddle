@@ -15,7 +15,8 @@ from hashlib import sha256
 import numpy as np
 
 RATE = 22050
-SITES = ("objects", "show", "lesson", "reading", "walk")
+OUTDOOR = ("outing", "outing_quiet")
+SITES = ("objects", "show", "lesson", "reading", "walk", *OUTDOOR)
 _PAVEL = r"""
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Speech

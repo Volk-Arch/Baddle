@@ -71,6 +71,35 @@ class LifeReportTests(TestCase):
         self.assertNotIn("prediction",facts)
         self.assertTrue(any("0.2 с" in hint for _,_,hint,_ in facts["highlights"]))
 
+    def test_simultaneous_grasps_keep_independent_release_times_and_both_clocks(self):
+        root=self.archive(True)
+        log=root/"timeline.jsonl"
+        frames=[json.loads(line) for line in log.read_text(encoding="utf8").splitlines()]
+        for frame in frames:
+            n=frame["n"]
+            stats=frame["stats"]
+            stats["intent"] += [.1,-.2,.3,-.4]
+            stats["motors"].update(left_slide=-.4,left_lift=.5,left_reach=.6,left_grip=.7)
+            frame["props"].append([0.,n/10,0.])
+            frame["left_held"]=1 if 3<=n<=6 else -1
+            stats["body"].update(grip=.9,left_grip=.7,touch=.4 if frame["held"]>=0 else 0.,
+                                 left_touch=.8 if frame["left_held"]>=0 else 0.)
+            stats["touches"]=2 if n>=3 else 0
+        log.write_text("".join(json.dumps(frame)+"\n" for frame in frames),encoding="utf8")
+        data,facts=life_report.summarize(root)
+        self.assertEqual(facts["arms"],2)
+        self.assertEqual(facts["contact"],4)
+        self.assertEqual([q["pressure"] for q in facts["quarters"]],[0,2,2,0])
+        right,left=facts["episodes"]
+        self.assertEqual((right["hand"],right["code"],right["release"]),("right",0,5))
+        self.assertEqual((left["hand"],left["code"],left["release"]),("left",1,7))
+        self.assertAlmostEqual(left["peak"],.3)
+        self.assertEqual((data[2][10],data[2][19],data[2][21]),(.4,0,.3))
+        self.assertEqual(data[2][29:32],[.9,.3,frames[2]["stats"]["intent"]])
+        self.assertEqual(data[2][32],dict(left_motors=[-.4,.5,.6,.7],left_touch=.8,
+                                         left_held=1,grip=.9,left_grip=.7))
+        self.assertTrue(any("левой рукой ≈ 1.2 с" in hint for _,_,hint,_ in facts["highlights"]))
+
     def test_interference_and_forecast_error_are_measured_independently(self):
         root=self.archive(True)
         log=root/"timeline.jsonl"

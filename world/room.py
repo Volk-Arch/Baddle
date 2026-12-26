@@ -10,7 +10,7 @@ from memory.core import GRAIN_S, grain_weights
 from world.rewind import Rewind
 from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
-from world.room_link import DT, SUBSTEPS, PORTS, SENSES, DriveHistory, Observation, Room
+from world.room_link import DT, SUBSTEPS, SENSES, DriveHistory, Observation, Room, anatomy
 from world.sources import _RunBase
 from world import mentor_voice
 from world.vocal_feedback import VocalFeedback
@@ -27,21 +27,25 @@ def emission(bc, previous, opening):
 class RoomBody:
     """Transduce signals. No world metadata, reward schedule or action selection."""
     @staticmethod
-    def receptor_phases(bc):
+    def receptor_phases(bc, *, dual=False):
+        _, senses = anatomy(dual)
         rng = np.random.default_rng(int(bc.seed) + 79)
-        return {(k, sign): rng.uniform(0, 2 * np.pi, bc.n) for k in SENSES for sign in (-1, 1)}
+        return {(k, sign): rng.uniform(0, 2 * np.pi, bc.n) for k in senses for sign in (-1, 1)}
 
-    def __init__(self, rt):
+    def __init__(self, rt, *, dual=False):
         from hearing.stream import SoundStream
         self.rt = rt
         bc = rt.substrate.belief_core
         self.ear = SoundStream(bc)
-        self.phases = self.receptor_phases(bc)
+        self.ports, self.senses = anatomy(dual)
+        self.contacts = ("touch", "left_touch") if dual else ("touch",)
+        self.phases = self.receptor_phases(bc, dual=dual)
+        # Preserve the calibration of each existing receptor when adding a limb.
         self.strength = math.sqrt(bc.n / len(SENSES))
         self.prev = None
         self.steps = self.touches = self.updates = 0
         self.comparison = None
-        self.channels = ["room." + p for p in PORTS]
+        self.channels = ["room." + p for p in self.ports]
         self.last_drive = None
         self.elapsed = 0.
 
@@ -58,7 +62,7 @@ class RoomBody:
         self.rt.live(dt)
 
     def feel(self, body):
-        for k in SENSES:
+        for k in self.senses:
             level = float(body[k])
             if level:
                 sign = 1 if level > 0 else -1
@@ -68,10 +72,10 @@ class RoomBody:
         rt = self.rt
         signals = {}
         for i, row in enumerate(rows):
-            s = dict(zip(SENSES, map(float, row)))
+            s = dict(zip(self.senses, map(float, row), strict=True))
             self.elapsed += tick
             old = self.prev or s
-            self.touches += int(s["touch"] > 0 and old["touch"] == 0)
+            self.touches += sum(s[k] > 0 and old[k] == 0 for k in self.contacts)
             law = dict(t=self.elapsed, fov_deg=90., toe=0., baseline=.068,
                        eye_h=1.36 + .22 * math.sin(s["tilt"] * 1.32), gravity=9.81,
                        neck=s["pan"] * 1.4, neck_pitch=s["tilt"] * 1.32,
@@ -99,8 +103,12 @@ class RoomBody:
     def respond(self, obs: Observation, history: DriveHistory | None = None):
         rt = self.rt
         bc = rt.substrate.belief_core
+        if history is not None and history.drive.shape[1] != len(self.ports):
+            raise ValueError("Drive history does not match the receiving body")
+        if history is None and obs.body.keys() != set(self.senses):
+            raise ValueError("Observation does not match the receiving body")
         rows, tick = (history.body, DT / SUBSTEPS) if history is not None else (
-            np.array([[obs.body[k] for k in SENSES]]), DT)
+            np.array([[obs.body[k] for k in self.senses]]), DT)
         dt = len(rows) * tick
         self.comparison = None
         motor = None
@@ -131,7 +139,7 @@ class RoomBody:
             exposure["next_gaze"]()
         self.steps += 1
         # The incoming image was not available during the previous setpoint.
-        return dict(zip(PORTS, bc.motor_flow(self.channels, DT))), bool(exposure["paired"])
+        return dict(zip(self.ports, bc.motor_flow(self.channels, DT), strict=True)), bool(exposure["paired"])
 
 
 def telemetry(frame, applied, learner=None):
@@ -139,6 +147,7 @@ def telemetry(frame, applied, learner=None):
     stats = {key: frame.state[key] for key in fields}
     stats.update(body=frame.senses.body, motors=applied)
     # External measuring instruments only. Never pass these fields to respond().
+    stats.update({k: frame.state[k] for k in ("held", "left_held") if k in frame.state})
     person = frame.state.get("mentor")
     if person:
         speech = frame.state["lesson"]
@@ -152,14 +161,17 @@ def telemetry(frame, applied, learner=None):
 
 
 class RoomRun(_RunBase):
-    def __init__(self, rt, spawn="continue", *, fork=False, continuous=True):
+    """New runs use two arms. A resumed run keeps its original anatomy unless explicitly changed."""
+    def __init__(self, rt, spawn="continue", *, fork=False, continuous=True, dual=None):
         self._init_readout(rt)
         saved = rt.world_state if spawn == "continue" else None
+        if dual is None:
+            dual = not saved or saved["physics"].get("arms", 1) == 2
         self.saved = saved
         self.fork = fork
         self.kiosk = Kiosk() if os.environ.get("BADDLE_WORLD_WEB") == "1" else None
         self.continuous = continuous
-        self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous,
+        self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous, dual=dual,
                          resume=saved["physics"] if saved else None, network=self.kiosk is not None)
         self.terminal = Terminal(self.room.root, self.kiosk is not None, saved.get("desktop") if saved else None,
                                  feed=os.environ.get("BADDLE_WORLD_FEED")=="1")
@@ -167,7 +179,7 @@ class RoomRun(_RunBase):
         site = saved["physics"].get("spawn") if saved else spawn
         tail = saved.get("vocal_tail", "") if saved else ""
         self.speaker = VocalFeedback(tail) if site in mentor_voice.SITES else None
-        self.learner = RoomBody(rt)
+        self.learner = RoomBody(rt, dual=dual)
         self.stats = {}
 
     def _loop(self):
@@ -199,7 +211,7 @@ class RoomRun(_RunBase):
                         raise RuntimeError("Обновите Baddle_World для записи сигналов приводов")
                     ticks = frame.history.ticks
                     heard = self.speaker.mix(frame, clips) if self.speaker else frame.senses
-                    applied = dict(zip(PORTS, frame.history.drive.mean(0, dtype=np.float64).tolist()))
+                    applied = dict(zip(room.ports, frame.history.drive.mean(0, dtype=np.float64).tolist(), strict=True))
                     room.display = self.terminal.tick(key_contacts(frame.query))
                     with self.rt._core:
                         if bc is not self.rt.substrate.belief_core:

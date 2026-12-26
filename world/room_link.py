@@ -18,9 +18,17 @@ DT = 0.1
 SUBSTEPS = 6
 PORTS = ("drive", "turn", "pan", "tilt", "slide", "lift", "reach", "grip")
 SENSES = ("speed", "spin", "pan", "tilt", "slide", "lift", "reach", "grip", "touch", "bump")
+# The original right arm and chassis retain their positions in both streams.
+_LEFT_JOINTS = ("left_slide", "left_lift", "left_reach", "left_grip")
+DUAL_PORTS = PORTS + _LEFT_JOINTS
+DUAL_SENSES = SENSES + _LEFT_JOINTS + ("left_touch",)
 SHAPE = (216, 384, 3)
 SITES = ("home", "screen", "street", "garage", "car", "track", "park", "school", "library", "terminal",
          "lab", "workshop", "bench", "night", *mentor_voice.SITES)
+
+
+def anatomy(dual: bool):
+    return (DUAL_PORTS, DUAL_SENSES) if dual else (PORTS, SENSES)
 
 
 @dataclass(frozen=True)
@@ -35,8 +43,8 @@ class Observation:
 class DriveHistory:
     """One row per physics tick since the last exposure, oldest first.
 
-    PORTS are actuator outputs after regulation. SENSES are sampled after
-    the same tick, including instantaneous contact and impact. The first
+    Each row holds the selected body's actuator outputs after regulation
+    and its encoders after the same tick, including contact and impact. The first
     previous_ticks rows still used the prior setpoint.
     """
     drive: np.ndarray
@@ -48,18 +56,22 @@ class DriveHistory:
         return len(self.drive)
 
     def __post_init__(self):
-        if (self.drive.ndim != 2 or not self.ticks or self.drive.shape[1] != len(PORTS)
-                or self.body.shape != (self.ticks, len(SENSES))
+        dual = self.drive.ndim == 2 and self.drive.shape[1] == len(DUAL_PORTS)
+        ports, senses = anatomy(dual)
+        if (self.drive.ndim != 2 or not self.ticks or self.drive.shape[1] != len(ports)
+                or self.body.shape != (self.ticks, len(senses))
                 or type(self.previous_ticks) is not int or not 0 <= self.previous_ticks <= self.ticks):
             raise ValueError("Invalid drive history interval")
         # Encoders include vehicle speed and collision reactions, not just unit signals.
         if not np.all(np.abs(self.drive) <= 1) or not np.isfinite(self.body).all():
             raise ValueError("Invalid drive history values")
-        for name in ("grip", "touch"):
-            column = self.body[:, SENSES.index(name)]
+        for name in ("grip", "touch", "left_grip", "left_touch"):
+            if name not in senses:
+                continue
+            column = self.body[:, senses.index(name)]
             if np.any((column < 0) | (column > 1)):
                 raise ValueError(f"Invalid {name} history")
-        if np.any(self.body[:, SENSES.index("bump")] < 0):
+        if np.any(self.body[:, senses.index("bump")] < 0):
             raise ValueError("Invalid bump history")
 
 
@@ -74,17 +86,18 @@ class Sample:
     history: DriveHistory | None = None
 
 
-def _values(motors: dict) -> list[float]:
-    if set(motors).difference(PORTS):
+def _values(motors: dict, ports) -> list[float]:
+    if set(motors).difference(ports):
         raise ValueError("Unknown motor port")
-    values = [float(motors.get(p, 0.0)) for p in PORTS]
+    values = [float(motors.get(p, 0.0)) for p in ports]
     if not all(-1 <= v <= 1 for v in values):
         raise ValueError("Each actuator accepts a finite value in [-1, 1]")
     return values
 
 
-def command(motors: dict) -> bytes:
-    return json.dumps(_values(motors)).encode("ascii")
+def command(motors: dict, *, dual=False) -> bytes:
+    ports, _ = anatomy(dual)
+    return json.dumps(_values(motors, ports)).encode("ascii")
 
 
 def installation():
@@ -99,13 +112,22 @@ def installation():
 
 
 class Room:
-    """One client owns one Godot process. Use as a context manager."""
-    def __init__(self, spawn="home", resume=None, network=False, *, visitor=False, continuous=False):
+    """One client owns one Godot process. Legacy probes use one arm unless dual=True."""
+    def __init__(self, spawn="home", resume=None, network=False, *, visitor=False, continuous=False, dual=False):
         if spawn not in SITES:
             raise ValueError("Unknown starting site")
         self.startup = dict(spawn=spawn, network=network, continuous=continuous)
+        self.dual = dual
+        self.ports, self.senses = anatomy(dual)
+        if dual:
+            self.startup["arms"] = 2
         self._mode = None
         if resume is not None:
+            arms = resume.get("arms", 1)
+            if arms not in (1, 2):
+                raise ValueError("Invalid arm count in saved world")
+            if arms == 2 and not dual:
+                raise ValueError("A two-arm save requires dual=True")
             self.startup["resume"] = resume
         self.answer = None
         self.display = None
@@ -140,7 +162,9 @@ class Room:
                         continue
                 if not self.conn:
                     raise TimeoutError("Godot не подключился за 20 секунд")
-                self.conn.settimeout(8)
+                # A long-running minimized renderer can pause during a display
+                # switch. Stay within the world's 90 s disconnect timeout.
+                self.conn.settimeout(60 if self.startup["continuous"] else 8)
                 self.stream = self.conn.makefile("rb")
                 if self.stream.readline(64) != (token + "\n").encode("ascii"):
                     raise ConnectionError("Invalid room handshake")
@@ -159,7 +183,7 @@ class Room:
         """Missing ports are neutral. Advance 100 ms and return the resulting observations."""
         if self.startup["continuous"]:
             raise ValueError("Use drive() for continuous motion")
-        return self._exchange("motors", _values(motors))
+        return self._exchange("motors", _values(motors, self.ports))
 
     def drive(self, intent: dict[str, float] | None = None, *,
               transmission: dict[str, float] | None = None) -> Sample:
@@ -168,14 +192,14 @@ class Room:
         Test rig only: transmission attenuates selected ports after the motor
         copy. None leaves the rig unchanged. An empty mapping restores all ports.
         """
-        if intent is not None and set(intent) != set(PORTS):
+        if intent is not None and set(intent) != set(self.ports):
             raise ValueError("An intention describes every motor port")
         gains = None
         if transmission is not None:
-            gains = _values({**dict.fromkeys(PORTS, 1.), **transmission})
+            gains = _values({**dict.fromkeys(self.ports, 1.), **transmission}, self.ports)
             if min(gains) < 0:
                 raise ValueError("Transmission must lie in [0, 1]")
-        return self._exchange("intent", None if intent is None else _values(intent), gains)
+        return self._exchange("intent", None if intent is None else _values(intent, self.ports), gains)
 
     def _exchange(self, key, values, gains=None):
         if self._mode is not None and self._mode != key:
@@ -194,9 +218,13 @@ class Room:
         self.conn.sendall((json.dumps(packet, allow_nan=False) + "\n").encode("ascii"))
         line = self.stream.readline(65536)
         if not line:
+            if self.dual and self.seq == 0:
+                raise ConnectionError("Мир закрыл канал при запуске двух рук. Проверьте версию Baddle_World.")
             raise ConnectionError("Godot закрыл соединение")
         seq, values, a, b, audio, state, query = json.loads(line)
-        if (seq != self.seq + 1 or len(values) != len(SENSES) or not all(map(math.isfinite, values))
+        if state.get("arms", 1) != self.startup.get("arms", 1):
+            raise ValueError("Число рук в ответе мира не совпадает с запросом. Обновите Baddle_World.")
+        if (seq != self.seq + 1 or len(values) != len(self.senses) or not all(map(math.isfinite, values))
                 or type(audio) is not int or not 0 < audio <= 4410 * 900 or audio % 4410
                 or not all(type(n) is int and 0 < n < 2_000_000 for n in (a, b))):
             raise ValueError("Invalid room packet")
@@ -212,11 +240,11 @@ class Room:
                 previous_ticks = integral["previous_ticks"]
                 if type(previous_ticks) is not int or not 0 <= previous_ticks <= ticks:
                     raise ValueError("Invalid setpoint boundary")
-            elif gains is not None:
+            elif self.dual or gains is not None:
                 raise ValueError("World does not support drive history or transmission tests")
             for field in ("intent", "speed"):
                 row = servo.get(field, [])
-                if len(row) != len(PORTS) or not all(-1 <= x <= 1 for x in row):
+                if len(row) != len(self.ports) or not all(-1 <= x <= 1 for x in row):
                     raise ValueError("Invalid servo state")
         elif audio != 4410:
             raise ValueError("Invalid lockstep interval")
@@ -225,11 +253,11 @@ class Room:
         pcm = np.frombuffer(self._read(audio), dtype="<i2").astype(np.float32) / 32768.0
         history = None
         if previous_ticks is not None:
-            width = len(PORTS) + len(SENSES)
+            width = len(self.ports) + len(self.senses)
             rows = np.frombuffer(self._read(ticks * width * 4), dtype="<f4").reshape(ticks, width)
-            history = DriveHistory(rows[:, :len(PORTS)], rows[:, len(PORTS):], previous_ticks)
+            history = DriveHistory(rows[:, :len(self.ports)], rows[:, len(self.ports):], previous_ticks)
         self.seq = seq
-        return Sample(seq, Observation(*eyes, dict(zip(SENSES, values)), pcm), views, state, query, history)
+        return Sample(seq, Observation(*eyes, dict(zip(self.senses, values)), pcm), views, state, query, history)
 
     def close(self):
         if self.stream:

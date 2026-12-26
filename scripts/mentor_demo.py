@@ -15,10 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from api.rewind_export import export_html
-from world.mentor_voice import SITES
+from world.mentor_voice import OUTDOOR, SITES
 from world.rewind import Rewind
 from world.room import RoomRun, telemetry
-from world.room_link import Room, PORTS, DT
+from world.room_link import Room, DT
 
 
 class Session(RoomRun):
@@ -35,10 +35,10 @@ class Session(RoomRun):
 def observe(site, frames, passive, *, save=None, fork=None, invite=True):
     if passive:
         archive = Rewind()
-        with Room(site) as room:
+        with Room(site, dual=True) as room:
             for _ in range(frames):
                 sample = room.drive()
-                applied = dict(zip(PORTS, sample.history.drive.mean(0).tolist()))
+                applied = dict(zip(room.ports, sample.history.drive.mean(0).tolist(), strict=True))
                 archive.push(sample.seq, sample.views, telemetry(sample, applied), pcm=sample.senses.pcm)
                 speech = sample.state["lesson"]
                 if speech["key"] and speech["pos"] < 4410:
@@ -134,7 +134,9 @@ def main():
         return compare(args.out)
     frames = observe(args.site, round(args.seconds/DT), args.passive)
     title = "Показ воспитателя · робот неподвижен" if args.passive else "Самостоятельный запуск · новая память"
-    if args.site == "walk":
+    if args.site in OUTDOOR:
+        title += " · прогулка и вождение"
+    if args.site in ("walk", "outing_quiet"):
         title += " · без приглашения"
     report = dict(site=args.site, passive=args.passive, **summary(frames))
     base = args.out/(args.site+("-demo" if args.passive else "-live"))

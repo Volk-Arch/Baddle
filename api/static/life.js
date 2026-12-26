@@ -3,6 +3,7 @@
   const el = id => document.getElementById(id);
   const {facts:f,labels,rows:r,ids,images} = JSON.parse(el('record').textContent);
   const reciprocal = f.control==='reciprocal-mm';
+  const dual = f.arms===2;
   const ev = reciprocal ? null : f.evaluation;
   const updates = reciprocal ? 'Коррекции MM' : 'Подкрепления';
   const nfr = f.frames, last = r[nfr-1], events = f.highlights;
@@ -18,7 +19,10 @@
     return node;
   };
   const camNames = ['REWIND  /  01','REWIND  /  02','ЛЕВЫЙ ГЛАЗ'];
-  const ports = ['Ход','Поворот','Взгляд','Наклон','Сдвиг','Высота','Вылет','Захват'];
+  const joints = ['Сдвиг','Высота','Вылет','Сжатие'];
+  const ports = ['Ход','Поворот','Взгляд','Наклон',...joints,...(dual?joints:[])];
+  const hand = {right:'Правая рука',left:'Левая рука'};
+  const pct = v => Math.round(v*100)+'%';
   const mint='#7de0c5',gold='#fac079',coral='#ff8e7b';
   const controls = [...el('cams').children];
   let setpoint=false;
@@ -28,11 +32,19 @@
     return button;
   }):[];
   if(reciprocal)el('signals').className='tabs';
-  const gauges=ports.map(k=>{
-    const row=create('div',el('motors'),k);
+  const motors=el('motors'), gauges=[], sensors=[];
+  function gauge(i){
+    const row=create('div',motors,ports[i]);
     row.className='motor';
-    return create('em',create('i',row));
-  });
+    gauges[i]=create('em',create('i',row));
+  }
+  if(dual){
+    motors.classList.add('dual');
+    for(let i=0;i<4;i++)gauge(i);
+    for(const label of Object.values(hand))create('b',motors,label);
+    for(let i=4;i<8;i++){gauge(i);gauge(i+4);}
+    sensors.push(create('small',motors),create('small',motors));
+  }else ports.forEach((_,i)=>gauge(i));
   let view=0, frame=1, raw=null, previousURL='', player=null, speed=10, clipStop=0;
   const map=el('map'), ctx=map.getContext('2d'), W=map.width,H=map.height;
   const bounds=r.reduce((b,row)=>[Math.min(b[0],row[6]),Math.max(b[1],row[6]),
@@ -79,9 +91,11 @@
     const bar=el('strip'),g=bar.getContext('2d'),w=bar.width;
     for(let i=0;i<nfr;i++){
       const x=i/nfr*w,row=r[i];
-      if(row[10]>0){g.fillStyle=mint;g.fillRect(x,2,3,19);}
+      if(row[10]>0){g.fillStyle=mint;g.fillRect(x,2,3,dual?9:19);}
+      if(dual && row[32].left_touch>0){g.fillStyle=mint;g.fillRect(x,12,3,9);}
       if(row[11]>.05){g.fillStyle=coral;g.fillRect(x,25,3,19);}
-      if(row[19]>=0){g.fillStyle=gold;g.fillRect(x,48,6,20);}
+      if(row[19]>=0){g.fillStyle=gold;g.fillRect(x,48,6,dual?9:20);}
+      if(dual && row[32].left_held>=0){g.fillStyle=gold;g.fillRect(x,59,6,9);}
     }
   }
   function lower(n){
@@ -104,24 +118,34 @@
     n=Math.min(nfr,Math.max(1,n));
     if(!raw)n=ids[lower(n)];
     frame=n;el('seek').value=n;
-    const row=r[n-1], episode=f.episodes.find(e=>e.start<=n && e.last>=n);
+    const row=r[n-1], active=f.episodes.filter(e=>e.start<=n && e.last>=n);
     photo();draw(n);
     text('zone',labels[row[5]]||row[5]);text('badge',camNames[view]+'    /    #'+n);
-    text('tag',episode?'Захват · '+episode.name:row[11]>.05?'Удар':row[10]>0?'Контакт':'');
+    const holding=active.map(e=>(dual?hand[e.hand]:'Захват')+' · '+e.name).join('   /   ');
+    const contact=row[10]>0 || (dual && row[32].left_touch>0);
+    text('tag',holding || (row[11]>.05?'Удар':contact?'Контакт':''));
     text('time',time(row[0]));text('sim',time(reciprocal?row[29]:n/10));text('hour',pad(row[9])+':'+pad(row[9]*60%60));
     text('number',fmt(n));text('length',fmt(row[12])+' м');
-    text('held','Давление '+Math.round(row[10]*100)+'%   ·   '+updates+' '+fmt(row[14]));
+    if(dual){
+      const arm=row[32];
+      const reading=(grip,touch)=>'Сжатие '+pct(grip)+'\nКасание '+pct(touch);
+      sensors[0].textContent=reading(arm.grip,row[10]);
+      sensors[1].textContent=reading(arm.left_grip,arm.left_touch);
+    }
+    text('held',(dual?'':'Давление '+pct(row[10])+'   ·   ')+updates+' '+fmt(row[14]));
     if(reciprocal){
       modes.forEach((button,i)=>button.setAttribute('aria-pressed',String(setpoint===(i===1))));
       const p=row[16];
       const readings=['Изменение','Прогноз','Ошибка','Погашено','Остаток','Не подтвердилось'];
       text('prediction',p?p.map((v,i)=>readings[i]+' '+precise(v)).join(' · '):'Нет пары для сравнения');
     }
+    const values=setpoint?row[31]:row.slice(21,29).concat(dual?row[32].left_motors:[]);
     gauges.forEach((node,i)=>{
-      const v=setpoint?row[31][i]:row[21+i];
+      const v=values[i];
       node.style.width=Math.abs(v)*50+'%';node.style.left=(v<0?50+v*50:50)+'%';
       node.style.backgroundColor=v<0?gold:mint;
-      node.parentElement.parentElement.title=ports[i]+' '+v.toFixed(3);
+      const prefix=dual && i>=4?(i<8?hand.right:hand.left)+' · ':'';
+      node.parentElement.parentElement.title=prefix+ports[i]+' '+v.toFixed(3);
     });
     const id=events.findLastIndex(e=>e[0]<=frame);
     [...el('moments').children].forEach((b,i)=>b.classList.toggle('active',i===id));
@@ -170,8 +194,8 @@
       seek(n-(weight>=3?12:4));
       if(n===nfr)seek(n);
       else{
-        const ep=f.episodes.find(e=>e.start===n);
-        play(Math.min(nfr,ep?ep.last+10:n+(weight>=3?28:6)));
+        const starts=f.episodes.filter(e=>e.start===n);
+        play(Math.min(nfr,starts.length?Math.max(...starts.map(e=>e.last))+10:n+(weight>=3?28:6)));
       }
       if(el('viewer').getBoundingClientRect().top<0)el('viewer').scrollIntoView({block:'start'});
     };
@@ -192,6 +216,7 @@
     document.querySelector('h1').textContent=f.wander?'Продолжение с длинными пробами':'Продолжение опыта';
   }
   text('preview',fmt(ids.length)+' выбранных кадров');
+  if(dual)text('handsLegend','Сверху правая рука, снизу левая');
   text('note','Монтаж по времени и событиям. Между эпизодами есть пропуски. Длительности захватов указаны по часам симуляции.');
   [['Путь, м',last[12]],['Касания',last[13]],['Захваты',f.episodes.length],['Удары',last[15]],[updates,last[14]],['Ночи',last[20]]].forEach(([label,num])=>{
     create('b',create('div',el('totals'),label),fmt(num));

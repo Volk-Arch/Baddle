@@ -13,7 +13,7 @@ from PIL import Image
 
 from world.rewind import Rewind
 from world.room import RoomBody
-from world.room_link import command, Observation, PORTS, Room, SENSES, SHAPE, SUBSTEPS
+from world.room_link import command, Observation, PORTS, DUAL_PORTS, Room, SENSES, SHAPE, SUBSTEPS
 
 
 def jpg(level):
@@ -174,10 +174,10 @@ class PhysicsTests(TestCase):
             self.assertFalse(stopped["running"])
             self.assertIsNotNone(rt.drive_run.room.proc.poll())
             first = client.get(url + "rewind/body/1").json["telemetry"]
-            self.assertEqual(first["motors"], dict.fromkeys(PORTS, 0.))
+            self.assertEqual(first["motors"], dict.fromkeys(DUAL_PORTS, 0.))
             self.assertEqual(first["ticks"], SUBSTEPS)
             self.assertIn("servo", rt.world_state["physics"])
-            self.assertEqual(set(client.get(url + "rewind/body/2").json["telemetry"]["motors"]), set(PORTS))
+            self.assertEqual(set(client.get(url + "rewind/body/2").json["telemetry"]["motors"]), set(DUAL_PORTS))
             self.assertEqual(client.get(url + "rewind/1/1.jpg").mimetype, "image/jpeg")
             self.assertIn(b'id="rw-record"', client.get(url + "rewind/archive").data)
 

@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from house.bundle import _pack_binary, _unpack_binary
 from memory.field import BeliefCore
 from memory.night import SLEEP_S
-from world.room_link import DT, PORTS, SUBSTEPS, Room, installation
+from world.room_link import DT, PORTS, SUBSTEPS, Room, anatomy, installation
 
 CHANNELS = ["room." + p for p in PORTS]
 MINUTES = (5, 30, 120)
@@ -130,12 +130,16 @@ def _drive(state, command, steps):
     # Start the intervention on the FIRST tick of the restored state.
     # drive(None) keeps the previous intention. All-zero targets would move the joints.
     result = []
-    with Room(resume=state) as room:
+    dual = state.get("arms", 1) == 2
+    with Room(resume=state, dual=dual) as room:
         for i in range(steps):
             frame = room.drive(command if i == 0 else None)
             if frame.state["ticks"] != state["ticks"] + (i + 1) * SUBSTEPS:
                 raise ValueError("Unexpected physics clock in servo probe")
-            result.append([frame.senses.body["touch"], *frame.state["hand"]])
+            row = [frame.senses.body["touch"], *frame.state["hand"]]
+            if dual:
+                row.extend([frame.senses.body["left_touch"], *frame.state["left_hand"]])
+            result.append(row)
     return np.asarray(result)
 
 
@@ -156,8 +160,10 @@ def servo_probe(folder, cue, after):
     if not rows or not {cue, after, rows[-1]["frame"]} <= values.keys():
         raise ValueError("Missing measurements for this H at cue, after or final frame")
     commands = {"hold": None}
+    dual = state.get("arms", 1) == 2
+    ports, _ = anatomy(dual)
     for n in dict.fromkeys([cue, after, rows[-1]["frame"]]):
-        commands[str(n)] = dict(zip(PORTS, values[n], strict=True))
+        commands[str(n)] = dict(zip(ports, values[n], strict=True))
 
     # Use only the installed scene and verify it against the recorded one.
     scene, _ = installation()
@@ -178,8 +184,12 @@ def servo_probe(folder, cue, after):
     check = _drive(state, None, steps)
     if not np.allclose(check, paths["hold"], rtol=0, atol=1e-5):
         raise ValueError("Repeated hold control diverged after restoration")
-    traces = {name: dict(touch=x[:, 0].tolist(), hand_delta=(x[:, 1:] - paths["hold"][:, 1:]).tolist())
+    traces = {name: dict(touch=x[:, 0].tolist(), hand_delta=(x[:, 1:4] - paths["hold"][:, 1:4]).tolist())
               for name, x in paths.items()}
+    if dual:
+        for name, x in paths.items():
+            traces[name].update(left_touch=x[:, 4].tolist(),
+                                left_hand_delta=(x[:, 5:] - paths["hold"][:, 5:]).tolist())
     return dict(test="forced MM setpoints, no autonomous decisions", cue=cue, after=after,
                 state_sha256=sha256(initial).hexdigest(), source=source, step_s=DT,
                 commands=commands, traces=traces)
@@ -190,9 +200,11 @@ def transfer(checkpoint):
     rt = Runtime(auto_load=False)
     rt._load_from_file(checkpoint, activate=False)
     bc = rt.substrate.belief_core
+    ports, _ = anatomy((rt.world_state or {}).get("physics", {}).get("arms", 1) == 2)
+    channels = ["room." + p for p in ports]
 
     def response():
-        return np.stack([bc.motor_echo(CHANNELS, x)[1].cpu().numpy() for x in np.eye(len(CHANNELS))])
+        return np.stack([bc.motor_echo(channels, x)[1].cpu().numpy() for x in np.eye(len(channels))])
 
     baseline = response()
     power = np.vdot(baseline, baseline).real

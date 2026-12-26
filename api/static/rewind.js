@@ -222,7 +222,7 @@ const rewindPanel = (() => {
       } catch { /* The requested frame may have expired. */ }
     }
     if (imageKey !== key) return;
-    if (!sample) { text.textContent = ''; return; }
+    if (!sample?.body) { text.textContent = ''; return; }
     el('map').style.display = sample.pose ? '' : 'none';
     if (sample.pose) {
       const [x,,z] = sample.pose;
@@ -234,17 +234,34 @@ const rewindPanel = (() => {
       if (point) point.region = sample.region;
     }
     const pct = v => Math.round(100 * v) + '%';
-    const b = sample.body, m = sample.motors;
-    const command = Object.keys(m).length
+    const b = sample.body, m = sample.motors || {};
+    const hasCommands = Object.keys(m).length > 0;
+    const command = hasCommands
       ? 'Тяга ' + (m.drive || 0).toFixed(2) + '  ·  поворот ' + (m.turn || 0).toFixed(2) +
-        '  ·  взгляд ' + (m.pan || 0).toFixed(2) + ' / ' + (m.tilt || 0).toFixed(2) +
-        '\nРука    вбок ' + (m.slide || 0).toFixed(2) + '  ·  вверх ' + (m.lift || 0).toFixed(2) +
-        '  ·  вперёд ' + (m.reach || 0).toFixed(2) + '  ·  сжать ' + (m.grip || 0).toFixed(2)
+        '  ·  взгляд ' + (m.pan || 0).toFixed(2) + ' / ' + (m.tilt || 0).toFixed(2)
       : 'Исходное наблюдение';
     const route = sample.pose ? 'Пройдено ' + sample.route.toFixed(1) + ' м  ·  на машине ' +
       sample.distance.toFixed(1) + ' м  ·  столкновений ' + sample.hits + '\n' : '';
-    text.textContent = route + command + '\nХод ' + b.speed.toFixed(2) + ' м/с  ·  захват ' +
-      pct(b.grip) + '  ·  касание ' + pct(b.touch) + '  ·  удар ' + pct(b.bump);
+    text.textContent = route + command + '\nХод ' + b.speed.toFixed(2) + ' м/с  ·  удар ' + pct(b.bump);
+    const hands = document.createElement('div');
+    hands.className = 'rw-hands';
+    const dual = 'left_touch' in b;
+    function hand(prefix, label) {
+      const card = document.createElement('div'), title = document.createElement('b');
+      const touch = b[prefix+'touch'], held = sample[prefix+'held'];
+      const signal = joint => (m[prefix+joint] || 0).toFixed(2);
+      title.textContent = label + (Number.isInteger(held) && held >= 0 ? ' · держит предмет' : '');
+      card.classList.toggle('contact', touch > 0);
+      card.append(title, 'Сжатие ' + pct(b[prefix+'grip']) + '  ·  касание ' + pct(touch));
+      if (hasCommands) {
+        card.append('\nВбок ' + signal('slide') + '  ·  вверх ' + signal('lift') +
+          '\nВперёд ' + signal('reach') + '  ·  сжать ' + signal('grip'));
+      }
+      hands.append(card);
+    }
+    hand('', dual ? 'Правая рука' : 'Рука');
+    if (dual) hand('left_', 'Левая рука');
+    text.append(hands);
   }
 
   // Sound is opt-in. Use one sample clock for the selected clip so irregular

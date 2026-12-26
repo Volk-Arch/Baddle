@@ -60,6 +60,10 @@ input[type=range]::-moz-range-thumb{background:white;width:4px;height:35px}
 .score b{font-size:25px;color:var(--a)}
 .hands{padding:18px;border-top:1px solid var(--line)}
 #motors{display:grid;grid-template-columns:1fr 1fr;gap:9px 16px}
+#motors.dual{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px}
+#motors.dual b{font-size:13px;margin-top:5px;border-top:1px solid var(--line);padding-top:8px}
+#motors.dual small{white-space:pre-line;color:var(--a)}
+#handsLegend:empty{display:none}
 .motor{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#b8ced2;font-size:13px}
 .motor i{display:block;position:relative;width:52%;height:7px;border-radius:8px;background:linear-gradient(90deg,#263f49 49%,#74939a 49% 51%,#263f49 51%)}
 .motor em{position:absolute;border-radius:8px;height:7px}
