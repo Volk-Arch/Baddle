@@ -333,7 +333,8 @@ def api_sim_drive_state():
 
 
 def _room_archive():
-    return getattr(get_runtime().drive_run, "rewind", None)
+    run = get_runtime().drive_run
+    return None if run is None else run.rewind
 
 
 @bp.get("/api/sim/rewind/archive")

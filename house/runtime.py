@@ -147,7 +147,12 @@ class Runtime(PersistenceMixin):
     def see(self, frame, frame_right, law: dict, dt: float, *, defer_gaze=False) -> dict:
         """Кадр пары ⊕ закон этого кадра → миг глаза (`house/moment.eye_moment`) → след {paired, pulls}. Тело здесь не
         чувствует (поворот копился бы вдвое) и не рулит; увиденное держит свою сборку в поле на `dt`."""
+        from body.self_motion import lives
         from house.moment import eye_moment
+        # У пары без часов и тела нет тактов Body.sense. Временная метка
+        # такой камеры — конец текущей экспозиции на часах дома.
+        if "t" not in law and not lives(law):
+            law = dict(law, t=self._clock + float(dt))
         self._fed_at = self._clock
         self.law = law
         self._frame_dt = float(law.get("exposure_s", dt))
@@ -168,6 +173,7 @@ class Runtime(PersistenceMixin):
             t = bc.lived_to
             speech = self.substrate.hippocampus.replay_speech(bc, span_s)
             bc.wake_at(t, span_s)
+            self.vision.interrupt()
             if span_s > 0:
                 bc._sweep()
             self.night.woke(bc.now().mass())
@@ -467,21 +473,22 @@ class Runtime(PersistenceMixin):
         from memory.core import GRAIN_S, WORD, grain_of
         from speech.conversation import _sentence_heard
 
-        grains, marks = stream.listen(pcm, final)
+        currents = []
+        if exposure is None:
+            grains, marks = stream.listen(pcm, final, currents=currents)
         with self._core:
             bc = self.substrate.belief_core
             if stream.core is not bc:
                 raise ValueError("После смены дома нужен новый поток")
             start = max(self.talk.voice_end(source), self._clock)
             k = ceil(start / GRAIN_S - 1e-7)
-            slots = len(grains)
+            ratio = 1.
             if exposure is not None:
-                # Все отсчёты прошли через ухо. При редком чтении глазом
-                # токи одного зерна суммируются в нём, без очереди в будущее.
+                # Улитка сама снимает один контакт на каждой границе зерна тела.
                 k = max(bc._k, grain_of(start))
-                slots = min(slots, max(1, grain_of(start + exposure) - k))
-            ratio = slots / len(grains) if grains else 1.
-            end = (k + slots) * GRAIN_S if grains else start
+                grains, marks = stream.listen(pcm, final, window=(start, start + exposure), currents=currents)
+                ratio = exposure * stream.sr / len(pcm) if len(pcm) else 1.
+            end = (k + len(grains)) * GRAIN_S if grains else start
             laid = {"events": sum(z is not None for _, z, _ in marks), "grains": len(grains),
                     "episodes": [], "end": end}
 
@@ -497,15 +504,15 @@ class Runtime(PersistenceMixin):
                 echo.onset(bc, source, r, start=bc._k - round(ratio*len(wav)/(SR*GRAIN_S)))
                 self.cortex.imprint(key, phase, wav=wav)
 
-            for i, (wave, strength) in enumerate(grains):
+            for i, ((wave, strength), current) in enumerate(zip(grains, currents, strict=True)):
                 if strength > 0:
-                    self.at((k + int(i * ratio)) * GRAIN_S,
-                            lambda z=wave, a=strength * ratio: bc.incident(z, a, stream=source))
+                    self.at((k + i) * GRAIN_S,
+                            lambda z=wave, a=strength, j=current: bc.incident(z, a, stream=source, fresh=j))
             for i, wave, wav in marks:
                 if not grains and end <= self._clock:
                     store(wave, wav)
                 else:
-                    self.at((k + round(i * ratio)) * GRAIN_S, lambda z=wave, x=wav: store(z, x))
+                    self.at((k + i) * GRAIN_S, lambda z=wave, x=wav: store(z, x))
             if final:
                 for level in (2, 3):
                     if end <= self._clock:

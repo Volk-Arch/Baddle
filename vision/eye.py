@@ -191,7 +191,10 @@ def _disparity_t(beat, sg, shift):
     idx = torch.argmax(torch.where(ok[..., None], sc, torch.full_like(sc, -float("inf"))), dim=2)
     nan = torch.full_like(sc[..., 0], float("nan"))
     amp = torch.abs(beat).double().sum(dim=2)
-    fuse = torch.where(ok & (amp > 1e-12), sc.gather(2, idx[..., None])[..., 0] / torch.clamp(amp, min=1e-12), nan)
+    # На ровном поле все сдвиги равноправны. Первый индекс таблицы
+    # не должен становиться измеренным сдвигом и поворачивать глаза.
+    ok = ok & (amp > 1e-12)
+    fuse = torch.where(ok, sc.gather(2, idx[..., None])[..., 0] / torch.clamp(amp, min=1e-12), nan)
     return torch.where(ok, sg * u[idx], nan) + shift, fuse
 
 
@@ -201,6 +204,8 @@ def _weights(zl, zr, sl, sr, cl, cr) -> tuple:
     torch, _dev = torch_device()
     el, er = (zl.abs() ** 2).sum(dim=-1), (zr.abs() ** 2).sum(dim=-1)
     lev = 0.5 * (el * sl).sum() / torch.clamp(sl.sum(), min=1) + 0.5 * (er * sr).sum() / torch.clamp(sr.sum(), min=1)
+    # Без контраста у пары остаются покрытие, цвет и средняя светлота.
+    lev = torch.where(lev > 0, lev, torch.ones_like(lev))
     a = torch.clamp(cl, 0.0, 1.0) * sl * (el + lev)
     b = torch.clamp(cr, 0.0, 1.0) * sr * (er + lev)
     tot = a + b
@@ -233,6 +238,8 @@ def _to_cam(geo, k: int, tx, ty) -> tuple:
     """Направления головы (рад) → точки кадра камеры `k` (`_to_px`) ⊕ лежат ли в кадре."""
     torch, _dev = torch_device()
     x, y, far = _to_px(geo.cams[k], geo.f, geo.w, geo.h, tx, ty)
+    # _to_px отсчитывает от границ кадра. В массиве центр первого пикселя имеет индекс 0.
+    x, y = x - 0.5, y - 0.5
     inside = (~far) & (x >= 0.0) & (x <= geo.w - 1.0) & (y >= 0.0) & (y <= geo.h - 1.0)
     return torch.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0), torch.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0), inside
 
@@ -289,7 +296,18 @@ def _sampled(buf, plan):
     if buf.dim() > 1:
         fx, fy = fx[..., None], fy[..., None]
     a, b, c, d = buf[i], buf[i + 1], buf[i + w], buf[i + w + 1]
-    return (a + (b - a) * fx) * (1.0 - fy) + (c + (d - c) * fx) * fy
+    top = a + (b - a) * fx
+    return top + ((c + (d - c) * fx) - top) * fy
+
+
+def _gabor(samples, ker):
+    """Сумма весов Габора нулевая. Вычитание опоры до свёртки сохраняет
+    этот ноль и в float32. Светлоте (сумма весов 1) возвращаем опору."""
+    mid = samples.shape[-1] // 2
+    ref = samples[..., mid:mid + 1]
+    out = (samples - ref) @ ker
+    out[..., -1:] += ref
+    return out
 
 
 _MAP_SIGMA = 2.0 * _SIGMA_MIN    # σ ядра крупной клетки, отсчёты (½…1 точки кадра)
@@ -321,7 +339,7 @@ def _map_plan(geo, k: int, ax, ay, ms, octs) -> tuple:
 def _map_read(octs, plan) -> tuple:
     """Крупные клетки по плану → (моды, `_adapted`; свет клетки; доля её поля в кадре)."""
     ker, _d = _map_kernel()
-    out = _sampled(pyramid(octs)[0], plan) @ ker
+    out = _gabor(_sampled(pyramid(octs)[0], plan), ker)
     cover = plan[4].to(out.dtype) @ ker[:, 2 * ORIENTS]
     z = _adapted(torch_device()[0].complex(out[..., :ORIENTS], out[..., ORIENTS:2 * ORIENTS]), out[..., 2 * ORIENTS])
     return z, out[..., 2 * ORIENTS], cover
@@ -603,7 +621,7 @@ class Eye:
             ob = pyramid(opp)[0] if opp is not None else None
             for ridx, ker, inside, adr in plan["groups"]:
                 g = ker[..., 2 * ORIENTS:]
-                out.index_copy_(0, ridx, torch.bmm(_sampled(gb, adr[0] + (None,)), ker))
+                out.index_copy_(0, ridx, _gabor(_sampled(gb, adr[0] + (None,)), ker))
                 cov.index_copy_(0, ridx, torch.bmm(inside.float(), g)[..., 0])
                 if ob is not None:
                     v = _sampled(ob, adr[1] + (None,))

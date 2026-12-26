@@ -68,13 +68,15 @@ class Head:
         {step_s, turn, when, back, neck (None — шеи нет), ahead — рад, flip — обернулась или вернулась}."""
         neck = float(law["neck"]) if "neck" in law else None
         when = float(took[3])
+        if self._when_prev is not None and when < self._when_prev:
+            self._neck_prev = self._tilt_prev = None
         step_s = 0.0 if self._when_prev is None else max(0.0, when - self._when_prev)   # с
         self._when_prev = when
         turn = took[:2]
         if neck is not None:
             # поле в системе головы: приор — поворот тела ⊕ шеи; путь тела шея не трогает
             turn = (turn[0] + (0.0 if self._neck_prev is None else neck - self._neck_prev), turn[1])
-            self._neck_prev = neck
+        self._neck_prev = neck
         tilt = law.get("neck_pitch")
         if tilt is not None and self._tilt_prev is not None:
             turn = turn[0], turn[1] + tilt - self._tilt_prev
@@ -257,7 +259,11 @@ class Body:
                 self._seen = (self.yaw_sum, self.pitch_sum, self.t_sum)
             if self._seen_at is not None and at == self._seen_at:
                 return (0.0, 0.0, 0.0, when)             # кадр не новее
-            now = self._sums_at(at)[:3]
+            # A camera-only frame carries time but no angular velocity.
+            # Extrapolating the old velocity here would invent a turn and
+            # then its reversal when the body's measurements resume.
+            sample_at = min(at, self._hist[-1][0]) if self._hist and "yaw_rate" not in law else at
+            now = self._sums_at(sample_at)[:3]
             self._seen_at = at
         out = (now[0] - self._seen[0], now[1] - self._seen[1], now[2] - self._seen[2])
         self._seen = now

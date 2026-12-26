@@ -308,6 +308,7 @@ class PersistenceMixin:
                 substrate, ear, cortex, imagery, place, path, acts, talk
             )
             self.vestibular = vestibular
+            self.vision.interrupt()
             self.thing, self.thought = ThingFloor(self), Thought()
             self.thing.wake(data["things"])
             night = Night(self.night.week_s)

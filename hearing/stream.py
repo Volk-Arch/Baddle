@@ -8,7 +8,7 @@ from hearing.cochlea import CHANNELS, FRAME_S, PICKUP_HZ, SR, _erb_centre_freqs
 from hearing.ear import KNEE
 from house.device import torch_device
 from house.laws import cancellation_gain
-from memory.core import GRAIN_S, TAU_S
+from memory.core import GRAIN_S, TAU_S, grain_of, grain_weights
 
 
 class Cochlea:
@@ -69,6 +69,9 @@ class SoundStream:
         length = bc._lat.delays[-1]
         self.history = [torch.zeros_like(bc.H)] * length
         self.trace = torch.zeros_like(bc.H)
+        self.last_grain = self.trace
+        self._fresh = 0.
+        self.exposure_power = 0.
         self.tail = np.empty(0)
         self.peak = self.quiet = 0
         self.voice = []
@@ -82,6 +85,14 @@ class SoundStream:
 
     def feed(self, pcm):
         """Моно PCM → (след, сила входа) в конце каждого полного зерна мира. Незавершённое остаётся в ухе."""
+        return self._advance(pcm)[0]
+
+    def _contact(self, power):
+        # Единичная шкала входа не даёт нормировке растянуть слабый
+        # звук до полного хода. В кристалл входит амплитуда.
+        return self.trace, float(np.sqrt(power / (1 + power + self.level)))
+
+    def _advance(self, pcm, window=None, currents=None):
         torch, _ = torch_device()
         x = np.concatenate((self.pending, np.asarray(pcm, dtype=float).reshape(-1)))
         rate = self.sr * FRAME_S
@@ -89,9 +100,9 @@ class SoundStream:
         edges = np.rint(np.arange(self.frames, self.frames + int(len(x)/rate) + 3) * rate).astype(int) - offset
         edges = edges[edges <= len(x)]
         self.pending = x[edges[-1]:].copy()
-        out = []
+        out, exposed = [], []
         if len(edges) < 2:
-            return out
+            return out, exposed
         # Координата отсчёта внутри кадра. Квадратура различает атаку и спад
         # даже при одинаковой экспозиции. Границы пакетов на неё не влияют.
         width = np.diff(edges)
@@ -122,23 +133,54 @@ class SoundStream:
         drive, echo = (torch.as_tensor(x, dtype=self.trace.dtype, device=self.trace.device) @ self.projection.T
                        for x in (delta, modes))
         keep = float(np.exp(-FRAME_S / TAU_S))
-        for j, returned, power in zip(drive.unbind(), echo.unbind(), (delta**2).sum(1)):
+        # Производная огибающей возбуждает волну, но не измеряет её уровень.
+        # У тона A·cos(ωt) в своей полосе огибающая A/2, мощность A²/2.
+        # Складываем мощности полос до адаптации контакта, в единицах PCM.
+        powers = 2 * (env**2).sum(1)
+        # Улитка работает по часам PCM даже при редких кадрах. Контакт тела
+        # интегрирует мощность на общей с кожей сетке. R — состояние, поэтому
+        # читаем его на правой границе зерна и не суммируем повторно его хвост.
+        contacts = {}
+        if window is not None:
+            for k, w in grain_weights(*window, len(powers)):
+                self.exposure_power += float(w @ powers)
+                if k < grain_of(window[1]):
+                    contacts[int(np.flatnonzero(w)[-1])] = self.exposure_power
+                    self.exposure_power = 0.
+        for i, (j, returned, power) in enumerate(zip(drive.unbind(), echo.unbind(), powers)):
             self.energy += power
             self.level = keep * self.level + (1-keep) * power
-            self.trace = keep * self.trace + self.interfere(j) + returned
+            incoming = self.interfere(j) + returned
+            self.trace = keep * self.trace + incoming
+            # Тот же ход с нуля от предыдущей границы контакта. Разность
+            # больших следов после паузы потеряла бы тихую атаку.
+            self._fresh = keep * self._fresh + incoming
             self.frames += 1
-            if self.frames % round(GRAIN_S / FRAME_S) == 0:
+            complete = self.frames % round(GRAIN_S / FRAME_S) == 0
+            if complete:
                 mean = self.energy / round(GRAIN_S / FRAME_S)
-                out.append((self.trace, float(mean / (mean + self.level + 1e-20))))
+                out.append(self._contact(mean))
+                self.last_grain = self.trace
                 self.energy = 0.0
-        return out
+            if i in contacts:
+                exposed.append(self._contact(contacts[i]))
+            if i in contacts or (window is None and complete):
+                if currents is not None:
+                    currents.append(self._fresh)
+                self._fresh = 0.
+        return out, exposed
 
-    def listen(self, pcm, final=False):
-        """Вход поля и следы для MC. Границы записи никогда не сбрасывают поле."""
+    def listen(self, pcm, final=False, *, window=None, currents=None):
+        """Вход поля и следы для MC. Границы записи никогда не сбрасывают поле.
+        В currents, если передан, пишем приток каждой экспозиции без хвоста R.
+        """
         from hearing.cortex import SPEC_FRAMES, HOP_LEN
+        carried = len(self.tail)
         x = np.concatenate((self.tail, np.asarray(pcm, dtype=float).reshape(-1)))
         # Заканчиваем полное зерно. Только конец источника разрешает дописать тишину.
-        start = self.frames // round(GRAIN_S / FRAME_S)
+        first = self.frames
+        per_grain = round(GRAIN_S / FRAME_S)
+        start = first // per_grain
         period = self.sr * GRAIN_S
         edges = np.rint(np.arange(start, start + int(len(x)/period) + 3) * period).astype(int)
         edges -= edges[0]
@@ -147,8 +189,10 @@ class SoundStream:
             n += 1
             x = np.pad(x, (0, edges[n] - len(x)))
         self.tail = x[edges[n]:].copy()
-        previous = self.trace
-        grains = self.feed(x[:edges[n]])
+        # Хвост для отпечатка уже прошёл через фильтры до последнего полного
+        # кадра. Досылаем только новый PCM, включая финальное дополнение.
+        previous = self.last_grain
+        grains, exposed = self._advance(x[carried:], window, currents)
         marks = []
 
         def seal(at):
@@ -177,4 +221,16 @@ class SoundStream:
         if final:
             seal(n)
             marks.append((n, None, None))
+        if window is not None:
+            # Границы отсчитываются на часах улитки. Округление половины
+            # отсчёта PCM не должно отложить отметку на целое зерно.
+            t0, t1 = window
+            step = (t1 - t0) / max(1, self.frames - first)
+
+            def slot(i):
+                time = t0 + (i * per_grain - first % per_grain) * step
+                return -grain_of(-time) - grain_of(t0)
+
+            marks = [(slot(i), z, wav) for i, z, wav in marks]
+            return exposed, marks
         return grains, marks

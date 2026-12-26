@@ -74,17 +74,25 @@ def memory(rt, m: dict, frame=None, law=None) -> None:
     rt.thing.prepare(m["view"])                                        # проекторы строятся вне замка: под ним только читаются
     rt.place.prepare(m["layout"])
     with rt._core:
+        bc = rt.substrate.belief_core
+        if m.get("current") is not None:
+            bc.retina(m["current"], rt._clock, rt._clock + rt._frame_dt)
         k_th = rt.thing.moment(m["view"], m["at"], m["saccade"], m["field"].shift_at)
         k_pl = rt.place.moment(m["layout"], rt.body.walked, m["surprise"])
         if frame is not None:
-            bc = rt.substrate.belief_core
+            import numpy as np
+            from vision.optics import eye_cams, gaze_frac, optics_of
+            optics = optics_of(law or {})
+            planes = optics["planes"]
+            rgb = np.asarray(frame)
+            if not planes.startswith("RGB"):
+                rgb = rgb[..., [planes.index(c) for c in "RGB"]]
             if k_th is not None and k_th in bc:
-                # Переводим направление взгляда `m["at"]` (рад) в нормированные координаты кадра [0, 1]
-                import math
-                fov = float(law["fov_deg"]) if law is not None and "fov_deg" in law else 90.0
-                hf = max(1e-3, math.tan(math.radians(fov) * 0.5))
-                cx = 0.5 + 0.5 * math.tan(float(m["at"][0])) / hf
-                cy = 0.5 - 0.5 * math.tan(float(m["at"][1])) / hf
-                rt.imagery.imprint(k_th, bc.Z[bc._row[k_th]], frame, cx_norm=cx, cy_norm=cy, full_frame=False)
+                # V1 берёт срез левого кадра тем же лучом, что и сетчатка.
+                left = eye_cams(optics["toe_deg"])[0]
+                ray = (m["at"][0] + .5 * m["sight"].verge, m["at"][1])
+                cx, cy = gaze_frac(ray, rgb.shape, optics["fov_deg"], left)
+                if 0 <= cx <= 1 and 0 <= cy <= 1:
+                    rt.imagery.imprint(k_th, bc.Z[bc._row[k_th]], rgb, cx_norm=cx, cy_norm=cy)
             if k_pl is not None and k_pl in bc:
-                rt.imagery.imprint(k_pl, bc.Z[bc._row[k_pl]], frame, full_frame=True)
+                rt.imagery.imprint(k_pl, bc.Z[bc._row[k_pl]], rgb, full_frame=True)

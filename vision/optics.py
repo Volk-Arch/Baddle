@@ -53,14 +53,11 @@ def _to_px(cam, f: float, w: int, h: int, tx, ty) -> tuple:
 
 
 def _channels(frame, planes: str) -> tuple:
-    """Кадр одного глаза прямо, вне записи: сырой свет едет одной передачей, раскладывает `_decompose` → (октавы
-    яркости, октавы цвета или None — у серого и у кадра мельче октавы)."""
+    """Вне записи. Октавы яркости, октавы цвета и наличие цвета у этого глаза."""
     torch, dev = torch_device()
     a = np.asarray(frame)
     grey, opp, some = _decompose(torch.from_numpy(np.require(a, requirements=["C", "W"])).to(dev), planes)
-    if (a.shape[0] // 2) * 2 < 8 or (a.shape[1] // 2) * 2 < 8 or not bool(some):
-        return grey, None
-    return grey, opp
+    return grey, opp, min(a.shape[:2]) >= 8 and bool(some)
 
 
 def _decompose(f, planes: str) -> tuple:
@@ -110,7 +107,8 @@ def _recorded(eyes, geo, planes: str = "RGB") -> "dict | None":
             out = {}
             out["left"], out["opp"], out["any"] = _decompose(rec["pins"]["left"].to(dev, non_blocking=True), planes)
             if "right" in rec["pins"]:
-                out["right"], out["ropp"], _any = _decompose(rec["pins"]["right"].to(dev, non_blocking=True), planes)
+                out["right"], out["ropp"], color = _decompose(rec["pins"]["right"].to(dev, non_blocking=True), planes)
+                out["any"] = out["any"] | color
             out["flat"] = {k: _flat(out[k]) for k in out if k != "any"}
             return out
         from house.device import capture
@@ -222,9 +220,9 @@ def frames(left, right=None, fov_deg: float = CAM[1], toe_deg: float = 0.0, plan
         some = bool(rec["any"])
         return Frames(rec["left"], rec["opp"] if some else None, rec["right"] if "right" in rec else None, geo,
                       ropp=rec["ropp"] if "ropp" in rec and some else None)
-    g, opp = _channels(eyes[0][1], planes)
-    rg, ro = (None, None) if right is None else _channels(eyes[1][1], planes)
-    return Frames(g, opp, rg, geo, ropp=None if opp is None else ro)      # цвет правого — лишь при цвете левого
+    g, opp, lc = _channels(eyes[0][1], planes)
+    rg, ro, rc = (None, None, False) if right is None else _channels(eyes[1][1], planes)
+    return Frames(g, opp if lc or rc else None, rg, geo, ropp=ro if lc or rc else None)
 
 
 def gaze_frac(rad, shape, fov_deg: float, cam):

@@ -234,7 +234,7 @@ def _drive_walk(still: dict) -> list:
         for i in range(1000, 2200):
             felt, _below = rt.vestibular.moment({"g_lat": float(rows[i, 0]), "g_lon": float(rows[i, 1]), "gravity": G_MS2})
             for key, _ph, _a in felt:
-                on[key] += 1
+                on[key.removesuffix(".-1")] += 1
             rt.feel(felt, 0.05)
             rt.live(0.05)
     finally:

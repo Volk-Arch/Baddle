@@ -13,7 +13,7 @@ from house.device import torch_device
 from house.laws import TWO_PI
 from memory import echo, timewaves
 from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, HALF_SATURATED, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
-                         TAU_S, THING, WORD, Core, grain_of)
+                         TAU_S, THING, WORD, Core, grain_of, grain_weights)
 from memory.crystal import Resonator, clock, lattice as _crystal_lattice
 
 #: состояние строки — вещественные · комплексные волны (n)
@@ -46,6 +46,7 @@ class BeliefCore(Core):
         self._k = 0
         self._src: list = []
         self._aff: list = []
+        self._light = []
         self._incident = []
         self._last: dict = {}
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
@@ -140,10 +141,26 @@ class BeliefCore(Core):
         self._sound(k, wave, t0, t1, replay, stream if area == WORD else None, onset)
         return k
 
-    def incident(self, wave, strength: float, stream=None) -> None:
-        """След R на следующее зерно. Амплитуда нужна для вычитания хвоста до перехода к фазе."""
+    def incident(self, wave, strength: float, stream=None, *, fresh=None) -> None:
+        """След R на следующее зерно. Ухо может передать и приток без предыдущего хвоста."""
         if strength > 0:
-            self._incident.append((wave, strength, stream))
+            self._incident.append((wave, strength, stream, fresh))
+
+    def retina(self, current, t0, t1):
+        """Магно на контакте глаза. Проектор переносит обе квадратуры
+        одной матрицей. Амплитуда остаётся у входа, как у кожи и уха.
+        У тока нет ключа вещи и записи в словаре сборок."""
+        a = float(np.linalg.norm(current))
+        if not a:
+            return
+        torch, dev = torch_device()
+        field = torch.as_tensor(current, dtype=self.H.dtype, device=dev).flatten()
+        # Нормируем всё поле один раз. Отдельная нормировка каждого
+        # узла до hop стёрла бы амплитуды интерференции соседних клеток.
+        z = self._cue(torch.as_tensor(self.prepare(field.numel()), device=dev) @ field)
+        for k, weight in grain_weights(t0, t1, 1):
+            if k >= self._k:
+                self._light.append((z, k, k+1, a * float(weight[0])))
 
     def feel(self, key: str, wave, t0: float, t1: float, a: float) -> None:
         r = self._r(key) if key in self else self._alloc(str(key), wave)
@@ -166,6 +183,7 @@ class BeliefCore(Core):
         self._src, self._aff, self._last = [], [], {}
         self._forecast = self._pending = self._absorbed = None
         self.release_motion()
+        self._light.clear()
         self._incident.clear()
         self._front = None
         self._echoes.clear()

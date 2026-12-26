@@ -53,11 +53,12 @@ def _scene_wave(trace, span):
 def observe(bc, on, body, free):
     """Два встречных тока за одно зерно фразы. Внешний вход и достроенное полем."""
     from memory.core import _AREAS, PLACE, THING, WORD
-    streams = {s for _, _, s in bc._incident if s is not None}
+    streams = {s for _, _, s, _ in bc._incident if s is not None}
     streams.update(s for r, _, _, z, _, s in on if z is not None and bc._key_at[r].startswith(_AREAS[WORD]))
     if not streams:
         return
-    senses = [a*z.sgn() for z, a, _ in bc._incident]
+    senses = [a*z.sgn() for z, a, _, _ in bc._incident]
+    senses.extend(a*z for z, k, _, a in bc._light if k == bc._k)
     senses.extend(bc.Z[r] * ((a-1)*bc.x_min) for r, a in body.items() if a > 1.)
     inside = []
     for r, _, _, z, dream, _ in on:
@@ -147,7 +148,7 @@ def play(bc, free, keep):
     m = bc._m
     wave = bc.H_play
     if bc._incident:
-        heard = sum(a * z.sgn() for z, a, _ in bc._incident)
+        heard = sum(a * z.sgn() for z, a, _, _ in bc._incident)
         wave = wave - bc._cancelled(wave, heard)
     score = (bc.Z[:m] @ wave.conj()).real / bc.n
     # У независимых единичных частей E/n оценивает оставшуюся длину.

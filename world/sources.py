@@ -60,6 +60,7 @@ class _RunBase:
         self.paired: "bool | None" = None          # None — глаз ещё не смотрел
         self.error: "str | None" = None
         self.error_tb: "str | None" = None         # ⊙окно: читает `lived_judge_probe`
+        self.rewind = None                         # архив внешнего наблюдателя (`RoomRun` подставляет свой `Rewind`)
 
     def is_alive(self) -> bool:
         """Прогон живёт, пока жив его поток."""

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 TAU_S = 1.5
 GRAIN_S = 0.03
+_GRAIN_EPS = 1e-6
 TAU_REC_S = 0.8
 _M_STEPS = int(round(GRAIN_S / (0.25 * 0.01)))
 LADDER = 5
@@ -37,7 +38,22 @@ WORD, THING, CHUNK, BODY, PLACE, MOTOR, OTHER = range(7)
 
 def grain_of(t: float) -> int:
     """Час мира `t` → зерно, в котором он лежит."""
-    return int(np.floor(float(t) / GRAIN_S + 1e-6))
+    return int(np.floor(float(t) / GRAIN_S + _GRAIN_EPS))
+
+
+def grain_weights(t0: float, t1: float, count: int):
+    """Доли каждого зерна, занятые равными отсчётами интервала [t0, t1).
+    Сумма долей неполного зерна меньше единицы. Остаток даст соседний пакет.
+    """
+    if count < 1 or not (np.isfinite(t0) and np.isfinite(t1) and t0 <= t1):
+        raise ValueError("Expected a finite ordered interval and a positive sample count")
+    if t0 == t1:
+        return
+    edges = np.linspace(t0, t1, count + 1) / GRAIN_S
+    nearest = np.rint(edges)
+    edges = np.where(np.abs(edges - nearest) < _GRAIN_EPS, nearest, edges)
+    for k in range(int(np.floor(edges[0])), int(np.ceil(edges[-1]))):
+        yield k, np.maximum(0., np.minimum(edges[1:], k + 1) - np.maximum(edges[:-1], k))
 
 
 class MotionReturn(NamedTuple):
@@ -1596,19 +1612,24 @@ class Core:
     def _turn(self, waves, strength):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
-        # В R уха ещё звучит старый фронт. Снимаем его до перехода к фазе.
+        # Ухо отдаёт приток за действительное время контакта. Только для
+        # источников с одним R восстанавливаем его на часах кристалла.
         raw = now = 0
         if self._incident:
-            raw = sum(z for z, _, _ in self._incident)
-            fresh = raw if prev is None else raw - _KEEP * prev[0]
-            now = fresh.sgn() * sum(a for _, a, _ in self._incident)
+            fresh = sum(j for _, _, _, j in self._incident if j is not None)
+            traces = [z for z, _, _, j in self._incident if j is None]
+            if traces:
+                raw = sum(traces)
+                fresh = fresh + (raw if prev is None else raw - _KEEP * prev[0])
+            sound_level = sum(a for _, a, _, _ in self._incident)
+            now = fresh.sgn() * sound_level
         # Сначала переносятся отдельные входы, затем складываются токи.
         # Фаза суммы потеряла бы величину движения единственного сустава.
         modes = []
         z = u = 0
         if self._incident:
             modes.append(self._lat.hop(now.sgn()))
-            z, u = now, modes[-1] * sum(a for _, a, _ in self._incident)
+            z, u = now, modes[-1] * sound_level
         for x, w in waves[len(self._incident):]:
             modes.append(self._lat.hop(x))
             z, u = z + w * x, u + w * modes[-1]
@@ -1624,8 +1645,9 @@ class Core:
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
         held = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
-        sound = [(z.sgn(), a) for z, a, _ in self._incident]
-        waves = sound + [(z, 1.0) for z in held.values()]
+        sound = [(z.sgn(), a) for z, a, _, _ in self._incident]
+        light = [(z, a) for z, k, _, a in self._light if k == self._k]
+        waves = sound + light + [(z, 1.0) for z in held.values()]
         # Если вещь удерживает узнанную идентичность и внешнее слово сейчас не звучит,
         # её волна-идентичность участвует в том же общем законе со-удержания MA.
         if not any(int(self.area[r]) == WORD for r in held):
@@ -1647,16 +1669,16 @@ class Core:
         prior = [self._read_hop(self._MA_tot, u) for u in sources]
         predictions = [a * self._residual(z, y) for (z, a), y in zip(waves, prior)]
         eye, ear, skin = self.medium.sites
-        views = [z for r, z in held.items() if self._key_at[r].startswith(_AREAS[THING])]
+        views = light + [(z, 1.) for r, z in held.items() if self._key_at[r].startswith(_AREAS[THING])]
         if views:
-            self.H[eye] = self.medium.project(sum(views))
+            self.H[eye] = self.medium.project(sum(a * z for z, a in views))
         if felt:
             self.H[skin] = self.medium.project(sum(a * z for z, a in felt))
         if self._incident:
             self.H[ear] = self.medium.project(sum(a * z for z, a in sound))
         # В порядке участвуют сами рецепторы. Имя, образ по памяти и сон
         # не становятся новым наблюдением и не учат моторные связи.
-        seen = sound + [(z, 1.) for z in views] + felt
+        seen = sound + views + felt
         if seen:
             self._turn(seen, sum(a for _, a in seen))
         else:
@@ -1705,7 +1727,7 @@ class Core:
         holds = torch.ones(self.Z.shape[0], dtype=torch.bool, device=dev)
         while self._k < k_to:
             m = self._m
-            world = {b for s in self._src + self._aff for b in (s[1], s[2])}
+            world = {b for s in self._src + self._aff + self._light for b in (s[1], s[2])}
             aging = (self._k // AGE_GRAINS + 1) * AGE_GRAINS
             k_next = min([b for b in world | {aging} if self._k < b < k_to], default=k_to)
             on = [s for s in self._src if s[1] <= self._k < s[2]]
@@ -1795,6 +1817,7 @@ class Core:
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]
             self._aff = [s for s in self._aff if s[2] > self._k]
+            self._light = [s for s in self._light if s[2] > self._k]
             if self._k % AGE_GRAINS == 0:
                 self._sweep()
                 self._age(AGE_GRAINS * GRAIN_S)

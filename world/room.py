@@ -6,7 +6,7 @@ import os
 
 import numpy as np
 
-from memory.core import GRAIN_S, grain_of
+from memory.core import GRAIN_S, grain_weights
 from world.rewind import Rewind
 from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
@@ -64,7 +64,8 @@ class RoomBody:
 
     def _sense(self, rows, tick):
         rt = self.rt
-        for row in rows:
+        signals = {}
+        for i, row in enumerate(rows):
             s = dict(zip(SENSES, map(float, row)))
             self.elapsed += tick
             old = self.prev or s
@@ -74,17 +75,23 @@ class RoomBody:
                        neck=s["pan"] * 1.4, neck_pitch=s["tilt"] * 1.32,
                        yaw_rate=s["spin"] * 1.6, g_lon=(s["speed"] - old["speed"]) / tick)
             rt.body.sense(law, tick)
+            # Planar lateral acceleration at the axle (m/s²). Only the measured
+            # speed and turn rate contribute. No inferred vertical impacts.
+            otoliths, _ = rt.vestibular.moment(dict(law, g_lat=s["speed"] * law["yaw_rate"]))
+            for key, ph, a in (*self.feel(s), *otoliths):
+                if key not in signals:
+                    signals[key] = ph, np.zeros(len(rows))
+                signals[key][1][i] = a
             self.prev = s
-        # Integrate the actual skin and joint samples over each grain of the exposure.
+        # The body clock sees every tick. Its receptors share one cortical exposure.
+        # Integrate each polarity *after* transduction, in units of one grain.
+        # bc.feel sums the two sides of a grain split across successive frames.
         bc = rt.substrate.belief_core
-        start = bc._k
-        grains = grain_of(rt._clock + DT) - start
-        count = min(len(rows), grains)
-        for i, group in enumerate(np.array_split(rows, count)):
-            lo = start + i * grains // count
-            hi = start + (i+1) * grains // count
-            for key, ph, a in self.feel(dict(zip(SENSES, group.mean(0)))):
-                bc.feel(key, ph, lo * GRAIN_S, hi * GRAIN_S, a)
+        for k, weights in grain_weights(rt._clock, rt._clock + DT, len(rows)):
+            for key, (ph, signal) in signals.items():
+                a = float(weights @ signal)
+                if a > 0.:
+                    bc.feel(key, ph, k * GRAIN_S, (k + 1) * GRAIN_S, a)
         return law
 
     def respond(self, obs: Observation, history: DriveHistory | None = None):

@@ -10,6 +10,25 @@ from types import SimpleNamespace
 import numpy as np
 
 
+def retinal_current(before, after):
+    """Ориентированная площадь между двумя отсчётами тех же клеток.
+
+    Квадратуры — вправо и вверх. Габор читает строки вниз, поэтому
+    проекция его оси на вертикаль меняет знак. В квадрат нормы клетка
+    входит со своей долей телесного угла общей апертуры.
+    """
+    from vision.eye import default_eye
+    eye = default_eye()
+    area = eye.area()[:, None]
+    aperture = (area * (before.seen | after.seen)).sum()
+    if not aperture:
+        return None
+    a, b = before.z, after.z
+    # Im(conj(a) b). Явный определитель даёт точный ноль при a == b.
+    turn = a.real * b.imag - a.imag * b.real
+    return (turn @ np.exp(-1j * eye.theta)) * (before.seen & after.seen) * np.sqrt(area / aperture)
+
+
 def head_view(sight, amp, col) -> SimpleNamespace:
     """КАРТА ГОЛОВЫ: клетки головы берут громкость мод `amp` (R, S, O) и цвет поля `col` (R, S) у покрывающей клетки
     взгляда — куда бы ни смотрел глаз, место одно; сцену узнают по грубой периферии (Larson & Loschky 2009).
@@ -36,6 +55,10 @@ class Vision:
         from vision.standing_field import InnerEye
         self._inner = InnerEye()         # стоячее поле
 
+    def interrupt(self):
+        """Через разрыв наблюдения нет пары ни для движения, ни для сведения."""
+        self._sight = None
+
     # ── что видит миг ──
     def see(self, frame, frame_right, gaze, eye, saccade: bool, own, law, rider) -> dict:
         """Один взгляд в `gaze` (рад, система головы), ШАГОМ ПОЛЯ: глаз читает кадр, поле шагает прочитанным, путь едет
@@ -55,7 +78,8 @@ class Vision:
         fr = frames(np.asarray(frame), None if frame_right is None else np.asarray(frame_right), **optics_of(law))
         src = source_of(fr)
         g = (float(gaze[0]), float(gaze[1]))
-        same = self._sight is not None and self._sight.source == src
+        same = (self._sight is not None and self._sight.source == src
+                and self._sight.paired == (fr.right is not None))
         saccade = bool(saccade) or not same                       # новая камера — новый вид, как скачок
         verge = self._sight.verge_for(g) if same else 0.0
         forward = (float(own["ahead"]), 0.0) if lives(law) else None
@@ -64,6 +88,7 @@ class Vision:
         surprise, cells = fld.step(fr.geo, default_eye().look_spec(fr, fine=parvo_eye()), g, verge, own["turn"], eye, saccade,
                                    forward, reader, rargs, self._sight.seen if same else None, own["step_s"])
         sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, source=src))
+        current = None if saccade else retinal_current(self._sight, sight)
         self._sight = sight
         # личность вещи — вид у взгляда в маске волны группировки, парво (вентральный путь) с плотного слоя поля: тот же закон
         #   и то же чтение, что у кандидатов шаблона
@@ -71,6 +96,7 @@ class Vision:
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())   # громкость мод ⊕ цвет
         # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
         return {"sight": sight,
+                "current": current,                # локальное биение до переноса и узнавания
                 "field": fld,                     # стоячее поле, как его оставил шаг: его чтения — взгляду, акту, пути
                 "surprise": surprise,             # неожиданность шага, доля энергии вида в мере магно (от `TORN` — разрыв)
                 "saccade": saccade,               # копия скачка глаза (и первый шаг источника)
