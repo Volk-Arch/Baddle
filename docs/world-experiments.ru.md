@@ -19,9 +19,7 @@
 
 ## Два продолжения из одной точки
 
-[Две ветви](../../Baddle_World/example/Pair.html) загружают один и тот же файл `at-1800.baddle` в обновлённом городе. Запуски независимы от исходной жизни. Карта и положение вычислены по журналу после завершения ветвей. В обоих вариантах продолжалось обучение, интернет был выключен.
-
-Ветвь А использует обычную пробу на каждом шаге. В ветви Б флаг `--wander` позволяет дольше сохранять моторную пробу при повторяющихся ощущениях. Через 24 шага без нового вида и касания постепенно растут длительность и разброс. Верхняя граница составляет 19 шагов на пробу, параметр шума до 1,73 до штатной модуляции. Реакция на удар, касание или новый вид прерывает команду. Органы продолжают получать вход на каждом шаге. В алгоритм не поступают координаты, район, назначение предмета или расстояние до цели.
+В архивном опыте 1.1 сравнивались обычные и продлённые случайные пробы. В 2.0 обе ветви используют непрерывный сигнал, отдельный режим `--wander` удалён. Стенд `sleep_transfer.py` позволяет сравнить четыре состояния при одинаковом первом наблюдении. Методика приведена в [плане Baddle 2.0](../planning/baddle-2.0.md).
 
 ## Медиатека
 
@@ -66,16 +64,16 @@
 Из папки Baddle в активном окружении Python. Используйте новые имена каталогов для каждого запуска. Версия кода в текущем каталоге уже отличается от замороженной на старте первого наблюдения.
 
 ```powershell
-python scripts/world_life.py data/trial-new --seconds 7200 --site home --web
-python scripts/life_evaluate.py data/trial-new initial
-python scripts/life_evaluate.py data/trial-new final
-python scripts/life_retention.py data/trial-new
+python scripts/world_life.py data/trial-new --steps 200 --seconds 300 --site home
 python scripts/life_report.py data/trial-new data/trial-new/Life.html
-python scripts/world_life.py data/control-new --steps 600 --resume data/trial-new/final.baddle
-python scripts/world_life.py data/probe-new --steps 600 --resume data/trial-new/final.baddle --wander
-python scripts/life_pair.py data/control-new data/probe-new data/Pair.html
+python scripts/skill_probe.py
+python scripts/skill_probe.py --checkpoint data/trial-new/final.baddle
+python scripts/drive_intervention.py
+python scripts/rewind_watch.py data/trial-new --camera 0 --frames 16
+python scripts/sleep_transfer.py data/trial-new/final.baddle --steps 64
+python scripts/world_life.py data/control-new --steps 600 --resume data/trial-new/final.baddle --continuous
 python scripts/rewind_bench.py --output data/service-new --camera-video
 python scripts/rewind_video.py capture.mp4 --start 15 --seconds 90 --fps 10
 ```
 
-Для оценки используйте только собственные доверенные архивы. Программа сверяет манифест и затем импортирует замороженные Python-файлы из архива. Новый прогон с другим первым касанием требует выбора соответствующей развилки. Фиксированный тест в этом выпуске проверяет переход от четвёртого к пятому кадру. Для большого опыта предусмотрите несколько гигабайт под изображения и сохранения. Координаты, голоса и доступные материалы могут измениться при обновлении окружения.
+Для оценки используйте только собственные доверенные архивы. Для большого опыта предусмотрите несколько гигабайт под изображения и сохранения. Скрипты `life_evaluate.py`, `life_retention.py` и `life_pair.py` предназначены для исторических записей 1.1. В старом тесте воспроизводились разовые команды на переходе от четвёртого к пятому кадру. В текущем опыте уставка может действовать много тактов, архивный тест к ней неприменим.

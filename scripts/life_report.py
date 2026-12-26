@@ -35,8 +35,17 @@ def rounded(values):
     return [round(a,3) for a in values]
 
 
+def prediction(rows):
+    """Compare squared residuals to predicting zero change on the same exposures."""
+    measured = [row[16] for row in rows if row[16] is not None]
+    baseline = math.fsum(observed**2 for observed, _, _ in measured)
+    error = math.fsum(residual**2 for _, _, residual in measured)
+    return dict(samples=len(measured), ratio=error/baseline if baseline else None)
+
+
 def summarize(out):
     run=read(out/"run.json")
+    reciprocal=run.get("control")=="reciprocal-mm"
     end=read(out/"end.json")
     status=end["summary"] if end else read(out/"status.json")
     limit=end["frames"] if end else status["frames"]
@@ -46,6 +55,7 @@ def summarize(out):
     episodes=[]
     activities=Counter()
     zones=Counter()
+    zone_seconds=Counter()
     regions=set()
     seen=set()
     distances=[]
@@ -118,17 +128,34 @@ def summarize(out):
                 held["peak"]=max(held["peak"],p[1]-held["origin"][1])
                 held["distance"]=math.dist(p,held["origin"])
                 held["travel"]=max(held["travel"],held["distance"])
+            # Keep the original positions for archive playback. Column 16 is
+            # either the legacy novelty count or this interval's unrounded norms.
+            if reciprocal:
+                sample=stats.get("prediction")
+                metric=None if sample is None else [sample[k] for k in ("observed","expected","error")]
+            else:
+                metric=stats["surprises"]
             row=[a["elapsed"],a["offset"],*a["sizes"],zone,*rounded([pose[0],pose[2],stats["yaw"],stats["hour"],
                  body["touch"],body["bump"],stats["route"]-inherited_route]),stats["touches"],stats["updates"],stats["hits"]-inherited_hits,
-                 stats["surprises"],a["assemblies"],a["imagery"],code,stats["nights"]-inherited_nights,
+                 metric,a["assemblies"],a["imagery"],code,stats["nights"]-inherited_nights,
                  *rounded([stats["motors"].get(k,0.) for k in PORTS])]
+            if reciprocal:
+                body_s=round(stats["body_s"],6)
+                zone_seconds[zone]+=body_s-(data[-1][29] if data else 0.)
+                row.extend([body_s,round(stats["exposure_s"],6),rounded(stats["intent"])])
             data.append(row)
     # Separate these simulator labels from the video-only assembly evidence.
-    for e in sorted(episodes,key=lambda e:e["last"]-e["start"],reverse=True)[:8]:
-        seconds=(e["last"]+1-e["start"])/10
+    def span(e):
+        if reciprocal:
+            return data[(e["release"] or e["last"])-1][29]-data[e["start"]-1][29]
+        return (e["last"]+1-e["start"])/10
+    for e in sorted(episodes,key=span,reverse=True)[:8]:
+        duration=f" ≈ {span(e):.1f} с" if reciprocal and span(e)>0 else ""
+        if not reciprocal:
+            duration=f" {span(e):.1f} с"
         highlights.append([e["start"],e["name"].capitalize(),
-                           f'Захват {seconds:.1f} с · смещение {e["distance"]*100:.0f} см',4])
-    if first_contact and first_contact==5 and (out/"evaluation-initial.json").exists():
+                           f'Захват{duration} · смещение {e["distance"]*100:.0f} см',4])
+    if not reciprocal and first_contact==5 and (out/"evaluation-initial.json").exists():
         highlights.append([4,"Развилка","Один и тот же момент перед касанием",2])
     highlights.append([limit,"Финиш" if end else "Сейчас","Последний кадр",3])
     highlights.sort()
@@ -148,9 +175,14 @@ def summarize(out):
         def change_at(col):
             return round(data[k-1][col]-(data[j-1][col] if j else 0),2)
         segment=data[j:k]
-        intervals.append(dict(start=j+1,end=k,seconds=change_at(0),touch=change_at(13),hits=change_at(15),
-                              updates=change_at(14),novel=change_at(16),travel=change_at(12),
-                              pressure=sum(v[10]>0 for v in segment),bump=sum(v[11]>.05 for v in segment)))
+        interval=dict(start=j+1,end=k,seconds=change_at(0),touch=change_at(13),hits=change_at(15),
+                      updates=change_at(14),travel=change_at(12),
+                      pressure=sum(v[10]>0 for v in segment),bump=sum(v[11]>.05 for v in segment))
+        if reciprocal:
+            interval.update(prediction=prediction(segment),body_s=change_at(29),exposure_s=change_at(30))
+        else:
+            interval["novel"]=change_at(16)
+        intervals.append(interval)
     facts=dict(frames=limit,seconds=data[-1][0],goal=status["goal"],source=run["source"],site=run["site"],
                stopped=bool(stopped and end and end["result"]["ok"] and stopped["frames"]==limit),
                web=run["web"],start=status["start"],complete=bool(end and not end.get("error") and
@@ -160,6 +192,9 @@ def summarize(out):
                parent=run.get("parent"),feed=run.get("feed",False),wander=run.get("wander",False),
                furthest=round(distance,3),route=round(sum(distances),3),max_step=round(max(distances,default=0),3),
                highlights=highlights,episodes=episodes,quarters=intervals,terminal=terminal,summary=stats)
+    if reciprocal:
+        facts.update(control=run["control"],prediction=prediction(data),body_s=data[-1][29],
+                     exposure_s=data[-1][30],zone_seconds=zone_seconds)
     return data,facts
 
 
@@ -225,7 +260,8 @@ def dump(obj):
 
 def report(out,dest,count):
     data,facts=summarize(out)
-    evaluation=compare(out)
+    # The legacy evaluation replays fixed velocity commands around frame 5.
+    evaluation=None if facts.get("control")=="reciprocal-mm" else compare(out)
     facts["evaluation"]=evaluation
     dest.parent.mkdir(parents=True,exist_ok=True)
     dest.with_suffix(".json").write_text(json.dumps(facts,ensure_ascii=False,indent=2),encoding="utf8")

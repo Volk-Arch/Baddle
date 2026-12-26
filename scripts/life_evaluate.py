@@ -96,6 +96,8 @@ def trial(rt,location,seed):
 
 
 def test(out,tag,skip_trials):
+    if read(out/"run.json").get("control") == "reciprocal-mm":
+        raise ValueError("Historical step trials cannot replay servo data. Use skill_probe.py --servo and life_report.py.")
     # Load frozen packages in this process only. Treat archives like executable code.
     digest=verify(out)
     godot=ROOT.parent/"Baddle_World"/".engine"/"Godot_v4.5.1-stable_win64.exe"

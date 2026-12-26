@@ -150,7 +150,7 @@ class Runtime(PersistenceMixin):
         from house.moment import eye_moment
         self._fed_at = self._clock
         self.law = law
-        self._frame_dt = float(dt)
+        self._frame_dt = float(law.get("exposure_s", dt))
         return eye_moment(self, frame, frame_right, law, dt)
 
     def feel(self, felt, dt: float) -> None:
@@ -459,12 +459,12 @@ class Runtime(PersistenceMixin):
         from speech.conversation import read_into_field
         return read_into_field(self, text, source=source, max_sentences=max_sentences)
 
-    def hear_stream(self, stream, pcm, source="radio", live_out=True, final=False):
+    def hear_stream(self, stream, pcm, source="radio", live_out=True, final=False, *, exposure=None):
         """Один голос. Рёбра живут непрерывно, память получает отметки уже прозвучавшего."""
         from math import ceil
         from hearing.cochlea import SR
         from memory import echo
-        from memory.core import GRAIN_S, WORD
+        from memory.core import GRAIN_S, WORD, grain_of
         from speech.conversation import _sentence_heard
 
         grains, marks = stream.listen(pcm, final)
@@ -474,7 +474,14 @@ class Runtime(PersistenceMixin):
                 raise ValueError("После смены дома нужен новый поток")
             start = max(self.talk.voice_end(source), self._clock)
             k = ceil(start / GRAIN_S - 1e-7)
-            end = (k + len(grains)) * GRAIN_S if grains else start
+            slots = len(grains)
+            if exposure is not None:
+                # Все отсчёты прошли через ухо. При редком чтении глазом
+                # токи одного зерна суммируются в нём, без очереди в будущее.
+                k = max(bc._k, grain_of(start))
+                slots = min(slots, max(1, grain_of(start + exposure) - k))
+            ratio = slots / len(grains) if grains else 1.
+            end = (k + slots) * GRAIN_S if grains else start
             laid = {"events": sum(z is not None for _, z, _ in marks), "grains": len(grains),
                     "episodes": [], "end": end}
 
@@ -487,16 +494,18 @@ class Runtime(PersistenceMixin):
                 key = bc._coherent(WORD, phase, 0)
                 r = bc._r(key)
                 bc.span[r] = len(wav) / SR
-                echo.onset(bc, source, r, start=bc._k - round(len(wav)/(SR*GRAIN_S)))
+                echo.onset(bc, source, r, start=bc._k - round(ratio*len(wav)/(SR*GRAIN_S)))
                 self.cortex.imprint(key, phase, wav=wav)
 
             for i, (wave, strength) in enumerate(grains):
-                self.at((k + i) * GRAIN_S, lambda z=wave, a=strength: bc.incident(z, a, stream=source))
+                if strength > 0:
+                    self.at((k + int(i * ratio)) * GRAIN_S,
+                            lambda z=wave, a=strength * ratio: bc.incident(z, a, stream=source))
             for i, wave, wav in marks:
                 if not grains and end <= self._clock:
                     store(wave, wav)
                 else:
-                    self.at((k + i) * GRAIN_S, lambda z=wave, x=wav: store(z, x))
+                    self.at((k + round(i * ratio)) * GRAIN_S, lambda z=wave, x=wav: store(z, x))
             if final:
                 for level in (2, 3):
                     if end <= self._clock:

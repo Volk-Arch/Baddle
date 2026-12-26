@@ -18,7 +18,7 @@ MEMORY_DIR = _REPO_ROOT / "data" / "v18"
 _DEFAULT_DATA_PATH = MEMORY_DIR / "baddle.baddle"
 # LLM settings (app settings, not lived state): file > ENV > default; an explicit `llm_config` skips the file
 _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
-BUNDLE_VERSION = "baddle-v18.0-wave10d"   # В v18 изменился акустический базис кодов уха и связей.
+BUNDLE_VERSION = "baddle-v19.0-wave10d"   # MM теперь тоже хранит все уровни переноса.
 
 
 _CRYSTAL_ARRAYS = ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MP",
@@ -278,7 +278,7 @@ class PersistenceMixin:
             with source.open("r", encoding="utf-8") as f:
                 data = json.load(f)
         version = data["version"] if "version" in data else None
-        if version != BUNDLE_VERSION:
+        if version not in (BUNDLE_VERSION, "baddle-v18.0-wave10d"):
             raise ValueError(f"Bundle version mismatch: file={version!r}, current={BUNDLE_VERSION!r}")
         substrate = Substrate.from_dict(data["soul"])
         substrate.belief_core.wake_at(self._clock)                 # среда просыпается в час дома; недозвучавшее не прожито

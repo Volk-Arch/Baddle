@@ -220,7 +220,8 @@ def main() -> None:
     body_v = RoomBody(rt_v)
     with Room("street") as world:
         for _ in range(5):
-            body_v.respond(world.step().senses)
+            frame = world.drive()
+            body_v.respond(frame.senses, frame.history)
     img_v1 = rt_v.imagine_wave()
     jpg_v1 = rt_v.imagine_jpeg()
     jpg_cr = rt_v.crystal_jpeg()

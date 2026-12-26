@@ -55,6 +55,7 @@ class Head:
     def __init__(self) -> None:
         self._when_prev = None           # часы прошлого кадра, с
         self._neck_prev = None           # шея прошлого шага, рад
+        self._tilt_prev = None
         self.back = None                 # голова смотрит назад; None — ещё не смотрела
 
     def feel(self, took, law, pace: float) -> dict:
@@ -74,6 +75,10 @@ class Head:
             # поле в системе головы: приор — поворот тела ⊕ шеи; путь тела шея не трогает
             turn = (turn[0] + (0.0 if self._neck_prev is None else neck - self._neck_prev), turn[1])
             self._neck_prev = neck
+        tilt = law.get("neck_pitch")
+        if tilt is not None and self._tilt_prev is not None:
+            turn = turn[0], turn[1] + tilt - self._tilt_prev
+        self._tilt_prev = tilt
         back = gear(law) < 0.0
         flip = self.back is not None and back != self.back
         self.back = back

@@ -18,6 +18,10 @@ from house.laws import out_of_ordinary
 #: Samuel & Kat 2003)
 IOR_TAU_S = 1.0
 
+# Два одинаковых полюса привода. В модели средняя задержка 2τ = 30 мс,
+# 95% переноса за 71 мс. Частота кадров и время накопления поля независимы.
+EYE_TAU_S = 0.015
+
 
 def _spot(eye) -> np.ndarray:
     """Пятно клетки карты по кольцам, рад: шириной своей клетки, не уже фовеи."""
@@ -87,34 +91,57 @@ class Gaze:
     def __init__(self):
         self.held = None                 # держимая цель, рад, система головы (за орбитой — дальше глаза); None — не держит
         self.eye = None                  # рад, система головы; None — ещё не смотрел
-        self.jump = 0.0                  # прыжок глаза на следующий миг, рад (дальше фовеи — саккада)
+        self.velocity = np.zeros(2)      # собственная скорость глаза без встречного поворота головы, рад/с
+        self.jump = 0.0                  # пройденный за миг угол без VOR, рад
         self.taken = 0.0                 # сколько вида под фовеей холст уже впитал
         self.u = None                    # мембрана поля карты (кольца × спицы), в обычном побуждении; None — в покое
         self.ior = None                  # слой торможения возврата на мелких клетках (кольца × спицы); None — пуст
         self._ior_at = None              # взгляд, на котором слой лежит, рад, система головы
         self._map = None                 # ядро поля карты ⊕ крупная клетка над каждой мелкой — раз на глаз
 
-    def now(self, turn, flip: bool) -> tuple:
-        """Куда глаз смотрит в этот миг → (взгляд, рад, система головы; поворот глаза за миг; саккада ли). Держимая цель —
-        навстречу голове (VOR: `turn` — её поворот за шаг, рад); держать нечего — глаз стоит (сначала — в покое
-        `EYE_REST_DEG`); голова обернулась или вернулась (`flip`) — взгляд заново, поле карты в покое. Глаз — зажатый носитель
-        цели в орбите (`EYE_ORBIT_DEG`: тела, не кадра): за орбитой глаз ждёт у упора, цель доносит голова — медленная часть
-        сдвига взгляда головой (Guitton & Volle 1987; Freedman & Sparks 1997), и VOR возвращает глаз внутрь. Саккада — прыжок
-        глаза за фовею: вид сменился (копия команды — тем, кто учится видом)."""
+    def now(self, turn, flip: bool, dt: float | None = None) -> tuple:
+        """Взгляд в голове, поворот за миг и саккада. Цель может лежать за орбитой.
+        При заданном шаге глаз движется к ней с критическим затуханием.
+        Вызов без времени возвращает положение равновесия."""
         from vision.eye import EYE_ORBIT_DEG, EYE_REST_DEG, default_eye
+        if dt is not None and (not np.isfinite(dt) or dt < 0):
+            raise ValueError("Invalid gaze interval")
         orb = float(np.radians(EYE_ORBIT_DEG))
-        rest = (0.0, -float(np.radians(EYE_REST_DEG)))
+        prev = self.eye
         if flip:
             self.held, self.u, self.taken = None, None, 0.0
+            self.ior = self._ior_at = None
+            self.velocity.fill(0.)
+        start = np.array([0., -np.radians(EYE_REST_DEG)]) if prev is None or flip else np.asarray(prev)
+        target = None
         if self.held is not None:
-            self.held = (self.held[0] - float(turn[0]), self.held[1] - float(turn[1]))     # глаз навстречу голове
-        g = self.held if self.held is not None else rest if flip or self.eye is None else self.eye
-        jump, self.jump = float(self.jump), 0.0
-        c = (float(np.clip(g[0], -orb, orb)), float(np.clip(g[1], -orb, orb)))   # глаз — у цели или у упора
-        prev = self.eye
-        eye = (0.0, 0.0) if prev is None else (c[0] - prev[0], c[1] - prev[1])
-        saccade = prev is None or jump > float(default_eye().thf) or bool(flip)
-        self.eye = c
+            # VOR переносит фиксацию вместе с доступной частью цели. Пока цель
+            # за упором, остаток угла по-прежнему доступен шее через held.
+            before = np.clip(self.held, -orb, orb)
+            self.held = (self.held[0] - float(turn[0]), self.held[1] - float(turn[1]))
+            target = np.clip(self.held, -orb, orb)
+            start = np.clip(start + (target - before), -orb, orb)
+        if dt is None:
+            position = start if target is None else target
+            self.velocity.fill(0.)
+        elif target is None:
+            # После отпускания цели остаются инерция и вязкое трение.
+            position = start - self.velocity * (EYE_TAU_S / 2) * np.expm1(-2 * dt / EYE_TAU_S)
+            self.velocity *= np.exp(-2 * dt / EYE_TAU_S)
+        else:
+            # Точное решение τ²x″ + 2τx′ + x = target за время между кадрами.
+            r = dt / EYE_TAU_S
+            decay = np.exp(-r)
+            speed = self.velocity
+            offset = target - start
+            position = start + (-np.expm1(-r) - r * decay) * offset + dt * decay * speed
+            self.velocity = decay * (speed + r * (offset / EYE_TAU_S - speed))
+        self.velocity[(np.abs(position) >= orb) & (position * self.velocity > 0)] = 0.
+        position = np.clip(position, -orb, orb)
+        self.jump = float(np.linalg.norm(position - start))
+        self.eye = tuple(map(float, position))
+        eye = (0., 0.) if prev is None else (self.eye[0] - prev[0], self.eye[1] - prev[1])
+        saccade = prev is None or self.jump > float(default_eye().thf) or bool(flip)
         return self.eye, eye, saccade
 
     def _geometry(self) -> tuple:
@@ -174,10 +201,10 @@ class Gaze:
         МЫСЛЬ ЗОВЁТ ШАБЛОНОМ: клеткам, что могут разрядиться, `template(коды вида у них с поля)` даёт усиление 0…1 (внимание к
         признаку — Treue & Martinez-Trujillo 1999; Desimone & Duncan 1995); мысль вещи не держит (`template` None) — поле не
         смещено, виды кандидатов не читаются. САККАДА — когда клетка накопления (вне зоны)
-        перешла порог; глаз прыгает в популяционный вектор её бугра (Lee, Rohrer & Sparks 1988), разряд тратит поле."""
+        перешла порог; популяционный вектор её бугра задаёт цель глаза (Lee, Rohrer & Sparks 1988), разряд тратит поле."""
         from body.self_motion import EYE_RANGE, HEAD_REACH
         from house.laws import MOMENT_S
-        from vision.eye import EYE_ORBIT_DEG, VIEW_PARTS, cell_dirs, cell_of, default_eye, view_at
+        from vision.eye import VIEW_PARTS, cell_dirs, cell_of, default_eye, view_at
         fld, sight = m["field"], m["sight"]
         eye = default_eye()
         g0 = (float(sight.gaze[0]), float(sight.gaze[1]))                    # где глаз
@@ -241,7 +268,4 @@ class Gaze:
             self.u = u
             return
         target = (float((build * cx).sum() / build.sum()), float((build * cy).sum() / build.sum()))
-        # прыжок — глаза, от того, где глаз, до того, куда он встанет (за орбитой — до упора; цель доносит голова)
-        orb = float(np.radians(EYE_ORBIT_DEG))
-        self.jump = float(np.hypot(float(np.clip(target[0], -orb, orb)) - g0[0], float(np.clip(target[1], -orb, orb)) - g0[1]))
         self.held, self.taken, self.u = target, 0.0, None                   # разряд тратит поле

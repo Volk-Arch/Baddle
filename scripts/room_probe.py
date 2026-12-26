@@ -18,12 +18,12 @@ from world.room_link import PORTS, Room
 
 
 def replay(prefix, motor, output, name):
-    """Replay actions only up to the instant before the first reinforcement."""
+    """Ablation at the first MM write. Clamp the same physical prefix and vary the readout."""
     with Room() as branch:
         prior = None
         for step in prefix:
-            prior = branch.step(**step).senses
-        response = branch.step(**dict(zip(PORTS, motor)))
+            prior = branch.drive(step or None).senses
+        response = branch.drive(dict(zip(PORTS, motor)))
         if output is not None:
             (output / f"{name}.jpg").write_bytes(response.views[1])
         return prior, response.senses.body["touch"]
@@ -50,11 +50,11 @@ def probe(steps: int, output: Path | None):
     with Room() as room:
         for n in range(steps):
             applied = commands
-            sample = room.step(**commands)
+            sample = room.drive(commands or None)
             count = learner.updates
             previous = bc.H.clone()
             before = read(bc, previous)
-            commands, stereo = learner.respond(sample.senses)
+            commands, stereo = learner.respond(sample.senses, sample.history)
             archive.push(sample.seq, sample.views, telemetry(sample, applied, learner))
             paired += int(stereo)
             if learner.updates > count:
@@ -89,7 +89,7 @@ def probe(steps: int, output: Path | None):
             raise RuntimeError(loaded["error"])
         restored = read(rt.substrate.belief_core, cue)
     np.testing.assert_allclose(final, restored, atol=0.002)
-    result = dict(stereo=paired, touches=learner.touches, updates=learner.updates, surprises=learner.surprises,
+    result = dict(stereo=paired, touches=learner.touches, updates=learner.updates, prediction=learner.comparison,
                   distance=sample.state["route"], zone=sample.state["zone"],
                   rewind=archive.limits(), initial_norm=float(np.linalg.norm(reference)),
                   after_norm=float(np.linalg.norm(final)), max_reload_error=float(np.max(np.abs(restored - final))),

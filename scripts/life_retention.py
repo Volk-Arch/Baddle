@@ -10,6 +10,8 @@ from life_evaluate import ROOT, verify, fixed_history, read
 
 
 def measure(out):
+    if read(out/"run.json").get("control") == "reciprocal-mm":
+        raise ValueError("This probe replays legacy step commands. Use skill_probe.py --servo for held setpoints.")
     digest=verify(out)
     baseline=read(out/"evaluation-initial.json")
     if not baseline["source"]==digest:

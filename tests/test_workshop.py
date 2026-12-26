@@ -33,22 +33,24 @@ def sticker(code=3):
 
 
 class WorkshopTests(TestCase):
-    def test_repetition_extends_trials_and_feedback_interrupts_them(self):
-        from world.room import Exploration
-        mode=Exploration()
-        rt=Mock()
-        rt.motor_step.return_value={"port":0.25}
-        for _ in range(110):
-            mode.sample(rt,["port"],fresh=False,onset=False,impact=False)
-        self.assertLess(mode.decisions,70)
-        self.assertGreater(rt.motor_step.call_args.kwargs["explore"],1.0)
-        before=mode.decisions
-        mode.sample(rt,["port"],fresh=False,onset=False,impact=True)
-        self.assertEqual(mode.decisions,before+1)
-        mode.sample(rt,["port"],fresh=False,onset=True,impact=False)
-        self.assertEqual(mode.decisions,before+2)
-        self.assertEqual(rt.motor_step.call_args.kwargs["explore"],.48)
-        self.assertEqual((mode.remaining,mode.quiet),(0,0))
+    def test_repeated_pressure_cannot_create_a_motor_trace_without_motion(self):
+        from house.runtime import Runtime
+        from world.room import RoomBody
+        from world.room_link import PORTS, DriveHistory, Observation, SHAPE
+        rt = Runtime(auto_load=False)
+        body = RoomBody(rt)
+        skin = np.zeros((6, len(SENSES)))
+        skin[:, -2] = .9
+        skin[0, -2] = 0.
+        h = DriveHistory(np.zeros((6, len(PORTS))), skin, 6)
+        image = np.zeros(SHAPE, np.uint8)
+        obs = Observation(image, image, dict(zip(SENSES, skin[-1])), np.zeros(2205))
+        with patch.object(rt, "see", return_value={"paired": True}):
+            for _ in range(4):
+                body.respond(obs, h)
+                skin[0, -2] = .9
+        self.assertEqual((body.touches, body.updates), (1, 0))
+        self.assertIsNone(rt.substrate.belief_core.MM)
 
     def test_one_camera_archive_contains_no_robot_or_duplicate_jpeg(self):
         from scripts.rewind_video import sheet

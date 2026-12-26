@@ -32,22 +32,22 @@
   <div class="tabs"><div class="kicker">ПУТЬ</div><b id="length"></b></div>
   <div class="mapWrap"><canvas id="map" width="628" height="420"></canvas><small id="place"></small></div>
   <div class="dash"><div>Симуляция<b id="sim"></b></div><div>В городе<b id="hour"></b></div><div>Кадр<b id="number"></b></div></div>
-  <div class="hands"><div id="motors"></div><div id="held"></div></div>
+  <div class="hands"><div id="signals"></div><div id="motors"></div><div id="held"></div><small id="prediction"></small></div>
  </section>
 </div>
 <div class="title"><h2>Эпизоды</h2><div class="sub">Нажмите на событие для повтора</div></div>
 <div id="moments"></div>
 <p id="note"></p>
 <div class="score" id="totals"></div>
-<div class="title"><h2>Что изменилось в памяти</h2></div>
+<div class="title"><h2 id="evidenceTitle">Что изменилось в памяти</h2></div>
 <div id="evidence"></div>
 <div class="title"><h2>Четыре отрезка опыта</h2></div>
 <div class="sub">Равные части по числу кадров. Нажатие на строку переносит в начало отрезка.</div>
-<div class="scroll"><table><thead><tr><th>Начало</th><th>Путь, м</th><th>Касания</th><th>Удары</th><th>Новые виды</th><th>Подкрепления</th></tr></thead><tbody id="quarters"></tbody></table></div>
+<div class="scroll"><table><thead><tr id="quarterHead"><th>Начало</th><th>Путь, м</th><th>Касания</th><th>Удары</th><th id="metric"></th><th id="updates"></th></tr></thead><tbody id="quarters"></tbody></table></div>
 <details>
  <summary>Как устроен эксперимент и где полная запись</summary>
  <p id="method"></p>
- <p>События и карта получены из журнала симулятора. Сверху доступны две внешние камеры REWIND и левый глаз. В субстрат поступали стереопара, звук и показания тела. Алгоритм поощрял начало касания и зрительную новизну, снижал подкрепление при ударе. Цели, маршруты и названия предметов ему не передавались.</p>
+ <p>События и карта получены из журнала симулятора. Сверху доступны две внешние камеры REWIND и левый глаз. В субстрат поступали стереопара, звук и показания тела. <span id="mechanism"></span> Цели, маршруты и названия предметов ему не передавались.</p>
  <p>Путь показывает накопленный пробег, включая повторные движения. Цветные метки на шкале обозначают показания датчиков и физический захват. Статистика не измеряет осознанность и понимание речи. Изображения представлены без звука.</p>
  <p id="fileInfo"></p>
  <input type="file" id="load" accept=".bin"><p id="fileMsg" role="status"></p>

@@ -21,7 +21,6 @@ if __name__ == "__main__":
     parser.add_argument("--room", action="store_true", help="Start at the table in a new scene.")
     parser.add_argument("--online", action="store_true", help="Enable public HTTPS at the library keyboards.")
     parser.add_argument("--feed", action="store_true", help="With --online, begin a public information programme at the terminal.")
-    parser.add_argument("--wander", action="store_true", help="Allow longer motor trials during sensory repetition.")
     parser.add_argument("--world", nargs="?", const="continue", choices=("continue", *SITES),
                         help="Start Baddle World. Resume saved physics by default.")
     parser.add_argument(
@@ -36,8 +35,6 @@ if __name__ == "__main__":
         if os.environ.get("BADDLE_WORLD_WEB")!="1":
             parser.error("--feed requires --online")
         os.environ["BADDLE_WORLD_FEED"]="1"
-    if args.wander:
-        os.environ["BADDLE_WANDER"] = "1"
 
     # Create the runtime (it auto-loads the previous session's bundle) and start the wall clock before Flask serves.
     rt = get_runtime()

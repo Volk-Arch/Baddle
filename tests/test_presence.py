@@ -7,18 +7,47 @@ from memory.field import BeliefCore, GRAIN_S, THING, WORD
 
 
 class BodyTests(TestCase):
-    def test_equal_coverage_different_views_habituate_separately(self):
-        from types import SimpleNamespace
-        from world.room import RoomBody
-        from world.room_link import SHAPE
+    def test_feedback_leaves_orthogonal_attention_context_unchanged(self):
+        bc = BeliefCore(n_units=512, k_bonds=16)
+        x, y, z = np.random.default_rng(16).uniform(0, 2*np.pi, (3, bc.n))
+        bc.input(WORD, x, 0, .3, key="слово:x")
+        bc.input(WORD, y, .3, .6, key="слово:y")
+        bc.input(WORD, z, .6, .9, key="слово:z")
+        bc.live_to(.9)
+        # Give both axes a non-zero, different response to the same cue.
+        bc._bond_write_both(bc.ME[0], bc._ME_tot, bc._z(x), bc._z(y))
+        bc._bond_write_both(bc.MA[0], bc._MA_tot, bc._z(x), bc._z(z))
+        bc.attend("слово:x", area=WORD, mode="auto")
+        q = bc._att_last["q"]
+        other = bc._residual(bc._cue(q), bc._z(y))
+        bc._att_gate[:] = other
+        original = bc._att_gate.clone()
+        for _ in range(20):
+            bc.attend("слово:x", area=WORD, mode="auto")
+            bc.attend_feedback(target_key="слово:y")
+        difference = bc._att_gate - original
+        self.assertGreater(float(difference.norm()), 0.)
+        self.assertLess(float((difference.conj() @ other).real.abs().max()) / bc.n, 1e-5)
 
-        images = np.zeros((2, *SHAPE), np.uint8)
-        images[0, :, :96] = 128
-        images[1, :, -96:] = 128
-        self.assertEqual(images[0].sum(), images[1].sum())
-        state = SimpleNamespace(recent=[], steps=10)
-        for i, fresh in [(0, True), (1, True), (0, False), (1, False)]:
-            self.assertEqual(RoomBody.novel(state, SimpleNamespace(left=images[i])), fresh)
+    def test_missing_view_guides_attention_until_its_return(self):
+        # Совместный опыт через зрение и один безымянный рецептор.
+        bc = BeliefCore(n_units=512, k_bonds=16)
+        a, b, c = np.random.default_rng(13).uniform(0, 2*np.pi, (3, bc.n))
+        bc.input(THING, a, 0, .6, key="вещь:a")
+        bc.feel("тело:c", c, 0, .6, np.sqrt(bc.n))
+        bc.live_to(.6)
+        bc.wake_at(0)
+        bc.feel("тело:c", c, 0, .3, np.sqrt(bc.n))
+        bc.live_to(.3)
+        bc.live_to(.6)
+        cues = np.stack((a, b))
+        expected = bc.orient(cues)
+        self.assertGreater(expected[0], expected[1])
+        bc.input(THING, a, .6, .9, key="вещь:a")
+        bc.live_to(.9)
+        self.assertGreater(float(bc._absorbed.norm()), 0)
+        self.assertLess(float((bc._pending - bc._absorbed).norm()), float(bc._pending.norm()))
+        self.assertIsNone(bc.MM)
 
     def test_credit_is_computed_before_combining_edges(self):
         from house.laws import Meaning, FATIGUE_KEEP

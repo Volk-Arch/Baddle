@@ -57,7 +57,8 @@ def _cue(v) -> float:
 def _tire(acc: float, presence: float, moments: float) -> float:
     """Одна усталость акта — закон узлов мысли (`FATIGUE_KEEP` за миг): присутствие 0…1 копится мигами, без него накопленное
     отдыхает. → накопленное, мигов."""
-    return acc * FATIGUE_KEEP ** moments + presence * moments
+    keep = FATIGUE_KEEP ** moments
+    return acc * keep + presence * ((1 - keep) / (1 - FATIGUE_KEEP))
 
 
 def _tiredness(acc: float) -> float:

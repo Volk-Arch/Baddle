@@ -1,8 +1,7 @@
 """Волновое ЯДРО среды мысли (`WaveCore`) — 10D золотой квазикристалл Z[τ]¹⁰ БЕЗ матриц синапсов M×M.
 
-Вся долговременная память («раньше» `ME`, со-удержание `MA`, со-возбуждение и контекст места `MK`) живёт в
-**локальных комплексных связях 10D кристалла** формы `(LADDER, n, k)` — фиксированный объём VRAM (~35 МБ при
-`n = 16 384, k = 64`), O(1) от числа слов/вещей/эпизодов, 0 плотных матриц `M × M`!
+Порядок `ME`, совместность `MA`, контекст `MK` и моторный отклик `MM` живут в локальных комплексных
+связях 10D кристалла формы `(LADDER, n, k)`. Размер каждого слоя фиксирован при заданной геометрии.
 
     Запись A → B в кристалл:     M[0, q, s] += conj(hop(A)[nbr[q, s]]) · B[q]
     Чтение волны по подсказке A: y[q] = (1/k) Σ_s M[0, q, s] · hop(A)[nbr[q, s]]
@@ -101,7 +100,7 @@ class Core:
         # До выделения фазы hop линеен. На пути назад нужен и сопряжённый сбор.
         forward = lat.front(wave) + self._read_hop(bonds, lat.gather(wave))
         back = self._bond_read_back(bonds, wave)
-        reverse = lat.front(wave, adjoint=True) + self._scatter_bonds(lat.w_hop * back[:, None])
+        reverse = lat.front(wave, adjoint=True) + self._gather_back(back)
         return (forward - reverse) * .5
 
     def _bond_read(self, M_layer, src_wave):
@@ -120,6 +119,9 @@ class Core:
     def _scatter_bonds(self, currents):
         out = currents.new_zeros(self.n)
         return out.scatter_add_(0, self._lat.nbr.reshape(-1), currents.reshape(-1))
+
+    def _gather_back(self, u):
+        return self._scatter_bonds(self._lat.w_hop * u[:, None])
 
     @staticmethod
     def _gain(signal, reply):
@@ -369,31 +371,28 @@ class Core:
                     "updates": self._att_updates}
 
         rpe = float(r_eff - self._att_r_base)
-        self._att_r_base = 0.85 * self._att_r_base + 0.15 * r_eff
-        self._meta_plasticity = float(np.clip(0.80 * self._meta_plasticity + 0.20 * (1.0 + min(1.5, abs(rpe))), 0.5, 2.5))
-        eff_lr = float(lr) * self._meta_plasticity
-        q_u = q * (float(np.sqrt(self.n)) / torch.linalg.vector_norm(q).clamp_min(1e-9))
-
+        # Каждая дискретная проба стенда даёт одну экспозицию. Фон и
+        # подвижность — краткие состояния, форма сохранённой волны от них не тает.
+        step = -np.expm1(-MOMENT_S / TAU_S)
+        self._att_r_base += step * rpe
+        self._meta_plasticity += step * (1. + min(1.5, abs(rpe)) - self._meta_plasticity)
+        active = np.array([last["ax_en"].get(ax, 0.) > 1e-6 for ax in axes])
         if float(axis_credit.max()) > 1e-5:
-            active_mask = np.asarray([1.0 if float(last["ax_en"].get(ax, 0.0)) > 1e-6 else 0.0 for ax in axes], dtype=np.float32)
-            delta = ((axis_credit / max(float(axis_credit.sum()), 1e-6)) - w_ax) * active_mask
-            self._att_theta = np.clip(0.96 * self._att_theta + eff_lr * delta, -2.5, 2.5).astype(np.float32)
-            for i in range(len(axes)):
-                d_i = float(delta[i])
-                if abs(d_i) > 1e-4:
-                    self._att_gate[i] = 0.992 * self._att_gate[i] + (float(gate_lr) * self._meta_plasticity * d_i) * q_u
+            delta = axis_credit / axis_credit.sum() - w_ax
         else:
-            active_mask = np.asarray([1.0 if float(last["ax_en"].get(ax, 0.0)) > 1e-6 else 0.0 for ax in axes], dtype=np.float32)
-            n_act = max(1.0, float(active_mask.sum()))
-            mean_act = float((w_ax * active_mask).sum()) / n_act
-            centered = (w_ax - mean_act) * active_mask
-            self._att_theta = np.clip(self._att_theta + eff_lr * rpe * centered, -4.0, 4.0).astype(np.float32)
-            for i in range(len(axes)):
-                self._att_gate[i] = 0.995 * self._att_gate[i] + (float(gate_lr) * rpe * float(centered[i])) * q_u
+            delta = rpe * (w_ax - (w_ax * active).sum() / max(1, active.sum()))
+        delta = delta * active * self._meta_plasticity
+        self._att_theta = np.clip(self._att_theta + lr * delta, -4., 4.).astype(np.float32)
 
-        # Затухание `_att_sharp` к нейтральной 3.0 (homeostatic pull 0.96) + шаг от RPE,
-        # чтобы температура сходилась к устойчивому плато, а не дрейфовала к верхнему клипу 5.0
-        self._att_sharp = float(np.clip(3.0 + 0.96 * (self._att_sharp - 3.0) + 0.08 * rpe, 1.5, 5.0))
+        # Локальная поправка в направлении запроса. Ортогональные проекции
+        # сохранены, а совпавшая составляющая насыщается по мере записи.
+        gate = self._att_gate
+        u = self._cue(q)
+        along = (gate.conj() @ u).real / self.n
+        impulse = torch.as_tensor(delta * gate_lr, device=q.device, dtype=along.dtype)
+        change = (impulse - impulse.abs() * along) / (1. + impulse.abs())
+        gate.add_(change[:, None] * u)
+        self._att_sharp = float(np.clip(self._att_sharp + step * rpe, 1.5, 5.))
         self._att_updates += 1
         cur_w = self._attend_axis_weights(q, last["ax_en"])
         return {
@@ -603,8 +602,7 @@ class Core:
     # ── Универсальная адаптивная моторика прямо в 10D кристалле `MM` (любое число конечностей/суставов!) ──
     # Каждый моторный канал `<name>` имеет в кристалле пару ортогональных полярных фаз `мотор:<name>+` / `мотор:<name>-`
     # (агонист / антагонист — сгибатель / разгибатель). Никакого жёсткого списка конечностей: мир может подключать,
-    # добавлять или отключать любое число каналов, а 3-факторная пластичность (дофамин / боль — Izhikevich 2007)
-    # прямо на связях 10D кристалла `MM (n, k)` сама выучивает и переучивает движения!
+    # добавлять или отключать любое число каналов. MM живёт на той же лестнице, что ME, MA и MK.
 
     def _motor_port(self, channel: str):
         """Детерминированная пара полярных 10D фаз (агонист, антагонист) для произвольного моторного канала."""
@@ -618,67 +616,109 @@ class Core:
                 self._rp_cache[k] = torch.exp(1j * TWO_PI * torch.rand(self.n, generator=gen, device=dev)).to(torch.complex64)
         return self._rp_cache[key_p], self._rp_cache[key_m]
 
+    def _poles(self, channels):
+        torch, _ = torch_device()
+        return torch.stack([p - m for p, m in (self._motor_port(str(ch)) for ch in channels)])
+
     def motor_read(self, channels, cue=None):
         """Тяга MM от поля без пробы, подкрепления и записи следа действия."""
-        if self.MM is None:
+        if self.MM is None or not channels:
             return {str(ch): 0. for ch in channels}
-        y = self._bond_read(self.MM, self._cue(self.H if cue is None else cue))
+        y = self._bond_read(self._MM_tot, self._cue(self.H if cue is None else cue))
         scale = 2.5 / (self.n * max(1., float(y.norm()) * self.x_min))
-        pulls = {}
-        for channel in channels:
-            pos, neg = self._motor_port(str(channel))
-            pulls[str(channel)] = float(np.tanh(float(((pos - neg).conj() @ y).real) * scale))
-        return pulls
+        pulls = ((self._poles(channels).conj() @ y).real * scale).tanh()
+        return dict(zip(map(str, channels), pulls.tolist()))
 
-    def motor_step(self, channels: list[str], cue=None, reward: float = 0.0, explore: float = 0.25) -> dict[str, float]:
-        """Один шаг замкнутой 10D моторной петли (`Сенсорная волна H(t) → Действие → Боль/Награда → Пластичность MM`):
-          1. Если пришёл сигнал 3-факторного подкрепления `reward ∈ [-1, 1]` (успех > 0, боль/ошибка < 0),
-             накопленный след пригодности `_EM` впекается в связи кристалла `MM` (усиливает полезное, гасит вредное!).
-          2. Проецируем текущую сенсорную волну `H(t)` (или `cue`) через `MM` на все каналы `channels`:
-             тяга канала = tanh((Re⟨Z+, y⟩ − Re⟨Z−, y⟩) / n) + адаптивная проба (лепет).
-          3. Обновляем след пригодности `_EM`: `EM ← γ·EM + hop(src)* ⊗ dst_action`, чтобы следующий отклик мира
-             обучил именно те каналы, которые действовали сейчас! → {channel: тяга ∈ [-1, 1]}."""
-        torch, dev = torch_device()
-        # 1) 3-факторная пластичность на связях 10D кристалла (RPE = reward - baseline — дофамин Шульца 1997!)
-        r_sig = float(np.clip(reward, -1.0, 1.0))
-        if abs(r_sig) > 1e-6:
-            # Ошибка предсказания награды (RPE): если результат ЛУЧШЕ ожидания — усиливаем пробу, ХУЖЕ — разворачиваем!
-            rpe = r_sig - self._motor_r_base
-            self._motor_r_base = 0.85 * self._motor_r_base + 0.15 * r_sig
-            if self.MM is not None:
-                self.MM.mul_(0.99)
-            if self._EM is not None:
-                trial = self._EM.mul_(0.85 * rpe)
-                self.MM = trial if self.MM is None else self.MM.add_(trial)
-                self._EM = None
-            self._motor_last_err = float(np.clip(self._motor_last_err * 0.80 + 0.20 * max(0.0, 1.0 - r_sig), 0.12, 1.0))
-            return {str(ch): 0.0 for ch in channels}
+    def sensory_front(self):
+        """Последний измеренный фронт в координатах связей. Тишина тоже наблюдаема."""
+        if self._front is None:
+            return self.H.new_zeros(self.n)
+        return self._front[2]
 
-        # 2) Выбираем ведущую волну состояния (явный сенсорный `cue` или живая 10D волна `H(t)`)
-        src = self._cue(cue) if cue is not None else self.H
-        src_nrm = float(torch.linalg.vector_norm(src))
-        if src_nrm <= 1e-6:
-            return {str(ch): 0.0 for ch in channels}
-        src_u = src * (float(np.sqrt(self.n)) / src_nrm)
+    def motor_stroke(self, drive, tick):
+        """Интеграл копии за окно относительно его центра. Перестановка
+        противоположных импульсов меняет квадратуру при нулевом среднем."""
+        omega, count = self._lat.omega, len(drive)
+        _, area = timewaves.exposure(omega, tick)
+        times = (np.arange(count-1, -1, -1) - count / 2) * tick
+        return area / MOMENT_S * (timewaves.phase(omega, times) @ drive)
 
-        pulls = self.motor_read(channels, src_u)
-        elig_wave = torch.zeros(self.n, dtype=torch.complex64, device=dev)
-        noise_sigma = float(explore) * self._motor_last_err
-        for ch in channels:
-            ch_s = str(ch)
-            zp, zm = self._motor_port(ch_s)
-            base = pulls[ch_s]
-            trial = float(self._motor_rng.normal(0.0, noise_sigma)) if noise_sigma > 1e-6 else 0.0
-            cmd = float(np.clip(base + trial, -1.0, 1.0))
-            pulls[ch_s] = cmd
-            # Волну следа пригодности тянет именно отклонение (или вся команда, если лепет выключен)
-            delta = trial if noise_sigma > 1e-6 else cmd
-            elig_wave = elig_wave + delta * (zp - zm)
+    def motor_echo(self, channels, stroke):
+        """Копия выхода регулятора в единицах хода за миг. Прогноз до нового входа."""
+        poles = self._poles(channels)
+        m = poles.new_tensor(stroke) @ poles / np.sqrt(2.)
+        prediction = m * 0 if self.MM is None else self._bond_read_back(self._MM_tot, m)
+        return m, prediction
 
-        # 5) Обновляем след пригодности `_EM` (eligibility trace, затухает за ~3 шага)
+    def expect_motion(self, prediction):
+        """Встречная волна до появления вида. Подтверждать её может только вход."""
+        if self.MM is not None:
+            self._expect(self._gather_back(prediction))
+
+    def motor_return(self, m, error, dt):
+        """Ошибка Δu − MM†m действует на те же рёбра. Подвижность ограничена
+        мощностью, пришедшей к каждому узлу по его собственным связям."""
+        nbr = self._lat.nbr
+        load = self._scatter_bonds(m.abs().square()[:, None].expand_as(nbr)) / self._lat.k
+        self._motor_deposit(timewaves.bond_current(error / (TAU_S / dt + load), m, nbr))
+
+    def motor_flow(self, channels, dt):
+        """На тех же полюсах слышны флуктуации H и согласованный ответ MM.
+        Несовпадение продолжающегося поля с входом остаётся источником тяги."""
+        poles = self._poles(channels)
+        # Сумма независимых фаз растёт как √n, когерентное чтение как n.
+        field = self.H
+        drive = field / (self.n + field.norm().square()).sqrt()
+        if self.MM is not None:
+            wave = field
+            if self._pending is not None:
+                wave = wave + self._pending
+                if self._absorbed is not None:
+                    wave = wave - self._absorbed
+            missing = self._lat.gather(wave) - self.sensory_front()
+            reply = self._read_hop(self._MM_tot, missing)
+            drive = drive + reply / (np.sqrt(2.) * self.n)
+        # Комплексная амплитуда на выходе. Свободный ход за любой интервал
+        # согласован по фазе с кристаллом, затухание за один миг тела.
+        carry = np.exp((1j * self._lat.omega - 1 / MOMENT_S) * dt)
+        self._motor_wave = drive + (self._motor_wave - drive) * carry
+        return (poles.conj() @ self._motor_wave).real.tanh().tolist()
+
+    def _motor_deposit(self, current):
+        if self.MM is None:
+            torch, _ = torch_device()
+            self.MM = torch.zeros_like(self.ME)
+            self._MM_tot = torch.zeros_like(self.MM[0])
+        self._deposit(self.MM[0], self._MM_tot, current)
+
+    def motor_step(self, channels, cue=None, reward=0., explore=.25, *, elapsed_s=MOMENT_S):
+        """Дискретный стенд с внешней обратной связью. В комнате действует взаимное чтение MM."""
+        if not np.isfinite(elapsed_s) or elapsed_s < 0:
+            raise ValueError("elapsed_s must be finite and nonnegative")
+        r = float(np.clip(reward, -1., 1.))
+        if r:
+            trace, self._EM = self._EM, None
+            if trace is not None:
+                # Обновляется только проекция на оставшийся след пробы.
+                power = trace.abs().square().mean()
+                match = 0. if self.MM is None else (trace.conj() * self._MM_tot).real.mean()
+                self._motor_deposit(trace * ((r - abs(r) * match) / (1 + abs(r) * power)))
+            return {str(ch): 0. for ch in channels}
+
+        src = self.H if cue is None else self._cue(cue)
+        pulls = self.motor_read(channels, src)
+        keep = float(np.exp(-elapsed_s / MOMENT_S))
         if self._EM is not None:
-            self._EM.mul_(0.55)
-        self._EM = self._bond_write(self._EM, src_u, elig_wave)
+            self._EM.mul_(keep)
+        if keep == 1 or not bool(src.any()):
+            return pulls
+        wave = src.new_zeros(src.shape)
+        for ch, base in pulls.items():
+            pos, neg = self._motor_port(ch)
+            noise = self._motor_rng.normal(0., explore) if explore else 0.
+            pulls[ch] = float(np.clip(base + noise, -1., 1.))
+            wave.add_(pos - neg, alpha=pulls[ch])
+        self._EM = self._bond_write(self._EM, src, wave * (1 - keep))
         return pulls
 
     @staticmethod
@@ -694,6 +734,8 @@ class Core:
         self._ME_tot = self._water(self.ME)
         self._MA_tot = self._water(self.MA)
         self._MK_tot = self._water(self.MK)
+        if self.MM is not None:
+            self._MM_tot = self._water(self.MM)
         self._mk_active = bool((self._MK_tot.abs() > 0).any())
         self._deep = None
 
@@ -1151,6 +1193,9 @@ class Core:
                      key=lambda kv: -kv[1])
         return res[:6]
 
+    def _expect(self, incoming):
+        self._pending = incoming if self._pending is None else self._pending + incoming
+
     def orienting(self) -> bool:
         # По Коши 2n·проекция² ≤ 2‖волна‖². Ниже точности gain остаётся единицей.
         return self._pending is not None and 2 * float(self._pending.norm())**2 > np.finfo(np.float32).eps
@@ -1334,7 +1379,7 @@ class Core:
 
         # L6: усталость и депрессия
         spent = x.clamp(max=1.0)
-        self.f[:m].copy_((self.f[:m] * FATIGUE_KEEP ** moments + spent * moments * (1.0 - FATIGUE_KEEP)).clamp(max=1.0))
+        self.f[:m].lerp_(spent, 1 - FATIGUE_KEEP ** moments)
         self.dep[:m].copy_((self.dep[:m] + HALF_SATURATED * x * (1.0 - self.dep[:m]) * moments
                             - self.dep[:m] * (GRAIN_S / TAU_REC_S)).clamp(0.0, 1.0))
 
@@ -1458,11 +1503,16 @@ class Core:
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
         # В R уха ещё звучит старый фронт. Снимаем его до перехода к фазе.
-        raw = sum(z for z, _, _ in self._incident)
-        fresh = raw if prev is None else raw - _KEEP * prev[0]
-        now = fresh.sgn() * sum(a for _, a, _ in self._incident)
-        z = (now + sum(a * x for x, a in waves[len(self._incident):])).sgn()
-        u = self._lat.hop(z)
+        raw = now = 0
+        if self._incident:
+            raw = sum(z for z, _, _ in self._incident)
+            fresh = raw if prev is None else raw - _KEEP * prev[0]
+            now = fresh.sgn() * sum(a for _, a, _ in self._incident)
+        # Сначала переносятся отдельные входы, затем складываются токи.
+        # Фаза суммы потеряла бы величину движения единственного сустава.
+        z, u = (now, self._lat.hop(now.sgn()) * sum(a for _, a, _ in self._incident)) if self._incident else (0, 0)
+        for x, w in waves[len(self._incident):]:
+            z, u = z + w * x, u + w * self._lat.hop(x)
         a = sum(w*w for _, w in waves) / strength
         self._front = raw, z, u, a
         if prev is not None:
@@ -1489,6 +1539,7 @@ class Core:
         felt = [(self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0]
         waves.extend(felt)
         if not waves:
+            self._front = None
             return
         total = sum(a * z for z, a in waves)
         strength = sum(a for _, a in waves)
@@ -1503,11 +1554,19 @@ class Core:
         if felt:
             self.H[skin] = self.medium.project(sum(a * z for z, a in felt))
         if self._incident:
-            # Все фронты зерна видят одну MA. От непрерывного входа остаётся одна волна ожидания.
-            incoming = sum(predictions[:len(self._incident)])
-            self._pending = incoming if self._pending is None else self._pending + incoming
             self.H[ear] = self.medium.project(sum(a * z for z, a in sound))
-            self._turn(waves, strength)
+        # В порядке участвуют сами рецепторы. Имя, образ по памяти и сон
+        # не становятся новым наблюдением и не учат моторные связи.
+        seen = sound + [(z, 1.) for z in views] + felt
+        if seen:
+            self._turn(seen, sum(a for _, a in seen))
+        else:
+            self._front = None
+        if sound or felt:
+            incoming = sum(predictions[:len(sound)])
+            if felt:
+                incoming = incoming + (1 - _KEEP) * sum(predictions[-len(felt):])
+            self._expect(incoming)
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
         # энергии входа, которую вернувшаяся волна сняла с общего остатка.
         prediction = sum(predictions)
@@ -1600,8 +1659,6 @@ class Core:
             for k in range(k_seg, k_next):
                 old = self.H
                 self.medium.field = self._propagate()
-                if not self._incident:
-                    self._front = None
                 if self._pending is not None:
                     self._pending.mul_(_KEEP)
                     if self._absorbed is not None:
@@ -1657,9 +1714,11 @@ class Core:
 
     def _age(self, dt: float) -> None:
         """Один закон переноса во время бодрствования и сна."""
+        self._att_sharp = 3. + (self._att_sharp - 3.) * FATIGUE_KEEP ** (dt / MOMENT_S)
         phi = self._ladder(dt)
-        for stack in (self.ME, self.MA, self.MK):
-            stack.copy_(self._mix(phi, stack))
+        for stack in (self.ME, self.MA, self.MK, self.MM):
+            if stack is not None:
+                stack.copy_(self._mix(phi, stack))
         self._refresh()
         keep_water = float((self._capacity @ phi[:, 0]).clamp(0.0, 1.0))
         self.place_wt.mul_(keep_water)

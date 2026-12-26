@@ -430,8 +430,8 @@ def build_demo() -> None:
     with Room("car") as world:
         motors = {}
         for _ in range(round(10 / DT)):
-            sample = world.step(**motors)
-            motors, paired = learner.respond(sample.senses)
+            sample = world.drive(motors or None)
+            motors, paired = learner.respond(sample.senses, sample.history)
             push(render_drive_frame(sample, paired), round(DT * FPS))
     bc._EM = None
 

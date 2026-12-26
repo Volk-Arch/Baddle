@@ -60,17 +60,16 @@ class BeliefCore(Core):
         self._advance = torch.as_tensor(clock(self.n), device=dev)
         self.H_play = None
         self.H_goal = None
-        # Три 5-ступенчатые лестницы Benna–Fusi + структурная волновая память абстракций `MC` прямо на связях 10D кристалла!
+        # MM выделяется с первой моторной записью на той же лестнице, что ME, MA и MK.
         shape = (LADDER, self.n, self._lat.k)
         self.ME = torch.zeros(shape, dtype=torch.complex64, device=dev)
         self.MA = torch.zeros(shape, dtype=torch.complex64, device=dev)
         self.MK = torch.zeros(shape, dtype=torch.complex64, device=dev)
         self.MP = torch.zeros_like(self._lat.past, dtype=torch.complex64)
         # Фраза, правило, моторная проба и её подкрепление возникают при первой записи.
-        self.MC = self.MR = self.MM = self._EM = None
+        self.MC = self.MR = self.MM = self._MM_tot = self._EM = None
         self._motor_rng = np.random.default_rng(self._seed + 77)
-        self._motor_last_err: float = 1.0
-        self._motor_r_base: float = 0.0
+        self._motor_wave = 0.
         self._ME_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._MA_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._MK_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
@@ -174,6 +173,7 @@ class BeliefCore(Core):
         self.H_play = None
         self.clear_goal()
         self._EM = None
+        self._motor_wave = 0.
         for name in _ACTIVE:
             getattr(self, name).zero_()
 
@@ -503,7 +503,16 @@ class BeliefCore(Core):
                 if attr == "_views":
                     for (k, t), v in zip(d["views"], arr, strict=True):
                         inst._views[row[k]] = float(t), torch.tensor(v, dtype=torch.complex64, device=dev)
-                elif attr in ("MC", "MM", "MR"):
+                elif attr == "MM":
+                    arr = np.asarray(arr)
+                    if (arr.shape not in (inst.ME.shape, inst.ME.shape[1:])
+                            or not np.iscomplexobj(arr) or not np.isfinite(arr).all()):
+                        raise ValueError("Invalid crystal_MM")
+                    inst.MM = torch.zeros_like(inst.ME)
+                    # v18 stored a single plane. Its full weight is available immediately.
+                    dst = inst.MM[0] if arr.ndim == 2 else inst.MM
+                    dst.copy_(torch.as_tensor(arr, device=dev))
+                elif attr in ("MC", "MR"):
                     setattr(inst, attr, torch.tensor(arr, dtype=torch.complex64, device=dev))
                 else:
                     getattr(inst, attr).copy_(torch.as_tensor(arr, dtype=torch.complex64, device=dev))

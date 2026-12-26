@@ -153,8 +153,10 @@ function attachServerDriveView() {
         if (res.mode === 'dot' && res.stats) {
           extra = ` · ${res.stats.phase || ''} · приездов: ${res.stats.arrivals || 0} · ударов: ${res.stats.blows || 0}`;
         } else if (res.mode === 'room') {
-          extra = ' · ' + (res.range[1] * res.dt).toFixed(1) + ' с мира · касаний руки: ' + (res.stats.touches || 0) + ' · подкреплений: ' + (res.stats.updates || 0);
-          extra += ' · новых видов: ' + (res.stats.surprises || 0) + ' · ' + (res.web ? 'Википедия доступна' : 'офлайн');
+          extra = ' · ' + (res.stats.body_s || 0).toFixed(1) + ' с мира · касаний руки ' + (res.stats.touches || 0) + ' · коррекций MM ' + (res.stats.updates || 0);
+          const p = res.stats.prediction;
+          if (p) extra += ' · ошибка ' + p.error.toFixed(3) + ' при изменении ' + p.observed.toFixed(3);
+          extra += ' · ' + (res.web ? 'Википедия доступна' : 'офлайн');
         }
       }
       if (status) status.textContent = (res.mode === 'room' ? 'Baddle World' : (srvState.say || '🏎 субстрат едет')) + extra +

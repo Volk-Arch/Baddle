@@ -60,7 +60,7 @@ def freeze(out):
 class ObservedLife(RoomRun):
     """The observer never writes to the learner's state or action."""
     def __init__(self, rt, site, out, seconds, frames, log, *, continuous=False):
-        # Historical branch replays require one fixed 100 ms step per recorded command.
+        # Both clocks use the same servos. Lockstep advances exactly six ticks per frame.
         super().__init__(rt, spawn=site, continuous=continuous)
         self.output, self.duration = out, seconds
         self.video, self.log = frames, log
@@ -148,13 +148,12 @@ class ObservedLife(RoomRun):
                   self.writes[-1]["result"]["ok"], flush=True)
 
 
-def main(out, seconds, site, web, *, resume=None, wander=False, limit=None, feed=False, continuous=False):
+def main(out, seconds, site, web, *, resume=None, limit=None, feed=False, continuous=False):
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     digest = freeze(out)
     os.environ["BADDLE_WORLD_WEB"] = "1" if web else "0"
     os.environ["BADDLE_WORLD_FEED"] = "1" if feed and web else "0"
-    os.environ["BADDLE_WANDER"] = "1" if wander else "0"
     rt = Runtime(auto_load=False, data_path=out / "final.baddle")
     parent=None
     if resume is not None:
@@ -165,7 +164,7 @@ def main(out, seconds, site, web, *, resume=None, wander=False, limit=None, feed
             raise ValueError("A saved world is required for a branch")
         site="continue"
     write(out / "run.json", dict(started=stamp(), seconds=seconds, site=site, web=web, source=digest,
-                                  wander=wander,parent=parent,limit=limit,feed=feed,continuous=continuous))
+                                  control="reciprocal-mm",parent=parent,limit=limit,feed=feed,continuous=continuous))
     initial = rt.save(out / "initial.baddle",activate=False)
     if not initial["ok"]:
         raise RuntimeError(initial["error"])
@@ -195,7 +194,6 @@ if __name__ == "__main__":
     parser.add_argument("--resume",type=Path,help="Branch from a trusted bundle with an existing world.")
     parser.add_argument("--steps",type=int,help="Also stop after this many observations.")
     parser.add_argument("--continuous", action="store_true", help="Keep the 60 Hz drives running between observations.")
-    parser.add_argument("--wander",action="store_true",help="Lengthen trials on repeated sensory input.")
     args = parser.parse_args()
     if args.seconds < 1:
         parser.error("--seconds must be positive")
@@ -203,5 +201,5 @@ if __name__ == "__main__":
         parser.error("--steps must be positive")
     if args.feed and not args.web:
         parser.error("--feed requires --web")
-    main(args.out, args.seconds, args.site, args.web, resume=args.resume,wander=args.wander,limit=args.steps,
+    main(args.out, args.seconds, args.site, args.web, resume=args.resume,limit=args.steps,
          feed=args.feed,continuous=args.continuous)

@@ -58,7 +58,7 @@ class Now:
     def mass(self) -> float:
         """Волновая масса прожитого на лестнице кристалла (давление сна)."""
         bc = self.bc
-        power = sum(bc._noise(m) for m in (bc._ME_tot, bc._MA_tot, bc._MK_tot))
+        power = sum(bc._noise(m) for m in (bc._ME_tot, bc._MA_tot, bc._MK_tot, bc._MM_tot) if m is not None)
         return float(power.sqrt())
 
     # ── голос и тема ──

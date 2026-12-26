@@ -2,9 +2,12 @@
   'use strict';
   const el = id => document.getElementById(id);
   const {facts:f,labels,rows:r,ids,images} = JSON.parse(el('record').textContent);
-  const ev = f.evaluation;
+  const reciprocal = f.control==='reciprocal-mm';
+  const ev = reciprocal ? null : f.evaluation;
+  const updates = reciprocal ? 'Коррекции MM' : 'Подкрепления';
   const nfr = f.frames, last = r[nfr-1], events = f.highlights;
   const fmt = x => x.toLocaleString('ru-RU',{maximumFractionDigits:1});
+  const precise = x => x===null?'—':x.toLocaleString('ru-RU',{maximumFractionDigits:4});
   const pad = x => String(Math.floor(x)).padStart(2,'0');
   const time = t => [t/3600,t/60%60,t%60].map(pad).join(':');
   const text = (id,str) => el(id).textContent = str;
@@ -18,6 +21,13 @@
   const ports = ['Ход','Поворот','Взгляд','Наклон','Сдвиг','Высота','Вылет','Захват'];
   const mint='#7de0c5',gold='#fac079',coral='#ff8e7b';
   const controls = [...el('cams').children];
+  let setpoint=false;
+  const modes=reciprocal?['Средний выход','Уставка'].map((name,i)=>{
+    const button=create('button',el('signals'),name);
+    button.onclick=()=>{setpoint=i===1;show(frame);};
+    return button;
+  }):[];
+  if(reciprocal)el('signals').className='tabs';
   const gauges=ports.map(k=>{
     const row=create('div',el('motors'),k);
     row.className='motor';
@@ -98,11 +108,16 @@
     photo();draw(n);
     text('zone',labels[row[5]]||row[5]);text('badge',camNames[view]+'    /    #'+n);
     text('tag',episode?'Захват · '+episode.name:row[11]>.05?'Удар':row[10]>0?'Контакт':'');
-    text('time',time(row[0]));text('sim',time(n/10));text('hour',pad(row[9])+':'+pad(row[9]*60%60));
+    text('time',time(row[0]));text('sim',time(reciprocal?row[29]:n/10));text('hour',pad(row[9])+':'+pad(row[9]*60%60));
     text('number',fmt(n));text('length',fmt(row[12])+' м');
-    text('held','Давление '+Math.round(row[10]*100)+'%   ·   Подкрепления '+fmt(row[14]));
+    text('held','Давление '+Math.round(row[10]*100)+'%   ·   '+updates+' '+fmt(row[14]));
+    if(reciprocal){
+      modes.forEach((button,i)=>button.setAttribute('aria-pressed',String(setpoint===(i===1))));
+      const p=row[16];
+      text('prediction',p?'Изменение '+precise(p[0])+' · Прогноз '+precise(p[1])+' · Ошибка '+precise(p[2]):'Нет пары для сравнения');
+    }
     gauges.forEach((node,i)=>{
-      const v=row[21+i];
+      const v=setpoint?row[31][i]:row[21+i];
       node.style.width=Math.abs(v)*50+'%';node.style.left=(v<0?50+v*50:50)+'%';
       node.style.backgroundColor=v<0?gold:mint;
       node.parentElement.parentElement.title=ports[i]+' '+v.toFixed(3);
@@ -162,7 +177,9 @@
   });
   text('mode',f.complete?'АРХИВ':f.stopped?'АРХИВ  /  ДОСРОЧНАЯ ОСТАНОВКА':'ПРОМЕЖУТОЧНЫЙ СРЕЗ');
   text('stamp',time(f.seconds)+'  /  '+fmt(nfr)+' КАДРОВ');
-  text('sub','Реальное время под кадром. В симуляции прошло '+time(nfr/10)+'.  Два внешних ракурса и вид из глаз.');
+  text('sub',reciprocal?
+    'Реальное время под кадром. Физика тела · '+fmt(f.body_s)+' с. Экспозиции камеры · '+fmt(f.exposure_s)+' с.':
+    'Реальное время под кадром. В симуляции прошло '+time(nfr/10)+'.  Два внешних ракурса и вид из глаз.');
   text('day',new Date(f.start).toLocaleString('ru-RU'));
   text('max',' / '+time(f.seconds));
   if(f.site==='terminal'){
@@ -175,13 +192,29 @@
   }
   text('preview',fmt(ids.length)+' выбранных кадров');
   text('note','Монтаж по времени и событиям. Между эпизодами есть пропуски. Длительности захватов указаны по часам симуляции.');
-  [['Путь, м',last[12]],['Касания',last[13]],['Захваты',f.episodes.length],['Удары',last[15]],['Подкрепления',last[14]],['Ночи',last[20]]].forEach(([label,num])=>{
+  [['Путь, м',last[12]],['Касания',last[13]],['Захваты',f.episodes.length],['Удары',last[15]],[updates,last[14]],['Ночи',last[20]]].forEach(([label,num])=>{
     create('b',create('div',el('totals'),label),fmt(num));
   });
   function box(title){
     const b=create('div',el('evidence'));b.className='box';create('h3',b,title);return b;
   }
   function cell(row,value){return create('td',row,String(value));}
+  text('metric',reciprocal?'Ошибка / базовая':'Новые виды');
+  text('updates',updates);
+  text('mechanism',reciprocal?
+    'Уставка задаёт скорости базы и положения суставов. Средний выход показывает сигнал приводов за все такты между кадрами. Ошибка прогноза меняет моторные связи MM.':
+    'Алгоритм поощрял начало касания и зрительную новизну, снижал подкрепление при ударе.');
+  if(reciprocal){
+    text('evidenceTitle','Прогноз изменений ощущений');
+    create('th',el('quarterHead'),'Физика, с');
+    create('th',el('quarterHead'),'Экспозиции, с');
+    const {samples,ratio}=f.prediction;
+    const b=box('Ошибка относительно базового прогноза · '+precise(ratio));
+    create('p',b,'Базовый прогноз предполагает, что ощущения останутся прежними. Число сравнений · '+fmt(samples)+'. '+
+      'Сумму квадратов ошибок модели делим на сумму квадратов фактических изменений. Значение ниже 1 означает меньшую ошибку, выше 1 — бо́льшую.');
+    if(ratio===null)create('p',b,samples?'Изменение ощущений равно нулю во всех сравнениях. Отношение не определено.':'Нет пар для сравнения.');
+    create('p',b,'В каждом кадре показаны нормы изменения, прогноза и их разности. Число коррекций показывает, сколько раз обновились моторные связи. Для проверки навыка нужен отдельный опыт.');
+  }
   if(f.terminal && Object.keys(f.terminal).length){
     const t=f.terminal;
     const boxT=box('Показания компьютера');
@@ -243,13 +276,20 @@
       });
     create('p',o,'Частые касания могут означать и удержание, и упор в стену. Восемь коротких проб позволяют увидеть разницу поведения, но не доказывают освоение задачи.');
     }else if(ev.matched===false)create('p',b,'Условия парных проб различались. Результаты переноса не сопоставлялись.');
-  }else create('p',el('evidence'),'Для оценки переноса навыков нужен отдельный контрольный прогон.');
+  }else if(!reciprocal)create('p',el('evidence'),'Для оценки переноса навыков нужен отдельный контрольный прогон.');
   for(const q of f.quarters){
     const row=create('tr',el('quarters'));
-    [time(r[q.start-1][0]),fmt(q.travel),q.touch,q.hits,q.novel,q.updates].forEach(v=>cell(row,v));
+    const metric=reciprocal?precise(q.prediction.ratio):q.novel;
+    [time(r[q.start-1][0]),fmt(q.travel),q.touch,q.hits,metric,q.updates].forEach(v=>cell(row,v));
+    if(reciprocal){
+      cell(row,fmt(q.body_s));cell(row,fmt(q.exposure_s));
+      row.title='Число сравнений · '+fmt(q.prediction.samples);
+    }
     row.onclick=()=>{seek(q.start);el('viewer').scrollIntoView({block:'start'});};
   }
-  text('method','Зафиксировано '+fmt(f.paired)+' стереопар. Здесь отмечены все зоны, в которых побывало тело. '+Object.entries(f.zones).map(([k,v])=>(labels[k]||k)+' · '+time(v/10)).join('    /    ')+'. Максимальное удаление от старта '+fmt(f.furthest)+' м.'+(f.parent?' Показаны изменения после загрузки исходной точки.':''));
+  const zones=Object.entries(f.zones).map(([k,v])=>(labels[k]||k)+' · '+
+    (reciprocal?'≈ '+fmt(f.zone_seconds[k])+' с':time(v/10))).join('    /    ');
+  text('method','Зафиксировано '+fmt(f.paired)+' стереопар. Здесь отмечены все зоны, в которых побывало тело. '+zones+'. Максимальное удаление от старта '+fmt(f.furthest)+' м.'+(f.parent?' Показаны изменения после загрузки исходной точки.':''));
   text('fileInfo','В автономной копии есть ключевые моменты и весь журнал движения. Чтобы просмотреть каждый кадр, выберите локальный views.bin ('+fmt(f.total_size/1048576)+' МиБ) из папки эксперимента. Файл остаётся на этом компьютере.');
   text('hash','SHA-256 исходного манифеста  '+f.source+(ev?.bundle?'    /    SHA-256 итоговой памяти  '+ev.bundle:''));
   el('load').onchange=async e=>{
@@ -259,7 +299,8 @@
       text('fileMsg','Размер или формат файла не совпадает с записью.');return;
     }
     raw=file;seek(frame);text('preview','Все кадры');
-    text('note','Полная локальная запись. При 10 кадрах в секунду показ идёт по часам симуляции.');
+    text('note',reciprocal?'Полная локальная запись. Между кадрами может пройти разное число тактов физики.':
+      'Полная локальная запись. При 10 кадрах в секунду показ идёт по часам симуляции.');
     text('fileMsg','Подключена полная запись. Ползунок теперь выбирает каждый кадр.');
   };
   strip();camera(0);

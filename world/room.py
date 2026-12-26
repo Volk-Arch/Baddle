@@ -3,41 +3,19 @@ from __future__ import annotations
 
 import math
 import os
-from collections import deque
 
 import numpy as np
 
+from memory.core import GRAIN_S, grain_of
 from world.rewind import Rewind
 from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
-from world.room_link import DT, SUBSTEPS, PORTS, SENSES, Observation, Room
+from world.room_link import DT, SUBSTEPS, PORTS, SENSES, DriveHistory, Observation, Room
 from world.sources import _RunBase
 
 
-class Exploration:
-    """Lengthen motor trials when recent sensations repeat. No scene state or named actions."""
-    def __init__(self, quiet=0):
-        self.quiet = quiet
-        self.remaining = 0
-        self.last = None
-        self.decisions = 0
-
-    def sample(self, rt, channels, *, fresh, onset, impact):
-        self.quiet = 0 if fresh or onset else min(100, self.quiet + 1)
-        # Interrupt on a change so the eligibility trace receives feedback for
-        # the actual preceding command. Motor memory measures decisions, not frames.
-        if not (fresh or onset or impact) and self.remaining:
-            self.remaining -= 1
-            return self.last
-        level = max(0., (self.quiet - 24) / 76.)
-        self.remaining = 0 if impact else round(18 * level)
-        self.decisions += 1
-        self.last = rt.motor_step(channels, explore=0.48 + 1.25 * level)
-        return self.last
-
-
 class RoomBody:
-    """Generic drives: explore changes in contact, avoid impacts. No targets or scene queries."""
+    """Transduce signals. No world metadata, reward schedule or action selection."""
     def __init__(self, rt):
         from hearing.stream import SoundStream
         self.rt = rt
@@ -48,61 +26,87 @@ class RoomBody:
         self.strength = math.sqrt(bc.n / len(SENSES))
         self.prev = None
         self.steps = self.touches = self.updates = 0
-        self.surprises = 0
-        self.recent = deque(maxlen=128)
+        self.comparison = None
         self.channels = ["room." + p for p in PORTS]
-        self.exploration = None
+        self.elapsed = 0.
+
+    def watch(self, rgb, dt=DT):
+        """Внешняя камера даёт только свет. Нет ни проприоцепции, ни копии команды."""
+        if not np.isfinite(dt) or dt <= 0:
+            raise ValueError("Expected a positive exposure")
+        self.elapsed += dt
+        self.prev = None
+        self.rt.see(rgb, None, dict(t=self.elapsed, fov_deg=90., toe=0.), dt)
+        self.rt.live(dt)
 
     def feel(self, body):
         for k in SENSES:
             level = float(body[k])
-            if abs(level) > 1e-4:
+            if level:
                 sign = 1 if level > 0 else -1
                 yield f"тело:room.{k}.{sign}", self.phases[k, sign], self.strength * min(1, abs(level))
 
-    def novel(self, obs):
-        # Episodic habituation to broad visual changes, independent of object identity.
-        if self.steps != 1 and self.steps % 10:
-            return False
-        view = obs.left.reshape(6, 36, 12, 32, 3).mean(axis=(1, 3), dtype=np.float32)
-        if any(np.abs(view - old).mean() < 18 for old in reversed(self.recent)):
-            return False
-        self.recent.append(view)
-        return self.steps > 1
+    def _sense(self, rows, tick):
+        rt = self.rt
+        for row in rows:
+            s = dict(zip(SENSES, map(float, row)))
+            self.elapsed += tick
+            old = self.prev or s
+            self.touches += int(s["touch"] > 0 and old["touch"] == 0)
+            law = dict(t=self.elapsed, fov_deg=90., toe=0., baseline=.068,
+                       eye_h=1.36 - .22 * math.sin(s["tilt"] * 1.32), gravity=9.81,
+                       neck=s["pan"] * 1.4, neck_pitch=s["tilt"] * 1.32,
+                       yaw_rate=s["spin"] * 1.6, g_lon=(s["speed"] - old["speed"]) / tick)
+            rt.body.sense(law, tick)
+            self.prev = s
+        # Integrate the actual skin and joint samples over each grain of the exposure.
+        bc = rt.substrate.belief_core
+        start = bc._k
+        grains = grain_of(rt._clock + DT) - start
+        count = min(len(rows), grains)
+        for i, group in enumerate(np.array_split(rows, count)):
+            lo = start + i * grains // count
+            hi = start + (i+1) * grains // count
+            for key, ph, a in self.feel(dict(zip(SENSES, group.mean(0)))):
+                bc.feel(key, ph, lo * GRAIN_S, hi * GRAIN_S, a)
+        return law
 
-    def respond(self, obs: Observation):
-        rt, s = self.rt, obs.body
-        old = self.prev if self.prev is not None else s
-        self.steps += 1
-        law = dict(t=round(self.steps * DT, 3), fov_deg=90.0, toe=0.0, baseline=0.068,
-                   eye_h=1.36 - 0.22 * math.sin(s["tilt"] * 1.32), gravity=9.81,
-                   neck=s["pan"] * 1.4, yaw_rate=s["spin"] * 1.6,
-                   pitch_rate=(s["tilt"] - old["tilt"]) * 1.32 / DT,
-                   g_lon=(s["speed"] - old["speed"]) / DT)
-        # Body odometry without the car's road/steering controller.
-        rt.body.sense(law, DT)
-        rt.feel(self.feel(s), DT)
-        rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False)
-        paired = rt.see(obs.left, obs.right, law, DT)["paired"]
+    def respond(self, obs: Observation, history: DriveHistory | None = None):
+        rt = self.rt
+        bc = rt.substrate.belief_core
+        rows, tick = (history.body, DT / SUBSTEPS) if history is not None else (
+            np.array([[obs.body[k] for k in SENSES]]), DT)
+        dt = len(rows) * tick
+        # The world keeps moving while the cortex reads a frame. Age the bonds
+        # for the uncovered interval without presenting invented camera frames.
+        if dt > DT:
+            bc._age(dt - DT)
+        self.comparison = None
+        copy = history is not None and self.prev is not None and bc._front is not None
+        if copy:
+            before = bc.sensory_front()
+            # Same exposure as the skin and cochlea. Keep physical phase, but
+            # a delayed frame is still one observation of a bounded signal.
+            stroke = bc.motor_stroke(history.drive, tick) * (DT / dt)
+            motor, expected = bc.motor_echo(self.channels, stroke)
+            bc.expect_motion(expected)
+
+        law = self._sense(rows, tick)
+        rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False, exposure=DT)
+        law["exposure_s"] = DT
+        paired = rt.see(obs.left, obs.right, law, dt)["paired"]
         rt.live(DT)
-        # A sustained contact is not another onset. Visual novelty is evaluated
-        # independently and carries a weaker signal.
-        onset = s["touch"] > 0 and old["touch"] == 0
-        impact = s["bump"] > 0.05 and old["bump"] <= 0.05
-        fresh = self.novel(obs)
-        self.surprises += int(fresh)
-        signal = -s["bump"] if impact else (0.55 if onset else 0.08 if fresh else 0.0)
-        self.touches += int(onset)
-        if signal:
-            # motor_step consumes the trace and returns zeros on a reinforcement call.
-            rt.motor_step(self.channels, reward=signal, explore=0)
-            self.updates += 1
-        if self.exploration is None:
-            trial = rt.motor_step(self.channels, explore=0.48)
-        else:
-            trial = self.exploration.sample(rt, self.channels, fresh=fresh, onset=onset, impact=impact)
-        self.prev = s
-        return {p: trial[ch] for p, ch in zip(PORTS, self.channels)}, bool(paired)
+        if copy:
+            observed = bc.sensory_front() - before
+            error = observed - expected
+            if stroke.any():
+                bc.motor_return(motor, error, DT)
+                self.updates += 1
+            self.comparison = {k: float(v.norm()) * bc.x_min for k, v in
+                               (("observed", observed), ("expected", expected), ("error", error))}
+        self.steps += 1
+        # The incoming image was not available during the previous setpoint.
+        return dict(zip(PORTS, bc.motor_flow(self.channels, DT))), bool(paired)
 
 
 def telemetry(frame, applied, learner=None):
@@ -110,7 +114,8 @@ def telemetry(frame, applied, learner=None):
     stats = {key: frame.state[key] for key in fields}
     stats.update(body=frame.senses.body, motors=applied)
     if learner is not None:
-        stats.update(touches=learner.touches, updates=learner.updates, surprises=learner.surprises)
+        stats.update(touches=learner.touches, updates=learner.updates, prediction=learner.comparison,
+                     body_s=learner.elapsed, exposure_s=learner.steps * DT, gaze=learner.rt.gaze.eye)
     return stats
 
 
@@ -128,8 +133,6 @@ class RoomRun(_RunBase):
                                  feed=os.environ.get("BADDLE_WORLD_FEED")=="1")
         self.rewind = Rewind()
         self.learner = RoomBody(rt)
-        if os.environ.get("BADDLE_WANDER") == "1":
-            self.learner.exploration = Exploration(saved["quiet"] if saved and "quiet" in saved else 0)
         self.stats = {}
 
     def _loop(self):
@@ -144,29 +147,25 @@ class RoomRun(_RunBase):
                         hour = self.saved["physics"]["hour"]
                         nights = self.saved["nights"]
                         bc._motor_rng.bit_generator.state = self.saved["rng"]
-                        bc._motor_r_base = self.saved["baseline"]
-                        bc._motor_last_err = self.saved["error"]
                     if self.fork:
                         bc._motor_rng = np.random.default_rng()
+                        bc._motor_wave = bc._z(bc._motor_rng.uniform(0, 2*np.pi, bc.n)) * bc.x_min
                 action = {}
                 room.display = self.terminal.tick()
                 while not self.stop_event.is_set():
                     # In live sessions Godot keeps driving while respond() runs.
-                    frame = room.drive(action or None) if self.continuous else room.step(**action)
+                    frame = room.drive(action or None)
                     if self.stop_event.is_set():
                         break
-                    applied, ticks, senses = action, SUBSTEPS, frame.senses
-                    if self.continuous:
-                        integral = frame.state["servo"]["integral"]
-                        ticks = integral["ticks"]
-                        applied = {p: v / ticks for p, v in zip(PORTS, integral["pull"])}
-                        # The original learner takes a single synchronized 100 ms exposure.
-                        senses = Observation(senses.left, senses.right, senses.body, senses.pcm[-2205:])
+                    if frame.history is None:
+                        raise RuntimeError("Обновите Baddle_World для записи сигналов приводов")
+                    ticks = frame.history.ticks
+                    applied = dict(zip(PORTS, frame.history.drive.mean(0, dtype=np.float64).tolist()))
                     room.display = self.terminal.tick(key_contacts(frame.query))
                     with self.rt._core:
                         if bc is not self.rt.substrate.belief_core:
                             raise RuntimeError("Память сменилась во время сеанса. Перезапустите мир.")
-                        action, self.paired = self.learner.respond(senses)
+                        action, self.paired = self.learner.respond(frame.senses, frame.history)
                         # Schedule the house's existing consolidation once per simulated night.
                         current = frame.state["hour"]
                         if hour is not None and hour < 23 <= current:
@@ -174,17 +173,12 @@ class RoomRun(_RunBase):
                             nights += 1
                         hour = current
                         self.rt.world_state = dict(physics=frame.state, nights=nights, desktop=self.terminal.save(),
-                                                   rng=bc._motor_rng.bit_generator.state,
-                                                   baseline=bc._motor_r_base, error=bc._motor_last_err)
-                        if self.learner.exploration:
-                            self.rt.world_state["quiet"] = self.learner.exploration.quiet
+                                                   rng=bc._motor_rng.bit_generator.state)
                     if self.kiosk and frame.query and not frame.query.startswith("@"):
                         room.answer = self.kiosk.lookup(frame.query)
                     self.stats = dict(telemetry(frame, applied, self.learner), nights=nights)
-                    if self.continuous:
-                        self.stats.update(ticks=ticks, intent=frame.state["servo"]["intent"])
-                    if self.learner.exploration:
-                        self.stats["decisions"] = self.learner.exploration.decisions
+                    self.stats.update(ticks=ticks, intent=frame.state["servo"]["intent"],
+                                      previous_ticks=frame.history.previous_ticks)
                     self.rewind.push(frame.seq, frame.views, self.stats)
                     self._tick_done(frame.senses.left, ticks * DT / SUBSTEPS)
         except Exception as exc:

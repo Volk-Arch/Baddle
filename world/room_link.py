@@ -29,6 +29,38 @@ class Observation:
     pcm: np.ndarray
 
 
+@dataclass(frozen=True, slots=True)
+class DriveHistory:
+    """One row per physics tick since the last exposure, oldest first.
+
+    PORTS are actuator outputs after regulation. SENSES are sampled after
+    the same tick, including instantaneous contact and impact. The first
+    previous_ticks rows still used the prior setpoint.
+    """
+    drive: np.ndarray
+    body: np.ndarray
+    previous_ticks: int
+
+    @property
+    def ticks(self) -> int:
+        return len(self.drive)
+
+    def __post_init__(self):
+        if (self.drive.ndim != 2 or not self.ticks or self.drive.shape[1] != len(PORTS)
+                or self.body.shape != (self.ticks, len(SENSES))
+                or type(self.previous_ticks) is not int or not 0 <= self.previous_ticks <= self.ticks):
+            raise ValueError("Invalid drive history interval")
+        # Encoders include vehicle speed and collision reactions, not just unit signals.
+        if not np.all(np.abs(self.drive) <= 1) or not np.isfinite(self.body).all():
+            raise ValueError("Invalid drive history values")
+        for name in ("grip", "touch"):
+            column = self.body[:, SENSES.index(name)]
+            if np.any((column < 0) | (column > 1)):
+                raise ValueError(f"Invalid {name} history")
+        if np.any(self.body[:, SENSES.index("bump")] < 0):
+            raise ValueError("Invalid bump history")
+
+
 @dataclass(frozen=True)
 class Sample:
     seq: int
@@ -37,6 +69,7 @@ class Sample:
     views: tuple[bytes, bytes]
     state: dict
     query: str
+    history: DriveHistory | None = None
 
 
 def _values(motors: dict) -> list[float]:
@@ -124,17 +157,31 @@ class Room:
             raise ValueError("Use drive() for continuous motion")
         return self._exchange("motors", _values(motors))
 
-    def drive(self, intent=None) -> Sample:
-        """Hold speed and joint equilibria in Godot until a new signal arrives."""
+    def drive(self, intent: dict[str, float] | None = None, *,
+              transmission: dict[str, float] | None = None) -> Sample:
+        """Hold speed and joint equilibria in Godot until a new signal arrives.
+
+        Test rig only: transmission attenuates selected ports after the motor
+        copy. None leaves the rig unchanged. An empty mapping restores all ports.
+        """
         if intent is not None and set(intent) != set(PORTS):
             raise ValueError("An intention describes every motor port")
-        return self._exchange("intent", None if intent is None else _values(intent))
+        gains = None
+        if transmission is not None:
+            gains = _values({**dict.fromkeys(PORTS, 1.), **transmission})
+            if min(gains) < 0:
+                raise ValueError("Transmission must lie in [0, 1]")
+        return self._exchange("intent", None if intent is None else _values(intent), gains)
 
-    def _exchange(self, key, values):
+    def _exchange(self, key, values, gains=None):
         if self._mode is not None and self._mode != key:
             raise ValueError("Cannot change drive mode during a session")
         self._mode = key
         packet = dict(self.startup) if self.seq == 0 else {}
+        if self.seq == 0 and key == "intent":
+            packet["history"] = True
+        if gains is not None:
+            packet["transmission"] = gains
         packet[key] = values
         if self.answer is not None:
             packet["answer"], self.answer = self.answer, None
@@ -149,22 +196,36 @@ class Room:
                 or type(audio) is not int or not 0 < audio <= 4410 * 900 or audio % 4410
                 or not all(type(n) is int and 0 < n < 2_000_000 for n in (a, b))):
             raise ValueError("Invalid room packet")
+        previous_ticks = None
         if key == "intent":
             servo = state.get("servo", {})
-            ticks = servo.get("integral", {}).get("ticks")
-            if ticks != audio // 4410 * SUBSTEPS:
+            integral = servo.get("integral", {})
+            ticks = integral.get("ticks")
+            if type(ticks) is not int or ticks != audio // 4410 * SUBSTEPS:
                 raise ValueError("Invalid servo interval")
+            # Older worlds return only the integral and send no chunk after PCM.
+            if "previous_ticks" in integral:
+                previous_ticks = integral["previous_ticks"]
+                if type(previous_ticks) is not int or not 0 <= previous_ticks <= ticks:
+                    raise ValueError("Invalid setpoint boundary")
+            elif gains is not None:
+                raise ValueError("World does not support drive history or transmission tests")
             for field in ("intent", "speed"):
                 row = servo.get(field, [])
                 if len(row) != len(PORTS) or not all(-1 <= x <= 1 for x in row):
                     raise ValueError("Invalid servo state")
         elif audio != 4410:
             raise ValueError("Invalid lockstep interval")
-        self.seq = seq
         eyes = [np.frombuffer(self._read(math.prod(SHAPE)), dtype=np.uint8).reshape(SHAPE).copy() for _ in range(2)]
         views = self._read(a), self._read(b)
         pcm = np.frombuffer(self._read(audio), dtype="<i2").astype(np.float32) / 32768.0
-        return Sample(seq, Observation(*eyes, dict(zip(SENSES, values)), pcm), views, state, query)
+        history = None
+        if previous_ticks is not None:
+            width = len(PORTS) + len(SENSES)
+            rows = np.frombuffer(self._read(ticks * width * 4), dtype="<f4").reshape(ticks, width)
+            history = DriveHistory(rows[:, :len(PORTS)], rows[:, len(PORTS):], previous_ticks)
+        self.seq = seq
+        return Sample(seq, Observation(*eyes, dict(zip(SENSES, values)), pcm), views, state, query, history)
 
     def close(self):
         if self.stream:

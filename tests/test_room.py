@@ -66,28 +66,48 @@ class RoomTests(TestCase):
                 for query in ("", "?x=-1&y=0", "?x=nan&y=0", "?x=1&y=2"):
                     self.assertEqual(client.get(api + "0/history" + query).status_code, 400)
 
-    def test_motor_step_uses_only_senses_and_rewards_transitions(self):
-        from unittest.mock import Mock
-        rt = Mock()
-        rt.substrate.belief_core.seed = 42
-        rt.substrate.belief_core.n = 128
-        rt.see.return_value = {"paired": True}
-        rt.motor_step.side_effect = lambda ports, **kw: dict.fromkeys(ports, .22 if not kw.get("reward") else 0)
-        with patch("hearing.stream.SoundStream"):
-            learner = RoomBody(rt)
-        for contact, bump in [(0, 0), (1, 0), (1, 0), (0, 0), (0, .5)]:
-            sensations = dict.fromkeys(SENSES, 0.)
-            sensations.update(touch=contact, bump=bump)
-            obs = Observation(np.zeros(SHAPE), np.ones(SHAPE), sensations, np.zeros(2205))
-            action, paired = learner.respond(obs)
-            self.assertEqual(action, dict.fromkeys(PORTS, .22))
+    def test_body_observes_every_tick_without_reward_or_credit_across_sleep(self):
+        from house.runtime import Runtime
+        from world.room_link import DriveHistory
+
+        rt = Runtime(auto_load=False)
+        learner = RoomBody(rt)
+        bc = rt.substrate.belief_core
+        tick = np.zeros((12, len(SENSES)))
+        tick[:, :2] = .2
+        tick[1:4, -2] = .9
+        tick[6, -1] = .8
+        history = DriveHistory(np.full((12, len(PORTS)), .1), tick, 6)
+        obs = Observation(np.zeros(SHAPE, np.uint8), np.zeros(SHAPE, np.uint8),
+                          dict.fromkeys(SENSES, 0.), np.zeros(4410, np.float32))
+        with patch.object(rt, "motor_step", side_effect=AssertionError("invented reward")), \
+                patch.object(rt, "see", return_value={"paired": True}) as see, \
+                patch.object(learner.ear, "listen", return_value=([], [])) as hear:
+            action, paired = learner.respond(obs, history)
+            self.assertEqual(set(action), set(PORTS))
             self.assertTrue(paired)
-            self.assertIs(rt.see.call_args.args[0], obs.left)
-            self.assertIs(rt.see.call_args.args[1], obs.right)
-            self.assertIs(rt.hear_stream.call_args.args[1], obs.pcm)
-        self.assertEqual(learner.touches, 1)
-        self.assertEqual(learner.updates, 2)
-        self.assertEqual([c.kwargs["reward"] for c in rt.motor_step.call_args_list if "reward" in c.kwargs], [.55, -.5])
+            self.assertIs(see.call_args.args[0], obs.left)
+            self.assertIs(see.call_args.args[1], obs.right)
+            self.assertIs(hear.call_args.args[0], obs.pcm)
+            self.assertIsNone(bc.MM)
+            self.assertEqual(learner.touches, 1)
+            self.assertAlmostEqual(learner.elapsed, .2)
+            self.assertAlmostEqual(rt.body.yaw_sum, .2 * 1.6 * .2)
+            tick[:, 0] = .75
+            with patch.object(bc, "motor_return", wraps=bc.motor_return) as correction, \
+                    patch.object(bc, "motor_flow", wraps=bc.motor_flow) as flow:
+                learner.respond(obs, history)
+                # Two physical windows gave one image. The cortical state is
+                # only exposed to its new drive for the observed interval.
+                self.assertEqual(correction.call_args.args[-1], .1)
+                self.assertEqual(flow.call_args.args[-1], .1)
+            self.assertEqual(learner.updates, 1)
+            self.assertGreater(learner.comparison["observed"], 0.)
+            self.assertGreater(float(bc.MM.norm()), 0.)
+            rt.sleep(60.)
+            learner.respond(obs, history)
+            self.assertEqual(learner.updates, 1)
+            self.assertIsNone(learner.comparison)
 
 
 @skipUnless(os.environ.get("BADDLE_TEST_ROOM") == "1", "needs Godot and a graphical session")
