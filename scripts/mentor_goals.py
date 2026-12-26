@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from statistics import mean, median
@@ -55,7 +56,7 @@ def summarize(frames):
 def report(folder):
     meta = json.loads((folder/"status.json").read_bytes())
     count = meta["frames"]
-    goals, boundaries = [], [0]
+    goals, boundaries, fovea = [], [0], []
     with (folder/"timeline.jsonl").open("rb") as file:
         for i in range(count):
             row = json.loads(file.readline())
@@ -67,13 +68,20 @@ def report(folder):
             if stats["nights"] >= len(boundaries):
                 boundaries.append(i+1)
             goals.append(stats["goal"])
+            if stats.get("fovea") is not None:
+                fovea.append(stats["fovea"])
     blocks = [dict(first=a+1, last=b, **summarize(goals[a:b]))
               for a, b in zip(boundaries, boundaries[1:]+[count]) if any(goals[a:b])]
-    return dict(complete=(folder/"end.json").is_file(), elapsed_s=meta["seconds"],
-                **summarize(goals), waking_intervals=blocks)
+    result = dict(complete=(folder/"end.json").is_file(), elapsed_s=meta["seconds"],
+                  **summarize(goals), waking_intervals=blocks)
+    if fovea:
+        result["fovea"] = {
+            key: moments(r["gain"] for r in fovea if r["continuous"] == same)
+            for key, same in (("within_fixation", True), ("across_jump", False))}
+    return result
 
 
-def clip(folder, path, first, last, title, *, eye=False):
+def clip(folder, path, first, last, title, *, eye=False, right_eye=False):
     """Standalone REWIND with both unmodified views and time-aligned mono PCM."""
     from api.rewind_export import export_html
     from world.rewind import Rewind
@@ -82,8 +90,11 @@ def clip(folder, path, first, last, title, *, eye=False):
     limit = json.loads((folder/"status.json").read_bytes())["frames"]
     if last > limit:
         raise ValueError("Wait until both images and sound have been flushed")
+    if right_eye and (eye or not (folder/"right.bin").is_file()):
+        raise ValueError("Select one eye. A right-eye clip needs a stereo archive.")
     rw = Rewind()
     with (folder/"timeline.jsonl").open("rb") as file, (folder/"views.bin").open("rb") as images, \
+            ((folder/"right.bin").open("rb") if right_eye else nullcontext()) as right, \
             (folder/"room.pcm").open("rb") as audio:
         for i in range(1, last+1):
             line = file.readline()
@@ -94,30 +105,41 @@ def clip(folder, path, first, last, title, *, eye=False):
             images.seek(row["offset"])
             sizes = row["sizes"]
             first_view = images.read(sizes[0])
-            if eye:
-                images.seek(sizes[1], 1)
-            views = first_view, images.read(sizes[2 if eye else 1])
+            if right_eye:
+                if "right_offset" not in s or not s.get("right_bytes"):
+                    raise ValueError(f"Missing right eye at exposure {i}")
+                right.seek(s["right_offset"])
+                size = s["right_bytes"]
+                second = right.read(size)
+            else:
+                if eye:
+                    images.seek(sizes[1], 1)
+                size = sizes[2 if eye else 1]
+                second = images.read(size)
+            views = first_view, second
             audio.seek(s["audio_offset"])
             pcm = audio.read(s["audio_bytes"])
-            if len(pcm) != s["audio_bytes"] or row["n"] != i or list(map(len, views)) != [sizes[0], sizes[2 if eye else 1]]:
+            if len(pcm) != s["audio_bytes"] or row["n"] != i or list(map(len, views)) != [sizes[0], size]:
                 raise ValueError(f"Incomplete exposure {i}")
             rw.push(i, views, s, pcm=np.frombuffer(pcm, "<i2").astype(np.float32)/32768.)
     with path.open("wb") as page:
-        page.writelines(export_html(rw.snapshot(), caption=title, eye=eye))
+        page.writelines(export_html(rw.snapshot(), caption=title, eye=eye or right_eye))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--clip", nargs=2, type=int, metavar=("FIRST", "LAST"))
-    parser.add_argument("--eye", action="store_true", help="Use the recorded left eye as the second camera.")
+    eyes = parser.add_mutually_exclusive_group()
+    eyes.add_argument("--eye", action="store_true", help="Use the recorded left eye as the second camera.")
+    eyes.add_argument("--right-eye", action="store_true", help="Use the recorded right eye as the second camera.")
     parser.add_argument("--title", default="Baddle · REWIND")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.clip:
         if not args.output:
             parser.error("Specify --output for the clip")
-        clip(args.folder, args.output, *args.clip, args.title, eye=args.eye)
+        clip(args.folder, args.output, *args.clip, args.title, eye=args.eye, right_eye=args.right_eye)
     else:
         raw = json.dumps(report(args.folder), ensure_ascii=False, indent=2, allow_nan=False)
         if args.output:

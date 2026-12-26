@@ -7,6 +7,8 @@ import torch
 
 from memory.core import GRAIN_S
 from memory.field import BeliefCore
+from memory.perirhinal import Familiarity
+from scripts.mentor_life import FovealTrace
 from scripts.vision_probe import expose, image
 from vision.look import Vision
 from world.room import RoomBody
@@ -16,6 +18,29 @@ from world.room_link import DT
 class EyeReturn(TestCase):
     def setUp(self):
         self.bc = BeliefCore(512, k_bonds=16)
+
+    def test_foveal_comparison_freezes_the_earlier_expectation_and_background(self):
+        bc, cortex = self.bc, Familiarity()
+        a, b = np.eye(2, 32)[:, None, :]
+        trace = FovealTrace()
+        target = bc._z(bc.project(cortex.codes(b)[0]))
+        bc._pending = target.clone()
+        self.assertIsNone(trace.compare(bc, cortex, a, continuous=True))
+        # Change the adaptation and reverse the target between exposures.
+        # The old target should still give a positive approach on the next view.
+        cortex.code(a[0])
+        bc._pending.neg_()
+        measured = trace.compare(bc, cortex, b, continuous=False)
+        self.assertFalse(measured["continuous"])
+        self.assertAlmostEqual(measured["after"], 1., places=5)
+        self.assertGreater(measured["gain"], .5)
+        self.assertEqual(cortex._n, 1)
+        torch.testing.assert_close(bc.expectation(), -target)
+        self.assertIsNone(bc.MM)
+        same = trace.compare(bc, cortex, b, continuous=True)
+        self.assertAlmostEqual(same["gain"], 0., places=5)
+        self.assertIsNone(trace.compare(bc, cortex, b*0, continuous=True))
+        self.assertIsNone(trace.compare(bc, cortex, a, continuous=True))
 
     def test_unmet_prediction_is_available_at_actual_gaze_time_only(self):
         bc = self.bc

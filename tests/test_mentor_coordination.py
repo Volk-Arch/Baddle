@@ -34,6 +34,36 @@ def frame(n, hands=(CENTER,), *, pan=0., tilt=0., yaw=0., pose=(0., 0., 0.),
 
 
 class CoordinationTests(TestCase):
+    def test_pinch_fovea_uses_physical_pinch_offset_and_signed_vergence(self):
+        # The wrist is outside the image. Only its 17.5 cm forward pinch centre projects.
+        left, right = atan2(.21+.034, .275), atan2(.21-.034, .275)
+        row = frame(1, ((-.6, 1.36, -.72), (.21, 1.36, -.32)), yaw=.9,
+                    gaze=((left+right)/2, 0.), contact=(1,))
+        row["stats"]["vergence"] = left-right
+        result = analyze([row])["pinch_fovea"]
+        self.assertEqual(result["contact"]["n"], 1)
+        for key in ("left", "right", "both", "either"):
+            self.assertEqual(result["contact"][key], dict(count=1, fraction=1.))
+            self.assertEqual(result["no_contact"][key], dict(count=0, fraction=0.))
+        self.assertEqual(result["hands"]["left"]["contact"]["both"]["count"], 1)
+        self.assertIsNone(result["hands"]["right"]["contact"]["either"]["fraction"])
+
+    def test_pinch_fovea_separates_eyes_and_skips_missing_vergence(self):
+        angle = atan2(.034, .675)
+        rows = [frame(1, gaze=(angle, 0.)), frame(2, gaze=(-angle, 0.)),
+                frame(3, gaze=(angle+.032, .032)), frame(4, gaze=(angle, 0.))]
+        self.assertIsNone(analyze(rows)["pinch_fovea"])
+        for row in rows[:3]:
+            row["stats"]["vergence"] = 0.
+        result = analyze(rows)["pinch_fovea"]
+        self.assertEqual((result["valid_frames"], result["missing_frames"]), (3, 1))
+        samples = result["no_contact"]
+        self.assertEqual(samples["n"], 3)
+        self.assertEqual(samples["left"]["count"], 1)
+        self.assertEqual(samples["right"]["count"], 1)
+        self.assertEqual(samples["either"], dict(count=2, fraction=2/3))
+        self.assertEqual(samples["both"]["count"], 0)
+
     def test_neck_stops_use_asymmetric_limits_and_count_overlap_once(self):
         rows = [frame(1, pan=.99), frame(2, pan=-1.), frame(3, tilt=.65/1.32),
                 frame(4, pan=1., tilt=-atan2(.16,.125)/1.32)]

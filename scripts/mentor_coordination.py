@@ -2,8 +2,8 @@
 
 python scripts/mentor_coordination.py data/lesson-15m --seconds 900
 
-No renderer or learner is started. The recorder saved only the left eye JPEG
-and two external views. Project centres onto both calibrated cameras at the
+No renderer or learner is started. Even for older archives without a right
+eye JPEG, project centres onto both calibrated cameras at the
 recorded pose. A projection alone does not establish visibility or attention.
 """
 from __future__ import annotations
@@ -36,6 +36,7 @@ class Sample(NamedTuple):
     held: list
     props: np.ndarray
     calibration_error_m: float | None
+    vergence: float | None
 
 
 def to_local(pose, yaw, point):
@@ -70,12 +71,12 @@ def sample(row):
     # Original life recorder used six 60 Hz ticks per exposure, without body_s.
     body_s = s.get("body_s", s.get("ticks_total", 6*row["n"])/60)
     return Sample(row["elapsed"], body_s, pos, yaw, head, local, visible, contacts,
-                  held, np.asarray(row["props"], dtype=float), max(errors, default=None))
+                  held, np.asarray(row["props"], dtype=float), max(errors, default=None), s.get("vergence"))
 
 
-def project(local, head):
+def stereo(local, head):
     """Arrays indexed by frame, hand (or prop), then eye. Cameras are parallel."""
-    yaw, tilt, gx, gy = head.T[:, :, None]
+    yaw, tilt = head[:, :2].T[:, :, None]
     dx, dy, dz = np.moveaxis(local, -1, 0)
     dy = dy - 1.36
     x = dx*np.cos(yaw)-dz*np.sin(yaw)
@@ -85,11 +86,49 @@ def project(local, head):
     left, right = x+.034, x-.034
     valid = (z >= .03) & (np.abs(y) <= z*9/16)
     eyes = np.stack((valid & (np.abs(left) <= z), valid & (np.abs(right) <= z)), axis=-1)
+    return eyes, left, right, y, z
+
+
+def project(local, head):
+    eyes, left, right, y, z = stereo(local, head)
+    gx, gy = head[:, 2:].T[:, :, None]
     # The model's angular chart uses atan(X/Z), atan(Y/Z). Average the
     # two horizontal bearings to compare to the common gaze, not either retina.
     ax = .5*(np.arctan2(left, z)+np.arctan2(right, z))
     error = np.degrees(np.hypot(ax-gx, np.arctan2(y, z)-gy))
     return eyes, error
+
+
+def pinch_fovea(local, head, contacts, vergence):
+    """Foveal disk in the angular chart of each eye. Denominator = eligible hand-frames."""
+    v = np.asarray(vergence, dtype=float)
+    valid = np.isfinite(v) & np.isfinite(head).all(axis=1)
+    if not valid.any():
+        return None
+    # arm.gd sets hand.basis = base.basis. Forward is -Z in chassis coordinates.
+    eyes, left, right, y, z = stereo(local - np.array([0., 0., .175]), head)
+    # Invert optics.py and measure radial eccentricity as in vision/eye.py.
+    dy = np.arctan2(y, z) - head[:, 3:4]
+    for k, x in enumerate((left, right)):
+        dx = np.arctan2(x, z) - head[:, 2:3] - (.5 if k == 0 else -.5)*v[:, None]
+        eyes[:, :, k] &= np.hypot(dx, dy) <= np.radians(FOVEA_DEG)
+
+    def summarize(mask):
+        n = int(mask.sum())
+        hits = eyes[mask]
+        result = dict(n=n)
+        for key, values in (("left", hits[:, 0]), ("right", hits[:, 1]),
+                            ("either", hits.any(axis=1)), ("both", hits.all(axis=1))):
+            count = int(values.sum())
+            result[key] = dict(count=count, fraction=count/n if n else None)
+        return result
+
+    def split(eligible):
+        return dict(contact=summarize(eligible & contacts), no_contact=summarize(eligible & ~contacts))
+
+    return dict(**split(valid[:, None]), valid_frames=int(valid.sum()), missing_frames=int((~valid).sum()),
+                hands={name: split(valid[:, None] & (np.arange(local.shape[1]) == i))
+                       for i, (name, _, _) in enumerate(HANDS[:local.shape[1]])})
 
 
 def metrics(eyes, errors, contacts, path):
@@ -216,6 +255,7 @@ def analyze(rows, *, shifts=99):
     return dict(frames=len(samples), elapsed_s=samples[-1].elapsed, body_s=round(samples[-1].body_s, 4),
                 arms=len(hands), recorded_palm_frames=len(measured), max_encoder_error_m=max(measured, default=None),
                 observed=observed, hands=hands, stops=neck_stops(head),
+                pinch_fovea=pinch_fovea(local, head, contacts, [s.vergence for s in samples]),
                 controls=controls(local, head, contacts, path, observed, shifts),
                 grabs=grabs(samples, head, eyes), rewind=closest(samples, eyes, errors, contacts))
 

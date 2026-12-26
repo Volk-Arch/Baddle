@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import shutil
 import sys
 
 import numpy as np
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -69,9 +71,56 @@ class ExpectationTrace:
         return record
 
 
+class FovealTrace:
+    """Compare consecutive foveal samples to the *earlier* expectation.
+
+    The two appearances use the same background and projection. A new target
+    can neither improve nor spoil the score of the preceding movement.
+    """
+    def __init__(self):
+        self.previous = None
+
+    def read(self, rt):
+        from vision.eye import VIEW_PARTS, view_at
+        eye = rt.vision._sight
+        if eye is None:
+            self.previous = None
+            return None
+        # No grouping mask or accumulated texture from outside the fovea.
+        view = view_at(eye, [eye.gaze], None, None, VIEW_PARTS)
+        return self.compare(rt.substrate.belief_core, rt.thing.cortex, view,
+                            continuous=rt.vision._current is not None)
+
+    def compare(self, bc, cortex, view, *, continuous):
+        import torch
+        last, self.previous = self.previous, None
+        if not np.isfinite(view).all() or not np.ptp(view):
+            return None
+        sample = cortex._units(view)
+        code = cortex.codes(view)
+        goal = bc.expectation()
+        if goal is not None and goal.norm() > 0 and code.norm() > 0:
+            self.previous = goal.clone(), code, sample - code
+        if last is None:
+            return None
+        target, start, background = last
+        end = sample - background
+        if end.norm() == 0:
+            return None
+        phases = bc.project_rows(torch.cat((start, end)))
+        z = torch.exp(1j * phases).to(target.dtype)
+        before, after = ((z @ target.conj()).real / (np.sqrt(bc.n) * target.norm())).tolist()
+        return dict(before=before, after=after, gain=after-before, continuous=continuous)
+
+
 class ObservedRuntime(Runtime):
     """Read the same probes by value before and after each ordinary consolidation."""
     observer = None
+    right_frame = None
+
+    def see(self, frame, frame_right, law, dt, *, defer_gaze=False):
+        self.right_frame = frame_right
+        return super().see(frame, frame_right, law, dt, defer_gaze=defer_gaze)
 
     def sleep(self, span_s=SLEEP_S):
         obs = self.observer
@@ -81,6 +130,7 @@ class ObservedRuntime(Runtime):
             before = obs.responses()
             info = super().sleep(span_s)
             obs.trace.history.clear()
+            obs.fovea.previous = None
             obs.sleeps.append(dict(at=stamp(), frame=obs.learner.steps, exposure_s=self._clock,
                                    span=span_s, terminal=obs.stopped, before=before,
                                    after=obs.responses(), replay=info))
@@ -89,10 +139,12 @@ class ObservedRuntime(Runtime):
 
 
 class Lesson(ObservedLife):
-    def __init__(self, rt, out, seconds, images, log, audio, continuous, velocity=False):
+    def __init__(self, rt, out, seconds, images, log, audio, continuous, velocity=False, *, right=None):
         super().__init__(rt, "lesson", out, seconds, images, log, continuous=continuous, velocity=velocity)
         self.audio = audio
+        self.right = right
         self.trace = ExpectationTrace()
+        self.fovea = FovealTrace()
         self.sleeps = []
         self.stopped = False
 
@@ -118,6 +170,14 @@ class Lesson(ObservedLife):
         sight = self.rt.vision._sight
         self.stats["vergence"] = None if sight is None else float(sight.verge)
         self.stats["retinal_overlap"] = self.rt.gaze.retinal_overlap
+        self.stats["fovea"] = self.fovea.read(self.rt)
+        # Keep the original three-view file compatible with existing players.
+        if self.right is not None and self.rt.right_frame is not None:
+            with BytesIO() as buf:
+                Image.fromarray(self.rt.right_frame).save(buf, "JPEG", quality=85)
+                self.stats["right_offset"] = self.right.tell()
+                self.stats["right_bytes"] = self.right.write(buf.getvalue())
+            self.right.flush()
         self.stats["goal"] = self.trace.read(self.rt.substrate.belief_core, self.learner.channels,
                                              self.learner.elapsed)
         self.audio.write(exposure.pcm)
@@ -154,8 +214,9 @@ def main(out, seconds, continuous=True, *, velocity=False):
                                 voice="wave", labels=False, audio_rate=mentor_voice.RATE))
     save(rt, out/"initial.baddle")
     with (out/"views.bin").open("xb") as images, (out/"room.pcm").open("xb") as audio, \
+            (out/"right.bin").open("xb") as right, \
             (out/"timeline.jsonl").open("x", encoding="utf-8") as log:
-        life = Lesson(rt, out, seconds, images, log, audio, continuous, velocity=velocity)
+        life = Lesson(rt, out, seconds, images, log, audio, continuous, velocity=velocity, right=right)
         rt.observer = life
         life.start()
         life.thread.join()
