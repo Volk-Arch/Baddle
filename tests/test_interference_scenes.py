@@ -77,13 +77,15 @@ class InterferenceAndScenesTests(TestCase):
             frame = room.drive()
             gap0 = frame.state["cradle"]["gate1_gap"]
             self.assertGreater(gap0, 0.05)
-            # Прямая проверка механики раздвижных створок: руки разводятся в стороны → щель открывается!
-            spread = {**dict.fromkeys(room.ports, 0.0), "slide": 0.9, "left_slide": -0.9, "lift": 0.4, "left_lift": 0.4, "reach": 0.35, "left_reach": 0.35}
+            # Прямая проверка механики распашных шторок: толчок руками вперёд открывает створки и пропускает Baddle!
+            push = {**dict.fromkeys(room.ports, 0.0), "drive": 0.65, "slide": 0.25, "left_slide": -0.25,
+                    "lift": 0.35, "left_lift": 0.35, "reach": 0.85, "left_reach": 0.85}
             max_gap = gap0
-            for _ in range(18):
-                frame = room.drive(spread)
+            for _ in range(30):
+                frame = room.drive(push)
                 max_gap = max(max_gap, frame.state["cradle"]["gate1_gap"])
-            self.assertGreater(max_gap, gap0 + 0.04, "раздвижные стенки должны свободно открываться руками")
+            self.assertGreater(max_gap, gap0 + 0.30, "шторки должны широко распахиваться от рук")
+            self.assertGreater(frame.state["cradle"]["progress_z"], 0.40, "Baddle должен свободно проходить за створку")
 
         # Живой Baddle в `cradle` без скрипта сам сразу находит стенки руками (касания > 0)!
         with Room("cradle", dual=True, continuous=False, effort=True) as room:
