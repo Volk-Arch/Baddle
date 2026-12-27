@@ -78,7 +78,7 @@ class RoomBody:
         self.strength = math.sqrt(bc.n / len(SENSES))
         self.prev = None
         self.steps = self.touches = self.updates = 0
-        self.motion_sample = None  # one measured comparison, for passive observers only
+        self.motion_sample = None
         self.comparison = None
         self.channels = ["room." + p for p in self.ports]
         couple_drive(bc, self.channels)
@@ -254,7 +254,7 @@ def telemetry(frame, applied, learner=None):
     fields = ("zone", "region", "hour", "pose", "yaw", "in_car", "route", "hits", "distance")
     stats = {key: frame.state[key] for key in fields}
     stats.update(body=frame.senses.body, motors=applied)
-    history = getattr(frame, "history", None)
+    history = frame.history if hasattr(frame, "history") else None
     if history is not None and history.loads is not None:
         stats["loads"] = dict(zip(LOAD_SENSES, history.loads.mean(axis=0, dtype=np.float64).tolist(), strict=True))
     # External measuring instruments only. Never pass these fields to respond().
@@ -270,9 +270,11 @@ def telemetry(frame, applied, learner=None):
             stats["end_contact"] = {k: float(frame.history.body[-1, learner.senses.index(k)])
                                     for k in learner.contacts}
         stats.update(touches=learner.touches, updates=learner.updates, prediction=learner.comparison,
+                     settled=learner.motion_sample is not None,
                      body_s=learner.elapsed, exposure_s=learner.steps * DT, gaze=learner.rt.gaze.eye,
                      substrate_s=learner.rt._clock - learner.started,
-                     retinal_overlap=learner.rt.gaze.retinal_overlap)
+                     retinal_overlap=learner.rt.gaze.retinal_overlap,
+                     spatial_overlap=learner.rt.gaze.spatial_overlap)
         if learner.effort:
             stats.update(load_s=learner.load_s, effort=learner.rt.acts.tone)
     return stats

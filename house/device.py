@@ -42,6 +42,7 @@ def capture(io, body, held=(), pool=None) -> None:
         t.copy_(k)
     io.graph = torch.cuda.CUDAGraph()
     released()
+    torch.cuda.synchronize()
     with torch.cuda.graph(io.graph, pool=pool, capture_error_mode="thread_local"):
         io.out = body(io)
     released()

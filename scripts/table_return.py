@@ -212,7 +212,7 @@ def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, in
     # Equal pixels alone are insufficient. Reject drift in the actual
     # trajectory or the fields that can affect the first released command.
     live = sha256(json.dumps(exposure, sort_keys=True, allow_nan=False).encode())
-    for field in (bc.H, bc.expectation(), bc._polarization, bc._motor_wave, bc._direct_wave, bc._opening,
+    for field in (bc.H, bc.expectation(), bc._motor_wave, bc._direct_wave, bc._opening,
                   bc._MM_tot if bc.MM is not None else None, bc._front[1]):
         if field is not None:
             live.update(field.detach().cpu().numpy().tobytes())

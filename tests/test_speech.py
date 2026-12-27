@@ -259,9 +259,10 @@ class SpeechTests(TestCase):
         echo.onset(bc, "radio", bc._r(row), start=0)
         key = bc.wrap(1, stream="radio")
         y = bc._bond_read(bc._MK_tot, bc._row_phase(bc._r(key)))
+        from memory.crystal import EAR
         from house.device import torch_device
         torch, _ = torch_device()
-        torch.testing.assert_close(y, .75*bc._z(sound) + .5*bc._z(body))
+        torch.testing.assert_close(y, .75*bc.medium.wire(bc._z(sound), EAR) + .5*bc.Z[bc._r("тело:толчок")])
         self.hc.lay(key)
         self.assertEqual(set(bc.now().provenance(key)[0]), {row, "тело:толчок"})
         line, = recalled(self.state, [], selected=[key])

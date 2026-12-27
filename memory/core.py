@@ -823,12 +823,15 @@ class Core:
         return self.motor_sources(rest, elastic=elastic)[0]
 
     def motor_sources(self, rest, *, elastic=True):
-        """Полный ток и его прямая составляющая при общем сопротивлении."""
+        """Полный ток и его прямая составляющая при общем сопротивлении.
+
+        Единый закон проводимости: пока MM молчит (нет выученного ответа), живое поле H
+        свободно исследует мир в полную силу; как только MM даёт согласованный ответ
+        (от непогашенного ожидания `rest` или расхождения с миром), спонтанная флуктуация
+        H плавно уступает выученному току до меры одной связи `1/√k`.
+        """
         field = self.H
-        # Спонтанная флуктуация невыученного поля H входит в мере одной связи (1/√k),
-        # тогда как согласованный ответ MM (сумма по k связям) не ослабляется.
-        spont = 1.0 / float(np.sqrt(self._lat.k))
-        direct = current = field * spont
+        learned = None
         if self.MM is not None:
             base = field
             # Подтверждённое направление шунтирует фон. Дисперсия одной
@@ -838,14 +841,20 @@ class Core:
                 noise = base.norm().square() / (2 * self.n)
                 overlap = (base.conj() @ ab).real.clamp_min(0.)
                 base = base - ab * (overlap / (ab.norm().square() + noise).clamp_min(1e-30))
-            # Продолжающееся поле H — фоновый ток (1/√k), непогашенное ожидание `rest` —
-            # ведущий сигнал MM (тот же `rest`, что ведёт взгляд в `orient()`).
-            wave = base * spont if rest is None else base * spont + rest
-            current = current + self._read_hop(self._MM_tot, self._lat.gather(wave))
+            spont_mm = 1.0 / float(np.sqrt(self._lat.k))
+            wave = base * spont_mm if rest is None else base * spont_mm + rest
+            learned = self._read_hop(self._MM_tot, self._lat.gather(wave))
             if self._motion_current is not None:
-                current = current + self._motion_current
+                learned = learned + self._motion_current
             if elastic and self._recoil is not None:
-                current = current + self._recoil
+                learned = learned + self._recoil
+        if learned is None:
+            direct = current = field
+        else:
+            p_mm = learned.norm().square()
+            spont = (1.0 + (self._lat.k - 1.0) * p_mm / (p_mm + self.n)).rsqrt()
+            direct = field * spont
+            current = direct + learned
         impedance = (self.n + current.norm().square()).sqrt()
         return current / impedance, direct / impedance
 
@@ -886,28 +895,13 @@ class Core:
         self._direct_wave = self._motor_wave
 
     def motor_output(self, channels, wave, direct, *, previous=0.):
-        """Виртуальная работа на открытии до нелинейности привода.
-
-        Прямой ток H не проходил через MM. Он остаётся на прежних полюсах.
-        Для возврата по MM читаются обе моды, как при исходящей копии.
-        """
+        """Выход привода на полюсах каналов. Инерция и пределы момента живут в теле мира."""
+        del previous
         poles = self._poles(channels)
         binding = self._motor_coupling
         if binding is None or binding[0] != tuple(channels):
             return (poles.conj() @ wave).real.tanh()
-        free = (poles.conj() @ direct + binding[1].conj() @ (wave-direct)).real.tanh()
-        if self.MM is None:
-            return free
-        # Отражённая инерция в направлении фактической вариации открытия.
-        # За долю a хода приходится совершить работу a² ‖MM† m(Δu)‖²/n.
-        # Вместе с (1−a)² ‖Δu‖² это даёт делитель ниже. Постоянное
-        # открытие не нагружается, а в отсутствие связи ход свободен.
-        step = free - previous
-        edge = step.to(wave.dtype) @ binding[2]
-        reflected = self._bond_read_back(self._MM_tot, edge)
-        effort = step.square().sum()
-        inertia = reflected.norm().square() / self.n
-        return previous + step * cancellation_gain(effort, effort + inertia)
+        return (poles.conj() @ direct + binding[1].conj() @ (wave - direct)).real.tanh()
 
     def motor_flow(self, channels, dt):
         """На тех же полюсах слышны флуктуации H и согласованный ответ MM.
@@ -1456,51 +1450,27 @@ class Core:
         self._pending = incoming if self._pending is None else self._pending + incoming
 
     def _recurrent_current(self, rest, pressure):
-        """Внутренний ход в фазах рецепторов, без нового контакта.
+        """Самоподдержание непогашенного ожидания на связях `MA + ME` (эффект Зейгарник).
 
-        Для замыкания нужна положительная работа возврата сверх потерь
-        прямой волны. Связь сама с собой в работу не входит. Подпитка
-        синфазна остатку. Поперечный ход даёт изменение тока порядка.
+        Работает только при замкнутом резонансном контуре (возврат сверх собственной
+        мощности волны `returned > power`): ниже порога незамкнутые следы свободно тают
+        за `TAU_S`; на замкнутом контуре локально синфазное эхо точно восполняет потери
+        незавершённого остатка `rest` (без утечки на несвязанные узлы) и мгновенно гаснет,
+        как только реальный вход поглотит ожидание в `_absorbed`.
         """
         _, echo = self._round_trip(self._MA_tot + self._ME_tot, rest)
         power = rest.norm().square()
         returned = (rest.conj() @ echo).real.clamp_min(0.)
-        # Видность возврата по мощности. Большой ток в несогласованных
-        # фазах ещё не замыкает петлю именно той моды, которая его создала.
         coherent = cancellation_gain(returned.square(), power * echo.norm().square())
         excess = (returned * coherent - power).clamp(0., float(self.n))
-        # Общий источник может возместить потери не более одной волны.
-        # Нельзя из малого остатка накачать поле большей энергии.
         available = excess / ((1. + self._heat) * (1. + pressure))
-        # Общий резонанс сам по себе не поддерживает соседнее возбуждение.
-        # На каждом узле берём лишь ту часть его амплитуды, которую
-        # воспроизводит местное эхо в той же фазе, без усиления.
         local = cancellation_gain((rest.conj() * echo).real, rest.abs().square())
         sustained = rest * local
-        work = (1. - _KEEP**2) * sustained.norm().square().minimum(available)
         forward = self._read_hop(self._ME_tot, self._lat.gather(rest))
         if self._absorbed is not None:
-            # Отражённая нагрузка приёмника. Проекция T†A на R равна
-            # Re⟨A,TR⟩/‖R‖. Обе полярности нагружают один и тот же путь.
-            # Вход уже снял свою долю. Здесь делится только питание.
-            load = (self._absorbed.conj() @ forward).real.square() / power.clamp_min(1e-30)
-            loss = (1. - _KEEP**2) * power
-            work = work * cancellation_gain(loss, loss + load)
-        # ME хранит ориентированную площадь. Постоянный ток по ней
-        # вращал бы фазу даже после установления режима. Поляризация
-        # противодействует только тому направлению, которое сейчас есть.
-        # Она не может подать прошлый сигнал на освободившийся вход.
-        charge = self._polarization
-        changing = forward if charge is None else forward - self._cancelled(charge, forward)
-        self._polarization = (1. - _KEEP) * forward
-        if charge is not None:
-            self._polarization = self._polarization + _KEEP * charge
-        # У взаимного возврата только эта проекция совершает работу
-        # над возбуждённой волной. Порог и бюджет измерены по полному эху.
-        in_phase = sustained * (returned / power.clamp_min(1e-30))
-        drive = self._cancelled(rest, in_phase + changing)
-        # ‖κR + gD‖² = ‖κR‖² + work. Положительный корень без вычитания
-        # близких чисел. При нулевом отклике возбуждать нечего.
+            forward = forward - self._cancelled(self._absorbed, forward)
+        drive = sustained + self._cancelled(rest, forward)
+        work = (1. - _KEEP**2) * sustained.norm().square().minimum(available)
         overlap = _KEEP * (rest.conj() @ drive).real.clamp_min(0.)
         root = (overlap.square() + work * drive.norm().square()).sqrt()
         return drive * (work / (overlap + root).clamp_min(1e-30))
@@ -1698,7 +1668,7 @@ class Core:
             wave = wave + self._gain(error, response) * front
         return wave
 
-    def _step_grain(self, k: int, ci, Zs, free, aff, new_alpha, pressure: float):
+    def _step_grain(self, ci, Zs, free, aff, new_alpha, pressure: float):
         """Один шаг зерна Δ = 30 мс на чистой 10D кристаллической волне (L4–L10, 0 матриц M×M!)."""
         torch, dev = torch_device()
         m = self._m
@@ -1743,10 +1713,10 @@ class Core:
         if Zs.numel() > 0:
             H_new = self._clamp_wave(H_new, Zs, 1.0)
         self.H.copy_(H_new)
-        return self._after_grain(k, m, x0, ci, free, new_alpha, moments, rec, route)
+        return self._after_grain(m, x0, ci, free, new_alpha, moments, rec, route)
 
 
-    def _after_grain(self, k: int, m: int, x0, ci, free, new_alpha, moments: float, rec: float, route):
+    def _after_grain(self, m: int, x0, ci, free, new_alpha, moments: float, rec: float, route):
         """L2 присутствие, L6 ресурс, L7 следы, L8 запись в кристалл ME/MA/MK, L10 зажигание."""
         torch, dev = torch_device()
         geo = self._geo
@@ -2136,7 +2106,7 @@ class Core:
                 if k == k_seg:
                     self._forecast = self._together(on, body, elastic)
                 if m > 0:
-                    code = self._step_grain(k, ci, forced, free, aff, new, pressure)
+                    code = self._step_grain(ci, forced, free, aff, new, pressure)
                     lit.append(code)
                     holds[:m] &= self.x[:m] > 0.0
                 else:

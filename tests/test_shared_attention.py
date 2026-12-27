@@ -136,7 +136,7 @@ class SharedAttentionTests(TestCase):
         prio[4, eye.spokes // 2] = 2.0  # периферийный отвлекающий пик
         seen = np.ones_like(prio, dtype=bool)
         sight = SimpleNamespace(gaze=(0., 0.), seen=seen, ecc=eye.ecc_of(), alpha=eye.alpha)
-        fld = SimpleNamespace(held_shift=lambda: (0., 0.), unabsorbed=0.1)  # taken = 0.9!
+        fld = SimpleNamespace(held_shift=lambda: (0., 0.), unabsorbed=0.1, unexplained=None)  # taken = 0.9!
         own = dict(turn=(0., 0.), neck=None, step_s=MOMENT_S, ahead=0.)
         overlap = np.zeros_like(prio)
         overlap[0, 0] = 1.0  # движение руки совпало с прогнозом MM прямо в фовее!

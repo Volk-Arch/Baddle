@@ -66,7 +66,6 @@ class BeliefCore(Core):
         self._skin_rows = set()
         self._ax_buf, self._zc_buf = None, None
         self._forecast = self._pending = self._absorbed = self._heat = None
-        self._polarization = None
         self.holding_loss = self.confirmed_energy = self.return_energy = 0.
         self.release_motion()
         self._front = None
@@ -264,7 +263,6 @@ class BeliefCore(Core):
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
         self._forecast = self._pending = self._absorbed = self._heat = None
-        self._polarization = None
         self.holding_loss = self.confirmed_energy = self.return_energy = 0.
         self.release_motion()
         self._light.clear()
@@ -600,7 +598,7 @@ class BeliefCore(Core):
 
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
-        basis = d.get("contact_basis", 0)
+        basis = d["contact_basis"] if "contact_basis" in d else 0
         if basis not in (0, 1) or (basis and "contact_sites" not in d):
             raise ValueError("Unknown or incomplete contact basis")
         inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]),
