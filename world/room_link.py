@@ -32,7 +32,7 @@ LOAD_SENSES = (_ARM_LOADS + tuple("left_" + key for key in _ARM_LOADS)
                + _TENSIONS + tuple("left_" + key for key in _TENSIONS))
 SHAPE = (216, 384, 3)
 SITES = ("home", "screen", "street", "garage", "car", "track", "park", "school", "library", "terminal",
-         "lab", "workshop", "bench", "night", "tables", *mentor_voice.SITES)
+         "lab", "workshop", "bench", "night", "tables", "cradle", "tilt", *mentor_voice.SITES)
 
 
 def anatomy(dual: bool):
