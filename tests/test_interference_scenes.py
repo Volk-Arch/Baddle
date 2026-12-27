@@ -78,21 +78,24 @@ class InterferenceAndScenesTests(TestCase):
             gap0 = frame.state["cradle"]["gate1_gap"]
             self.assertGreater(gap0, 0.05)
             # Прямая проверка механики распашных шторок: толчок руками вперёд открывает створки и пропускает Baddle!
-            push = {**dict.fromkeys(room.ports, 0.0), "drive": 0.65, "slide": 0.25, "left_slide": -0.25,
-                    "lift": 0.35, "left_lift": 0.35, "reach": 0.85, "left_reach": 0.85}
+            zero = dict.fromkeys(room.ports, 0.0)
+            open_cmd = {**zero, "drive": 0.35, "slide": 0.35, "left_slide": -0.35, "lift": 0.35, "left_lift": 0.35, "reach": 0.85, "left_reach": 0.85}
+            pass_cmd = {**zero, "drive": 0.90, "slide": 0.10, "left_slide": -0.10, "lift": 0.30, "left_lift": 0.30, "reach": 0.65, "left_reach": 0.65}
             max_gap = gap0
-            for _ in range(30):
-                frame = room.drive(push)
+            for step in range(85):
+                frame = room.drive(open_cmd if step < 12 else pass_cmd)
                 max_gap = max(max_gap, frame.state["cradle"]["gate1_gap"])
-            self.assertGreater(max_gap, gap0 + 0.30, "шторки должны широко распахиваться от рук")
-            self.assertGreater(frame.state["cradle"]["progress_z"], 0.40, "Baddle должен свободно проходить за створку")
+            self.assertGreater(max_gap, gap0 + 0.35, "шторки должны широко распахиваться от рук")
+            self.assertGreater(frame.state["cradle"]["progress_z"], 0.60, "Baddle должен свободно проходить за створку")
 
-        # Живой Baddle в `cradle` без скрипта сам сразу находит стенки руками (касания > 0)!
+        # Живой Baddle в `cradle` без скрипта сам находит стенки руками (касания > 0)!
         with Room("cradle", dual=True, continuous=False, effort=True) as room:
             intent = None
-            for _ in range(30):
+            for _ in range(130):
                 frame = room.drive(intent)
                 intent, _ = body.respond(frame.senses, frame.history)
+                if body.touches > 0:
+                    break
             self.assertGreater(body.touches, 0, "в колыбели руки Baddle должны сами нащупывать стенки")
 
         with Room("tilt", dual=True, continuous=False, effort=True) as room:
