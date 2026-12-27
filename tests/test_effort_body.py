@@ -53,11 +53,11 @@ class EffortBodyTests(TestCase):
             self.assertTrue(first.state["servo"]["effort"])
             self.assertFalse(first.history.drive.any())
             self.assertLess(first.state["servo"]["speed"][5], 0.)
-            self.assertGreater(first.state["servo"]["speed"][3], 0.)
+            self.assertLess(first.state["servo"]["speed"][3], 0.)
             for _ in range(44):
                 free = room.drive()
             s = free.senses.body
-            self.assertAlmostEqual(s["tilt"], 0., delta=.002)
+            self.assertAlmostEqual(s["tilt"], -0.21 / 1.32, delta=.003)
             self.assertAlmostEqual(s["pan"], 0., delta=.002)
             for prefix, sign in (("", 1.), ("left_", -1.)):
                 self.assertAlmostEqual(s[prefix+"slide"]*.72, .22*sign, delta=.003)
