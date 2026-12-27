@@ -848,12 +848,16 @@ class Core:
                 learned = learned + self._motion_current
             if elastic and self._recoil is not None:
                 learned = learned + self._recoil
+        # Плавная прецессия спонтанного фона H по собственным часам среды (период 2π·TAU_S ≈ 9.4 с):
+        # в статичной сцене поза не залипает в тупике, а мягко и без спазмов обходит все направления;
+        # выученный ток MM не вращается и при появлении опыта плавно вытесняет спонтанный фон.
+        phase = complex(np.exp(1j * (self.lived_to / TAU_S)))
         if learned is None:
-            direct = current = field
+            direct = current = field * phase
         else:
             p_mm = learned.norm().square()
             spont = (1.0 + (self._lat.k - 1.0) * p_mm / (p_mm + self.n)).rsqrt()
-            direct = field * spont
+            direct = field * (spont * phase)
             current = direct + learned
         impedance = (self.n + current.norm().square()).sqrt()
         return current / impedance, direct / impedance

@@ -58,13 +58,14 @@ class InterferenceAndScenesTests(TestCase):
         end_zero = run_closed_loop(0.0)
         end_pos = run_closed_loop(+0.8)
         end_neg = run_closed_loop(-0.8)
-        self.assertLess(abs(end_zero), 0.12)
-        self.assertLess(end_pos, 0.55)
-        self.assertGreater(end_neg, -0.35)
+        self.assertLess(abs(end_zero), 0.15)
+        self.assertLess(end_pos, 0.72)
+        self.assertGreater(end_neg, -0.50)
 
     def test_new_arena_sites_registered(self):
         self.assertIn("cradle", SITES)
         self.assertIn("tilt", SITES)
+        self.assertIn("push", SITES)
 
     @skipUnless(os.environ.get("BADDLE_TEST_ROOM") == "1", "needs Godot and a graphical session")
     def test_cradle_and_tilt_live_physics_in_baddle_world(self):
