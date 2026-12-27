@@ -81,7 +81,7 @@ class InnerEye:
 
     __slots__ = ("eye", "V", "_ecc", "_alpha", "_width", "_theta", "_sig", "_fsig", "_c", "_rec", "_graph_pool",
                  "_mu0", "_e0", "_g0", "_rot", "_d0", "_foe", "_area", "_P0", "loom", "tex",
-                 "lum", "col", "alive", "zl0", "seen0", "slip", "magno", "travel", "look_out", "unabsorbed")
+                 "lum", "col", "color_rest", "alive", "zl0", "seen0", "slip", "magno", "travel", "look_out", "unabsorbed")
 
     def __init__(self):
         self.eye = default_eye()
@@ -90,6 +90,7 @@ class InnerEye:
         self.tex = None  # слой: энергия по ориентациям
         self.lum = None  # слой: светлота, уровни серого
         self.col = None  # слой: цвет, единицы камеры
+        self.color_rest = None
         self.alive = None  # ретинотопный след самодвижущихся агентов (едет с миром, тает с TAU_S)
         self.zl0 = None  # прошлый взгляд мелких клеток левого глаза: моды, нормированные порознь (сравнение — свой ход)
         self.seen0 = None
@@ -261,6 +262,10 @@ class InnerEye:
         self.lum.copy_(pl + cl * (flum - pl))
         # цвет не читан — nan, не 0: серое — тоже прочтение и стирает цвет
         cs = cl * torch.isfinite(fcol.real).to(torch.float32)
+        # Оппонентные фазы сравниваются с перенесённым цветом до записи.
+        # Канал работает и при подавлении движения копией скачка глаза.
+        gain = cancellation_gain((fcol * pc.conj()).real, pc.abs().square())
+        self.color_rest.copy_(torch.where(cs > 0., (fcol - gain * pc).abs(), 0.))
         self.col.copy_(torch.where(cs > 0.0, pc + cs * (fcol - pc), pc))
         return left
 
@@ -766,6 +771,7 @@ class InnerEye:
             self.tex = torch.zeros(self._dev().fine.shape + (self._theta.size,), dtype=torch.float32, device=dev)
             self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
             self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
+            self.color_rest = torch.zeros_like(self.lum)
             self.alive = torch.zeros(shape, dtype=torch.float32, device=dev)
             self.zl0 = torch.zeros(self._dev().fine.shape + (self._theta.size,), dtype=torch.complex64, device=dev)
             self.seen0 = torch.zeros(self._dev().fine.shape, dtype=torch.bool, device=dev)

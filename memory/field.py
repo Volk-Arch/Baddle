@@ -52,7 +52,8 @@ class BeliefCore(Core):
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
         self._skin_hops = {}
         self._ax_buf, self._zc_buf = None, None
-        self._forecast = self._pending = self._absorbed = None
+        self._forecast = self._pending = self._absorbed = self._heat = None
+        self.holding_loss = self.confirmed_energy = 0.
         self.release_motion()
         self._front = None
         self._rp_cache: dict = {}
@@ -99,6 +100,10 @@ class BeliefCore(Core):
     @property
     def H(self):
         return self.medium.field
+
+    def last_input(self, row: int):
+        """Свежая фаза входа до усреднения в строке памяти, без воспроизведения."""
+        return next((z for r, _, _, z, dream, _ in reversed(self._src) if r == row and not dream), None)
 
     def input(self, area: int, wave, t0: float, t1: float, onset: bool = True, key: "str | None" = None,
               label: "str | None" = None, replay: bool = False,
@@ -205,7 +210,8 @@ class BeliefCore(Core):
             self._age(slept)
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
-        self._forecast = self._pending = self._absorbed = None
+        self._forecast = self._pending = self._absorbed = self._heat = None
+        self.holding_loss = self.confirmed_energy = 0.
         self.release_motion()
         self._light.clear()
         self._incident.clear()

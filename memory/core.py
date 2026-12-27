@@ -29,6 +29,7 @@ _M_STEPS = int(round(GRAIN_S / (0.25 * 0.01)))
 LADDER = 5
 TAU_PTP_S = 60.0
 _KEEP = float(np.exp(-GRAIN_S / TAU_S))
+_RECOVER = float(np.exp(-GRAIN_S / TAU_REC_S))
 AGE_GRAINS = int(round(1.0 / GRAIN_S))   # старение 5-ступенчатой лестницы раз в 1 с мира (τ_PTP=60 с → точность 99.98%, в 5× быстрее!)
 _R: dict = {}
 
@@ -173,20 +174,27 @@ class Core:
         """Только согласованная часть встречной волны, без усиления."""
         return self._gain(signal, reply) * reply
 
-    def _resonance(self, expected, modes, observed=None):
-        """Каждый контакт возвращает лишь согласованную амплитуду своей моды.
-        Совпадающие контакты делят доступную мощность обеих волн.
+    def _resonance(self, expected, modes, observed):
+        """В каждой моде встречаются доли действительно пришедших волн.
+        Вклад контакта уже несёт амплитуду. Дробление его на несколько
+        синфазных контактов не меняет долю, которую они могут вернуть.
         """
         if not modes:
             return expected * 0
         torch, _ = torch_device()
         v = torch.stack(modes)
-        amplitude = (v.conj() @ expected).real
-        if observed is not None:
-            amplitude = amplitude.minimum((v.conj() @ observed).real)
-        reply = v.T @ (amplitude.clamp_min(0) / self.n).to(v.dtype)
-        reply = self._cancelled(expected, reply)
-        return reply if observed is None else self._cancelled(observed, reply)
+        incident = (v.conj() @ observed).real
+        overlap = (v.conj() @ expected).real
+        # При убывании контакта обе проекции меняют знак. Если встречные
+        # контакты взаимно стёрлись, их отдельная доля неразличима.
+        # На уровне шума одной квадратуры остаётся общая доля фронта.
+        common = self._gain(expected, observed)
+        noise = .5 * v.abs().square().mean(1) * observed.norm().square()
+        power = incident.square()
+        share = cancellation_gain(overlap * incident, power)
+        share = common + cancellation_gain(power, noise) * (share - common)
+        reply = v.T @ share.to(v.dtype)
+        return self._cancelled(observed, self._cancelled(expected, reply))
 
     def counterwave(self, wave, prediction=None):
         """Чтение MA без записи. Возвращает остаток входа, причину в координатах hop и остаток после возврата."""
@@ -722,7 +730,7 @@ class Core:
     def expect_motion(self, prediction):
         """Начало экспозиции. У пассивного наблюдателя нет копии команды."""
         self._efference = self._front, prediction
-        self._motion_unmet = self._motion_current = None
+        self._motion_unmet = self._motion_current = self._motion_load = None
 
     def settle_motion(self, motor, dt):
         """Встреча на границе экспозиции. Измерение и прогноз одного сдвига
@@ -748,9 +756,9 @@ class Core:
         # Обратный ток по тем же рёбрам ДО их записи. Своя только что
         # выписанная связь не может служить свидетельством увиденного.
         if self.MM is not None:
-            residual = observed if result is None else result.residual
-            flow = self._read_hop(self._MM_tot, residual)
             if before is not None and self._front is not None:
+                residual = observed if result is None else result.residual
+                flow = self._read_hop(self._MM_tot, residual)
                 # В полюсах отделяем уже ушедший импульс. В его направлении
                 # остаётся нагрузка, независимая волна может возбудить привод.
                 load = 0. if motor is None else self._cancelled(flow, motor)
@@ -758,12 +766,20 @@ class Core:
                 # Доля мощности свободного отклика в паре вход ↔ ответ.
                 # Ток переносит амплитуду, поэтому берём корень из доли.
                 power = free.norm().square()
-                share = cancellation_gain(power, power + residual.norm().square())
-                self._motion_current = free * share.sqrt() - load / np.sqrt(self._lat.k)
+                incident = residual.norm().square()
+                share = cancellation_gain(power, power + incident)
+                # Пассивный порт. В поле мощность измеряется на узел, у
+                # привода — на всю принятую моду. Обратный ток ограничен
+                # обоими источниками: 1/P = 1/P_отклика + 1/P_входа.
+                available = incident / self.n
+                transfer = cancellation_gain(available, available + power * share)
+                self._motion_current = free * (share * transfer).sqrt()
+                if motor is not None:
+                    self._motion_load = load * self.x_min
             elif result is not None:
-                # Без пары измерений нет хода. Одиночный контакт может
-                # только затормозить фоновую тягу при встрече с прогнозом.
-                self._motion_current = -flow / np.sqrt(self._lat.k)
+                # Без двух измерений нельзя отличить движение от уровня.
+                # Только совпадение с копией импульса нагружает его моду.
+                self._motion_load = self._read_hop(self._MM_tot, result.cancelled) * self.x_min
         if motor is not None and result is not None:
             self.motor_return(motor, result.error, dt)
         return result
@@ -774,7 +790,7 @@ class Core:
         return front if self._matched is None else front - self._matched
 
     def release_motion(self):
-        self._efference = self._matched = self._motion_current = self._motion_unmet = None
+        self._efference = self._matched = self._motion_current = self._motion_unmet = self._motion_load = None
 
     def motor_return(self, m, error, dt):
         """Ошибка Δu − MM†m действует на те же рёбра. Подвижность ограничена
@@ -807,10 +823,26 @@ class Core:
                 current = current + self._motion_current
         return current / (self.n + current.norm().square()).sqrt()
 
+    def motor_response(self, initial, drive, dt):
+        """Точный ход w' = a(d−w) − L⟨L,w⟩/T при постоянном токе и нагрузке.
+
+        L = отклик MM / √n, так что ‖L‖² — средняя мощность по узлам.
+        Вклад нагрузки в d‖w‖²/dt
+        равен −2|⟨L,w⟩|²/T. Поперечные моды сохраняют свободный ход.
+        """
+        a = 1 / MOMENT_S - 1j * self._lat.omega
+        free = drive + (initial - drive) * np.exp(-a * dt)
+        load = self._motion_load
+        if load is None:
+            return free
+        power = load.abs().square().sum()
+        rate = a + power / MOMENT_S
+        equilibrium = drive * (a / rate)
+        damped = equilibrium + (initial - equilibrium) * (-rate * dt).exp()
+        return free + load * ((load.conj() @ (damped - free)) / power.clamp_min(1e-30))
+
     def motor_advance(self, drive, dt):
-        """Точный перенос моторной волны при постоянном токе за интервал."""
-        carry = np.exp((1j * self._lat.omega - 1 / MOMENT_S) * dt)
-        self._motor_wave = drive + (self._motor_wave - drive) * carry
+        self._motor_wave = self.motor_response(self._motor_wave, drive, dt)
 
     def motor_flow(self, channels, dt):
         """На тех же полюсах слышны флуктуации H и согласованный ответ MM.
@@ -1331,7 +1363,25 @@ class Core:
         return res[:6]
 
     def _expect(self, incoming):
+        """Подпитка через ту же среду, в которой рассеивается остаток.
+        В единицах энергии одной волны проводимость по мощности 1/(1+Q).
+        """
+        if self._heat is not None:
+            incoming = incoming * (1. + self._heat).rsqrt()
         self._pending = incoming if self._pending is None else self._pending + incoming
+
+    def _dissipate(self):
+        """За зерно из свободной волны уходит (1−κ²)‖P−A‖²/n.
+        Погасившиеся составляющие не нагревают среду. Остывание идёт
+        в то же время восстановления, что и у проводимости сборок.
+        """
+        rest = self.expectation()
+        loss = rest.norm().square() * ((1. - _KEEP**2) / self.n)
+        self.holding_loss = self.holding_loss + loss
+        self._heat = loss if self._heat is None else self._heat * _RECOVER + loss
+        self._pending.mul_(_KEEP)
+        if self._absorbed is not None:
+            self._absorbed.mul_(_KEEP)
 
     def expectation(self):
         """Неподтверждённая часть ожидания в фазах рецепторов, до переноса в MM."""
@@ -1375,6 +1425,10 @@ class Core:
         self._expect(incoming + ahead)
         rest = self.expectation()
         match = self._resonance(rest, contacts, observed)
+        # Счётчик наблюдателя. Измеряем непосредственно в момент встречи,
+        # до следующей подпитки и независимо от частоты съёмки.
+        released = (match.conj() @ (2*rest - match)).real / self.n
+        self.confirmed_energy = self.confirmed_energy + released
         self._absorbed = match if self._absorbed is None else self._absorbed + match
 
     def orienting(self) -> bool:
@@ -1397,15 +1451,10 @@ class Core:
         # Пробные виды глаза имеют единичную амплитуду. Снимаем мощность
         # только в совпавшей моде, не перенормируя её на самое сильное пятно.
         if self._matched is not None:
-            # Сопряжённый перенос `_gather_back(_matched)` за O(1) отсеивает ортогональные клетки,
-            # а точный `hop` считается лишь для реально перекрывающихся кандидатов (в 20× быстрее).
-            coarse = self._projection(self._gather_back(self._matched), z)
-            hit = (coarse > 0).nonzero().flatten()
-            if hit.numel():
-                proj = torch.zeros(len(cues), device=self.H.device, dtype=torch.float32)
-                proj[hit] = torch.cat([self._projection(self._matched, self._lat.hop(ch)) for ch in z[hit].split(16)])
-                amplitude = (1 - proj).clamp_min(0.)
-                gain = gain * amplitude.square().cpu().numpy()
+            # Измерение в MM прошло через нормировку фазы hop. Линейный
+            # gather до этой нормировки может давать другой знак перекрытия.
+            proj = torch.cat([self._projection(self._matched, self._lat.hop(ch)) for ch in z.split(16)])
+            gain = gain * (1 - proj).clamp_min(0.).square().cpu().numpy()
         if motion is not None:
             # Прогноз собственного движения влияет на выбор пробы глазом.
             # Вход, память и обратная тяга MM от этого чтения не меняются.
@@ -1511,7 +1560,7 @@ class Core:
         keep = _KEEP
         room = self.n * (1.0 - keep * keep)
         J0 = self.x_min * (1.0 - keep) / GRAIN_S
-        rec = float(np.exp(-GRAIN_S / TAU_REC_S))
+        rec = _RECOVER
         moments = GRAIN_S / MOMENT_S
         geo = self._geo
 
@@ -1710,7 +1759,7 @@ class Core:
         gain = level * (1 + level**2 * power).rsqrt()
         return amplitude * gain * reply
 
-    def _turn(self, waves, strength, incoming=None, projected=None):
+    def _turn(self, waves, strength, incoming=None, projected=None, words=0.):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
         # Ухо отдаёт приток за действительное время контакта. Только для
@@ -1726,29 +1775,30 @@ class Core:
             now = fresh.sgn() * sound_level
         # Сначала переносятся отдельные входы, затем складываются токи.
         # Фаза суммы потеряла бы величину движения единственного сустава.
-        modes = []
+        modes, contacts = [], []
         z = u = 0
         if self._incident:
-            modes.append(self._lat.hop(now.sgn()))
-            z, u = now, modes[-1] * sound_level
+            modes.append(self._lat.hop(now.sgn()) * sound_level)
+            contacts.append(now)
+            z, u = now, modes[-1]
         # The optical and skin projections already reached MA on this grain.
         # Only the ear has a different phase here (fresh current above).
         for i, (x, w) in enumerate(waves[len(self._incident):], start=len(self._incident)):
-            modes.append(self._lat.hop(x) if projected is None else projected[i])
-            z, u = z + w * x, u + w * modes[-1]
+            modes.append(w * (self._lat.hop(x) if projected is None else projected[i]))
+            contacts.append(w * x)
+            z, u = z + contacts[-1], u + modes[-1]
         a = sum(w*w for _, w in waves) / strength
         if incoming is not None:
-            # Для порядка слуховой фронт — свежий приток, а не хвост уха.
-            # Один и тот же u читает ME до записи и поступает на сверку MM.
-            contacts = [x for x, _ in waves[len(self._incident):]]
             fraction = 0.
             if self._incident:
-                contacts.append(now.sgn())
                 # The ear supplies an integrated trace. Only the fraction
                 # replenished by this grain may recharge an expectation.
                 trace = sum(x for x, _, _, _ in self._incident)
                 fraction = self._gain(fresh, trace)
-            self._anticipate(contacts, self._induced(incoming, fraction), u, z)
+            # Для порядка ME существенен только приток в пришедших модах.
+            # Изменение одного рецептора не возобновляет все соседние.
+            flux = u if prev is None else self._resonance(u - prev[2], modes, u)
+            self._anticipate(contacts, self._induced(incoming, fraction) + words, flux, z)
         self._front = raw, z, u, a, modes
         if prev is not None:
             _, old, v, b, _ = prev
@@ -1806,19 +1856,19 @@ class Core:
             self.H[ear] = self.medium.project(sum(a * z for z, a in sound))
         # В порядке участвуют сами рецепторы. Имя, образ по памяти и сон
         # не становятся новым наблюдением и не учат моторные связи.
+        # Слово возбуждает MA до встречи с ощущениями того же зерна.
+        # Само слово не подтверждает вызванного им ожидания.
+        words = [(1. - _KEEP) * predictions[len(sound) + len(light) + i]
+                 for i, r in enumerate(held) if self._key_at[r].startswith(_AREAS[WORD])]
         seen = sound + views + felt
         if seen:
             indices = [*range(len(sound)), *optical, *range(len(waves)-len(felt), len(waves))]
             self._turn(seen, sum(a for _, a in seen), [predictions[i] for i in indices],
-                       [sources[i] for i in indices])
+                       [sources[i] for i in indices], sum(words))
         else:
             self._front = None
-        # Внешне услышанное слово (`rt.hear`) заряжает то же ожидание MA, что и речевой поток уха,
-        # чтобы взгляд находил названный предмет по слову и после сна.
-        word_preds = [predictions[len(sound) + len(light) + i]
-                      for i, r in enumerate(held) if self._key_at[r].startswith(_AREAS[WORD])]
-        if word_preds:
-            self._expect((1.0 - _KEEP) * sum(word_preds))
+            if words:
+                self._expect(sum(words))
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
         # энергии входа, которую вернувшаяся волна сняла с общего остатка.
         prediction = sum(predictions)
@@ -1913,11 +1963,9 @@ class Core:
                 old = self.H
                 self.medium.field = self._propagate()
                 # Погашение относится только к фронту, который сейчас ушёл.
-                self._matched = self._motion_current = self._motion_unmet = None
+                self._matched = self._motion_current = self._motion_unmet = self._motion_load = None
                 if self._pending is not None:
-                    self._pending.mul_(_KEEP)
-                    if self._absorbed is not None:
-                        self._absorbed.mul_(_KEEP)
+                    self._dissipate()
                 if k == k_seg:
                     self._forecast = self._together(on, body)
                 if m > 0:

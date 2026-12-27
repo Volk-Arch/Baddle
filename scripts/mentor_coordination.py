@@ -5,6 +5,8 @@ python scripts/mentor_coordination.py data/lesson-15m --seconds 900
 No renderer or learner is started. Even for older archives without a right
 eye JPEG, project centres onto both calibrated cameras at the
 recorded pose. A projection alone does not establish visibility or attention.
+The original contact metrics use peak pressure since the last image. The
+end_contact section uses only pressure measured on the tick of this image.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ class Sample(NamedTuple):
     props: np.ndarray
     calibration_error_m: float | None
     vergence: float | None
+    end_contact: list | None = None
 
 
 def to_local(pose, yaw, point):
@@ -51,6 +54,8 @@ def sample(row):
     palms = s.get("palms")
     arms = len(palms) if palms else (2 if "left_touch" in b else 1)
     local, visible, contacts, held, errors = [], [], [], [], []
+    end = s.get("end_contact")
+    end_contacts = [] if end is not None else None
     for h, (_, field, sensor) in enumerate(HANDS[:arms]):
         prefix = "left_" if h else ""
         encoded = (.72*b[prefix+"slide"], 1.48*b[prefix+"lift"], -1.19*b[prefix+"reach"])
@@ -65,13 +70,18 @@ def sample(row):
         local.append(wrist)
         visible.append(in_view(s, point, either_eye=True))
         contacts.append(b[sensor] > 0)
+        if end is not None:
+            if sensor not in end or not 0 <= end[sensor] <= 1:
+                raise ValueError("Invalid end_contact pressure")
+            end_contacts.append(end[sensor] > 0)
         held.append(row.get(field, s.get(field)))
     # Gaze.now sets eye for this exposure. Gaze.next updates held, not eye.
     head = (-1.4*b["pan"], 1.32*b["tilt"], *(s.get("gaze") or (np.nan, np.nan)))
     # Original life recorder used six 60 Hz ticks per exposure, without body_s.
     body_s = s.get("body_s", s.get("ticks_total", 6*row["n"])/60)
     return Sample(row["elapsed"], body_s, pos, yaw, head, local, visible, contacts,
-                  held, np.asarray(row["props"], dtype=float), max(errors, default=None), s.get("vergence"))
+                  held, np.asarray(row["props"], dtype=float), max(errors, default=None), s.get("vergence"),
+                  end_contacts)
 
 
 def stereo(local, head):
@@ -131,12 +141,17 @@ def pinch_fovea(local, head, contacts, vergence):
                        for i, (name, _, _) in enumerate(HANDS[:local.shape[1]])})
 
 
+def contact_metrics(seen, contacts):
+    touching = int(contacts.sum())  # Count each hand separately.
+    matching = int((contacts & seen).sum())
+    return dict(contact_samples=touching, contact_in_view_samples=matching,
+                contact_in_view=matching/touching if touching else None)
+
+
 def metrics(eyes, errors, contacts, path):
     seen, binocular = eyes.any(axis=2), eyes.all(axis=2)
     frames = len(seen)
     any_n = int(seen.any(axis=1).sum())
-    touching = int(contacts.sum())
-    matching = int((contacts & seen).sum())  # count hand-intervals, not all contacts in a frame
     # Assign half the sampled chord to each endpoint. A switch into/out
     # of view is treated symmetrically. Nothing is inferred between frames.
     length = float(path.sum())
@@ -149,8 +164,7 @@ def metrics(eyes, errors, contacts, path):
                 left_eye=float(eyes[:, :, 0].any(axis=1).mean()),
                 right_eye=float(eyes[:, :, 1].any(axis=1).mean()),
                 both_eyes=float(binocular.any(axis=1).mean()),
-                contact_samples=touching, contact_in_view_samples=matching,
-                contact_in_view=matching/touching if touching else None,
+                **contact_metrics(seen, contacts),
                 path_m=length, path_in_view_m=covered, motion_in_view=covered/length if length else None,
                 gaze_frames=gaze_n, near_gaze_frames=near, near_gaze=near/gaze_n if gaze_n else None,
                 binocular_gaze_frames=len(offsets),
@@ -186,6 +200,23 @@ def closest(samples, eyes, errors, contacts):
                     body_s=round(samples[i].body_s, 4), error_deg=float(errors[i, h]))
 
     return dict(nearest=find(eligible), nearest_contact=find(eligible & contacts))
+
+
+def end_contact(samples, local, head, eyes, errors):
+    """Keep original REWIND indices. Gaps count as neither pressure nor clear samples."""
+    valid = np.asarray([s.end_contact is not None for s in samples])
+    if not valid.any():
+        return None
+    seen = eyes.any(axis=2)
+    contact = np.zeros_like(seen)
+    contact[valid] = [s.end_contact for s in samples if s.end_contact is not None]
+    vergence = [s.vergence if s.end_contact is not None else None for s in samples]
+    return dict(valid_frames=int(valid.sum()), missing_frames=int((~valid).sum()),
+                observed=contact_metrics(seen, contact),
+                hands={name: contact_metrics(seen[:, i], contact[:, i])
+                       for i, (name, _, _) in enumerate(HANDS[:local.shape[1]])},
+                pinch_fovea=pinch_fovea(local, head, contact, vergence),
+                nearest_contact=closest(samples, eyes, errors, contact)["nearest_contact"])
 
 
 def grabs(samples, head, eyes):
@@ -256,6 +287,7 @@ def analyze(rows, *, shifts=99):
                 arms=len(hands), recorded_palm_frames=len(measured), max_encoder_error_m=max(measured, default=None),
                 observed=observed, hands=hands, stops=neck_stops(head),
                 pinch_fovea=pinch_fovea(local, head, contacts, [s.vergence for s in samples]),
+                end_contact=end_contact(samples, local, head, eyes, errors),
                 controls=controls(local, head, contacts, path, observed, shifts),
                 grabs=grabs(samples, head, eyes), rewind=closest(samples, eyes, errors, contacts))
 

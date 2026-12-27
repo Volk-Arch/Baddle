@@ -46,16 +46,14 @@ def saccade_field(sight, field, mem=None) -> tuple:
     if e <= 1e-12:
         return np.zeros_like(zz), np.zeros_like(zz)
     sal = np.where(seen, form / e, 0.0)                             # невидимое не манит
-    # Цвет-оппонентность (Itti & Koch 2001): берём мгновенный цвет кадра `sight.fine.hue`
-    # (если есть), чтобы новый цветной объект был заметен с первого кадра, не проигрывая
-    # 6× старому объекту, успевшему накопиться на медленном холсте `field.col`.
-    fine = sight.fine if hasattr(sight, "fine") else None
-    if fine is not None and fine.hue is not None:
+    # Цвет сравнивается со своим перенесённым следом в мелких клетках.
+    # На крупную карту приходит модуль несовпадения до записи нового цвета.
+    if field.color_rest is not None:
         from vision.eye import parent_cells, parvo_eye
-        hue = fine.hue.detach().cpu().numpy() if hasattr(fine.hue, "detach") else np.asarray(fine.hue)
+        residual = field.color_rest.cpu().numpy()
         par = parent_cells(default_eye(), parvo_eye()).ravel()
         nc = zz.size
-        col_a = (np.bincount(par, weights=np.abs(hue).ravel(), minlength=nc) /
+        col_a = (np.bincount(par, weights=residual.ravel(), minlength=nc) /
                  np.maximum(np.bincount(par, minlength=nc), 1)).reshape(zz.shape)
     else:
         col_a = np.abs(field.coarse_col())
@@ -270,6 +268,14 @@ class Gaze:
             # взятое — сколько вида под фовеей холст уже впитал (впитывание во времени, `InnerEye._surface`): новое держит
             #   глаз ~τ, знакомое отпускает скорее; активное совпадение хода руки в фовее остаётся невпитанным.
             self.taken = 1.0 - float(fld.unabsorbed)
+            # За границей фиксации тот же вид может занимать много клеток.
+            # Снимаем у них лишь долю, объяснённую и фактурой холста,
+            # и местным переносом. Ток разрыва проходит целиком.
+            unexplained = getattr(fld, "unexplained", None)
+            if unexplained is not None:
+                # В unexplained уже входит передача магно. При саккаде
+                # молчат обе стороны сравнения, подтверждения нет.
+                drive -= prio * self.taken * (fld.magno - unexplained)
             if overlap is not None:
                 self.taken *= max(0.0, 1.0 - float(overlap[zone].sum()))
             drive = np.where(zone, prio * (1.0 - self.taken), drive)

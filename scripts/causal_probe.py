@@ -10,6 +10,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import warnings
 from unittest.mock import patch
 
 import numpy as np
@@ -83,15 +84,15 @@ def capture(record, output):
             # Order at the contact is sound, light, body. Both eye and body
             # have variable amplitude, so level cannot identify an organ.
             if sound_level:
-                sound = modes_now[0] * sound_level
+                sound = modes_now[0]
             # Read the actual modes. Subtraction of two loud signals can
             # easily dwarf the remaining signal during an acoustic pause.
             physical = modes_now[int(bool(sound_level)):]
-            for j, ((_, level), mode) in enumerate(zip(receptors, physical, strict=True)):
+            for j, (_, mode) in enumerate(zip(receptors, physical, strict=True)):
                 target = skin if j >= len(receptors) - n_skin else view
-                target.add_(mode, alpha=level)
+                target.add_(mode)
                 if j < n_light:
-                    current.add_(mode, alpha=level)
+                    current.add_(mode)
             torch.testing.assert_close(total, skin + view + sound)
             motion.append(current.cpu().numpy())
             series.append(torch.stack((skin, view, sound)).cpu().numpy())
@@ -100,7 +101,7 @@ def capture(record, output):
     with output.open("xb") as out:
         table = np.frombuffer(b"".join(modes), np.complex64).reshape(-1, bc.n)
         np.savez(out, drive=drive, waves=np.stack(series), seed=bc.seed, k=bc._lat.k,
-                 modes=table, indices=indices, offsets=offsets, retinal=np.stack(motion))
+                 weighted_modes=table, indices=indices, offsets=offsets, retinal=np.stack(motion))
 
 
 def score(actual, forecast):
@@ -212,7 +213,11 @@ def compare(record, checkpoint=None):
         waves, drive = data["waves"], data["drive"]
         current = data["retinal"] if "retinal" in data else None
         seed, k = int(data["seed"]), int(data["k"])
-        contacts = (data["modes"], data["indices"], data["offsets"]) if "modes" in data else None
+        contacts = None
+        if "weighted_modes" in data:
+            contacts = data["weighted_modes"], data["indices"], data["offsets"]
+        elif "modes" in data:
+            warnings.warn("Old capture lacks contact amplitudes. Repeat --capture for interference scores.")
     if checkpoint is not None:
         rt = Runtime(auto_load=False)
         rt._load_from_file(checkpoint, activate=False)

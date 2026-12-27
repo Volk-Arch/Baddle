@@ -14,7 +14,7 @@ from house.substrate import Substrate
 from memory.core import GRAIN_S
 from memory.field import BeliefCore
 from memory.hippocampus import Hippocampus
-from world.room import RoomBody
+from world.room import RoomBody, sampled_emission
 from world.room_link import DT, PORTS, SENSES, SUBSTEPS, DriveHistory, Observation, Room, SHAPE
 
 
@@ -52,11 +52,16 @@ class WallTimeTests(TestCase):
 
 
 class RoomClockTests(TestCase):
+    @staticmethod
+    def fresh_body():
+        bc = BeliefCore(n_units=512, k_bonds=16)
+        with patch.object(Substrate, "fresh", return_value=Substrate(Hippocampus(), bc)):
+            rt = Runtime(auto_load=False)
+        return RoomBody(rt, effort=True), bc
+
     def setUp(self):
-        self.bc = BeliefCore(n_units=512, k_bonds=16)
-        with patch.object(Substrate, "fresh", return_value=Substrate(Hippocampus(), self.bc)):
-            self.rt = Runtime(auto_load=False)
-        self.learner = RoomBody(self.rt, effort=True)
+        self.learner, self.bc = self.fresh_body()
+        self.rt = self.learner.rt
 
     def packet(self, windows):
         n = windows * SUBSTEPS
@@ -127,3 +132,35 @@ class RoomClockTests(TestCase):
         bc.feel("тело:a", np.zeros(bc.n), .06, .09, 5.)
         bc.live_to(.09)
         torch.testing.assert_close(bc._skin_hops[r], 1j * stored)
+
+    def test_a_late_step_reaches_the_same_bonds_in_a_split_packet(self):
+        def trial(learner, bc, split):
+            with patch.object(learner.rt, "see", return_value={"paired": False}):
+                for windows, change in [(1, False)] + ([(2, False), (1, True)] if split else [(3, True)]):
+                    obs, history = self.packet(windows)
+                    history.body[:, SENSES.index("tilt")] = -.2
+                    if change:
+                        history.drive[-SUBSTEPS:, PORTS.index("lift")] = .5
+                        history.body[-SUBSTEPS:, SENSES.index("lift")] = .5
+                    learner.respond(obs, history)
+            self.assertEqual(learner.updates, 1)
+            self.assertGreater(float(bc._MM_tot.norm()), 0.)
+            return bc._MM_tot
+        torch.testing.assert_close(trial(self.learner, self.bc, False), trial(*self.fresh_body(), True))
+
+    def test_no_motor_edge_is_lost_or_backdated_across_a_partial_grain(self):
+        obs, hist = self.packet(3)
+        p = hist.ticks - 1
+        hist = DriveHistory(hist.drive, hist.body, p)
+        hist.drive[p:, 0] = .9
+        # At .4 s the last complete grain is [.36, .39).
+        # The step starts at .38333... and occupies 2/9 of the grain.
+        delay, sample, carry = sampled_emission(hist, .1)
+        self.assertAlmostEqual(delay, p * DT / SUBSTEPS)
+        self.assertAlmostEqual(sample[0], .2)
+        self.assertAlmostEqual(.9 - carry[0], .7)
+        # One window later it falls entirely after .48, the measured end.
+        delay, sample, carry = sampled_emission(hist, .2)
+        self.assertEqual(delay, 0.)
+        self.assertFalse(sample.any())
+        self.assertFalse(carry.any())

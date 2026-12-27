@@ -7,28 +7,42 @@ from PIL import Image
 
 from house.device import torch_device
 from memory.core import N_UNITS
+from vision.eye import default_eye, parvo_eye
+from vision.optics import CAM, focal
 
 IMG_SZ = 32
 N_VIS = 1024
 
 
-def _resize_rgb(frame: np.ndarray, sz: int = IMG_SZ) -> np.ndarray:
+def _resize_rgb(frame: np.ndarray, sz: int = IMG_SZ, box=None) -> np.ndarray:
     arr = np.asarray(frame)
     if arr.ndim == 2:
         arr = np.repeat(arr[..., None], 3, axis=2)
     arr = np.clip(arr[..., :3], 0, 255).astype(np.uint8)
-    im = Image.fromarray(arr).resize((sz, sz), Image.BILINEAR)
+    im = Image.fromarray(arr).resize((sz, sz), Image.Resampling.BILINEAR, box=box)
     return np.asarray(im, dtype=np.float32) / 255.0
 
 
-def _crop_fovea_rgb(frame: np.ndarray, cx_norm: float = 0.5, cy_norm: float = 0.5, span: float = 0.42) -> np.ndarray:
+def _crop_fovea_rgb(frame: np.ndarray, cx_norm: float = 0.5, cy_norm: float = 0.5,
+                    view_mask=None, fov_deg: float = CAM[1]) -> np.ndarray:
+    """Апертура вида как в view_at — радиус по телесному углу сгруппированных клеток, минимум фовея."""
     arr = np.asarray(frame)
     h, w = arr.shape[:2]
-    hw, hh = max(8, int(w * span * 0.5)), max(8, int(h * span * 0.5))
-    cx = int(np.clip(cx_norm, 0.05, 0.95) * w)
-    cy = int(np.clip(cy_norm, 0.05, 0.95) * h)
-    crop = arr[max(0, cy - hh): min(h, cy + hh), max(0, cx - hw): min(w, cx + hw)]
-    return _resize_rgb(crop if crop.size else arr, IMG_SZ)
+    radius = float(default_eye().thf)
+    if view_mask is not None:
+        area = view_mask.sum(dim=1).detach().cpu().numpy() @ parvo_eye().area()
+        radius = max(radius, float(np.sqrt(area / np.pi)))
+    x, y = cx_norm * w, cy_norm * h
+    f = focal(fov_deg, w)
+    # Локальный масштаб вне оси камеры: производная f·tg(θ) равна f·(1 + tg²(θ)).
+    d = f * np.tan(radius)
+    dx, dy = d * (1 + ((x - w / 2) / f) ** 2), d * (1 + ((y - h / 2) / f) ** 2)
+    left, top = max(0., x - dx), max(0., y - dy)
+    right, bottom = min(w, x + dx), min(h, y + dy)
+    # Дробные границы сохраняют сдвиги взгляда меньше пикселя.
+    x0, y0 = int(left), int(top)
+    crop = arr[y0:int(np.ceil(bottom)), x0:int(np.ceil(right))]
+    return _resize_rgb(crop, box=(left - x0, top - y0, right - x0, bottom - y0))
 
 
 class VisualCortex:
@@ -60,10 +74,12 @@ class VisualCortex:
         nrm = torch.linalg.vector_norm(z).clamp_min(1e-9)
         return z * (float(np.sqrt(self.n)) / nrm)
 
-    def imprint(self, key: str, wave, frame: np.ndarray, cx_norm: float = 0.5, cy_norm: float = 0.5, full_frame: bool = False) -> None:
+    def imprint(self, key: str, wave, frame: np.ndarray, cx_norm: float = 0.5, cy_norm: float = 0.5,
+                full_frame: bool = False, *, view_mask=None, fov_deg: float = CAM[1]) -> None:
         if frame is None:
             return
-        rgb = _resize_rgb(frame, self.sz) if full_frame else _crop_fovea_rgb(frame, cx_norm, cy_norm)
+        rgb = (_resize_rgb(frame, self.sz) if full_frame else
+               _crop_fovea_rgb(frame, cx_norm, cy_norm, view_mask, fov_deg))
         torch, dev = torch_device()
         z = self._to_wave(wave)[self._vis_idx]
         v_flat = torch.as_tensor(rgb.reshape(-1), dtype=torch.float32, device=dev)

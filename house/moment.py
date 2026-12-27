@@ -94,6 +94,10 @@ def memory(rt, m: dict, frame=None, law=None) -> None:
                 ray = (m["at"][0] + .5 * m["sight"].verge, m["at"][1])
                 cx, cy = gaze_frac(ray, rgb.shape, optics["fov_deg"], left)
                 if 0 <= cx <= 1 and 0 <= cy <= 1:
-                    rt.imagery.imprint(k_th, bc.Z[bc._row[k_th]], rgb, cx_norm=cx, cy_norm=cy)
+                    # Тот же вход, что звучит в MA: за время фиксации фаза меняется при общей строке.
+                    row = bc._row[k_th]
+                    wave = bc.last_input(row)
+                    rt.imagery.imprint(k_th, bc.Z[row] if wave is None else wave, rgb, cx_norm=cx, cy_norm=cy,
+                                       view_mask=m["view_mask"], fov_deg=optics["fov_deg"])
             if k_pl is not None and k_pl in bc:
                 rt.imagery.imprint(k_pl, bc.Z[bc._row[k_pl]], rgb, full_frame=True)

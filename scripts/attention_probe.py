@@ -8,6 +8,7 @@ Only the examiner knows the permutation. Each comparison starts at rest.
 from __future__ import annotations
 
 import argparse
+from copy import copy
 import json
 from pathlib import Path
 import sys
@@ -88,25 +89,29 @@ def trial(seed, polarity, fovea, pairs, *, full=False):
         bc.wake_at(0.)
         feel(i, .3)
         bc.live_to(.3 + GRAIN_S)
-        # Same H, contacts, MM, optical field, and actuator inertia for
-        # both readings. Only the part still awaited is shunted away.
+        # Withdrawing the residual alone leaves the existing shunt on H
+        # intact. Complete confirmation also shunts H in the new direction.
+        quiet = copy(bc)
+        quiet._pending = quiet._absorbed
+        quiet._motor_wave = 0.
+        without = quiet.motor_flow(port, DT)[0]
         absorbed = bc._absorbed
         for closed in (False, True):
-            bc._absorbed = bc._pending.clone() if closed else absorbed
+            bc._absorbed = bc._pending if closed else absorbed
             bc._motor_wave = 0.
             drive = bc.motor_flow(port, DT)[0]
             for swap, pair in enumerate(pairs):
                 records.append(dict(seed=seed, polarity=polarity, cue=i, swap=swap, closed=closed,
-                                    eye_deg=gaze(floor, pair), drive=drive))
+                                    eye_deg=gaze(floor, pair), drive=drive, without_rest=without))
         bc._absorbed = absorbed
     return records
 
 
 def summarize(rows):
-    def signed(closed):
+    def signed(closed, key="drive"):
         group = [r for r in rows if r["closed"] == closed]
         eye = np.array([r["eye_deg"] * (1 if r["cue"] != r["swap"] else -1) for r in group])
-        arm = np.array([r["drive"] * (1 - 2*r["cue"]) * r["polarity"] for r in group])
+        arm = np.array([r[key] * (1 - 2*r["cue"]) * r["polarity"] for r in group])
         return eye, arm
 
     def scores(eye, arm):
@@ -118,7 +123,10 @@ def summarize(rows):
     # Pair them also with just one readout shunted. Keep zero movements.
     eye, arm = signed(False)
     plain_eye, plain_arm = signed(True)
+    _, without = signed(False, "without_rest")
     return dict(intact=scores(eye, arm), cancelled=scores(plain_eye, plain_arm),
+                residual_drive=float(np.median(arm - without)),
+                shunt_drive=float(np.median(without - plain_arm)),
                 gaze_only=scores(eye, plain_arm), motor_only=scores(plain_eye, arm),
                 paired_change=scores(eye - plain_eye, arm - plain_arm))
 

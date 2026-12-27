@@ -58,6 +58,16 @@ class EyeReturn(TestCase):
         self.assertFalse(bc.orienting())
         np.testing.assert_allclose(bc.orient(cues), 1.)
 
+    def test_cancellation_uses_the_actual_phase_of_each_retinal_candidate(self):
+        bc = self.bc
+        cues = np.random.default_rng(4).uniform(0., 2*np.pi, (48, bc.n))
+        modes = torch.stack([bc._lat.hop(bc._z(p)) for p in cues])
+        bc.expect_motion(modes[0])
+        bc._turn([(bc._z(cues[0]), 1.)], 1.)
+        measured = bc.settle_motion(None, DT)
+        expected = (1. - bc._projection(measured.cancelled, modes)).clamp_min(0.).square()
+        np.testing.assert_allclose(bc.orient(cues), expected.cpu().numpy(), atol=2.e-6)
+
     def test_motion_direction_and_site_survive_a_learned_round_trip(self):
         bc = self.bc
         # Learn different changes for two unrelated actuators. Equal physical

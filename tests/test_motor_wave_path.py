@@ -1,6 +1,7 @@
 """Observable actuator commands from unlabelled receptor changes."""
 from copy import copy
 from unittest import TestCase
+from unittest.mock import patch
 
 import torch
 
@@ -73,6 +74,54 @@ class MotorWavePathTests(TestCase):
             free = self.present(self.a, self.b, prediction=prediction)
             loaded = self.present(self.a, self.b, motor=motor, prediction=prediction)
             self.assertGreater((free - loaded) * polarity, 0.)
+
+    def test_load_dissipates_without_starting_the_drive_or_damping_other_modes(self):
+        self.prepare(1.)
+        bc = self.bc
+        motor, prediction = bc.motor_echo(self.ports, [1.])
+        self.present(self.a, self.b, motor=motor, prediction=prediction)
+        load = bc._motion_load
+        self.assertGreater(float(load.norm()), 0.)
+        aligned = load / load.norm()
+        transverse = self.a - aligned * (aligned.conj() @ self.a)
+        silent = torch.zeros_like(load)
+        free = copy(bc)
+        free._motion_load = None
+        for strength in (.1, 1., 100.):
+            bc._motion_load = aligned * strength
+            torch.testing.assert_close(bc.motor_response(0., silent, DT), silent)
+            self.assertLess(float(bc.motor_response(aligned, silent, DT).norm()),
+                            float(free.motor_response(aligned, silent, DT).norm()))
+            torch.testing.assert_close(bc.motor_response(transverse, silent, DT),
+                                       free.motor_response(transverse, silent, DT))
+            mid = bc.motor_response(self.a, self.b, .3*DT)
+            torch.testing.assert_close(bc.motor_response(mid, self.b, .7*DT),
+                                       bc.motor_response(self.a, self.b, DT))
+
+    def test_single_contact_without_confirmation_does_not_load_the_drive(self):
+        self.prepare(1.)
+        self.present(None, self.b, prediction=0.*self.b)
+        self.assertFalse(self.bc._motion_load.any())
+        self.present(None, self.b, prediction=self.bc._lat.hop(self.b))
+        self.assertGreater(float(self.bc._motion_load.norm()), 0.)
+
+    def test_motor_return_cannot_exceed_incident_power_at_different_sizes(self):
+        for n in (512, 2048):
+            bc = BeliefCore(n_units=n, k_bonds=16)
+            z, flow = bc._motor_port("unassigned")
+            bc._motor_deposit(torch.zeros_like(bc.ME[0]))
+            for level in (0., .001, 1.):
+                bc._turn([(z, 1.)], 1.)
+                bc.expect_motion(None)
+                bc._turn([(z, 1. + level)], 1. + level)
+                # Even a large coherent response cannot supply additional
+                # power when the sensor is silent or barely moving.
+                with patch.object(bc, "_read_hop", return_value=flow):
+                    bc.settle_motion(None, DT)
+                power = float(bc._motion_current.norm().square())
+                self.assertLessEqual(power, level**2 + 1e-9)
+                if level:
+                    self.assertGreater(power, 0.)
 
     def test_inertia_uses_only_current_present_during_each_interval(self):
         self.prepare(1.)

@@ -16,7 +16,7 @@ class GazeFieldContinuityTests(TestCase):
         self.prio = np.full((self.eye.rings, self.eye.spokes), .5)
         self.radius = float(self.eye.ecc_of()[6])
 
-    def transfer(self, delta, spoke=0):
+    def transfer(self, delta, spoke=0, field=None):
         """Симметричная пара на одном кольце. Изменяется только разность токов."""
         p = self.prio.copy()
         p[6, 0], p[6, self.eye.spokes // 2] = 2. + delta, 2. - delta
@@ -25,10 +25,26 @@ class GazeFieldContinuityTests(TestCase):
         own = dict(turn=(0., 0.), neck=None, step_s=MOMENT_S, ahead=0.)
         g = Gaze()
         g.eye = sight.gaze
+        if field is not None:
+            g.held = g.eye
         with patch.object(g, "_inhibition", return_value=p * 0), \
                 patch("vision.colliculus.saccade_field", return_value=(p, p * 0)):
-            g.next(dict(sight=sight, field=None), None, None, None, None, None, None, own, MOMENT_S)
+            g.next(dict(sight=sight, field=field), None, None, None, None, None, None, own, MOMENT_S)
         return np.asarray(g.now(own["turn"], False, MOMENT_S)[0])
+
+    def test_only_the_locally_explained_part_of_a_familiar_view_subsides(self):
+        local = np.ones_like(self.prio)
+        local[6, 0] = 0.
+        field = SimpleNamespace(held_shift=lambda: (0., 0.), unabsorbed=1., unexplained=local, magno=1.)
+        np.testing.assert_allclose(self.transfer(0., field=field), 0., atol=1e-14)
+        field.unabsorbed = 0.
+        left = self.transfer(0., field=field)
+        self.assertLess(left[0], 0.)
+        field.unexplained = np.roll(local, self.eye.spokes // 2, axis=1)
+        np.testing.assert_allclose(self.transfer(0., field=field), -left, atol=1e-14)
+        field.magno = 0.
+        field.unexplained = local * 0.
+        self.assertGreater(self.transfer(.25, field=field)[0], 0.)
 
     def test_tie_has_no_index_bias_and_weak_imbalance_moves_continuously(self):
         np.testing.assert_allclose(self.transfer(0.), 0., atol=1e-14)

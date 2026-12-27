@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from contextlib import nullcontext
 import json
+from math import sqrt
 from pathlib import Path
 from statistics import mean, median
 import sys
@@ -33,6 +34,17 @@ def contraction(held_rms, sample):
     return 2*sample["shift"] - motion*motion
 
 
+def components(held_rms, sample):
+    """Resolve the observed change along and across the original residual.
+    Both lengths are measured in units of that residual. No later goal enters.
+    """
+    motion = sample.get("motion_rms")
+    if not held_rms or motion is None:
+        return None
+    along = sample["shift"] / held_rms**2
+    return along, sqrt(max(0., (motion / held_rms)**2 - along**2))
+
+
 def summarize(frames):
     active = [g for g in frames if g is not None]
     if not active:
@@ -43,20 +55,37 @@ def summarize(frames):
                    if i >= k and goal and str(k) in goal and frames[i-k]]
         reductions = [contraction(start["rms"], s) for start, s in samples]
         valid = [x for x in reductions if x is not None]
+        axes = [v for start, s in samples if (v := components(start["rms"], s)) is not None]
         windows[str(k)] = dict(span_s=moments(s["span"] for _, s in samples),
                                persistence=moments(s["persistence"] for _, s in samples),
                                approach=moments(s["approach"] for _, s in samples),
                                contraction=moments(valid), closer=sum(x > 0 for x in valid),
+                               along=moments(a for a, _ in axes),
+                               transverse=moments(b for _, b in axes),
+                               closer_along=sum(0. < a < 2. for a, _ in axes),
                                missed=len(samples)-len(valid))
     return dict(frames=len(frames), measured=len(active), residual=moments(g["rms"] for g in active),
+                holding_power=moments(g.get("holding_power") for g in active),
+                heat=moments(g.get("heat") for g in active),
                 setpoint=moments(g["intent_rms"] for g in active),
                 effect=moments(g["effect_rms"] for g in active), windows=windows)
+
+
+def prediction_summary(pairs):
+    """Compare MM against forecasting zero change on exactly the same exposures."""
+    if not pairs:
+        return None
+    observed = sum(m["observed"]**2 for m in pairs)
+    error = sum(m["error"]**2 for m in pairs)
+    return dict(n=len(pairs), improved=sum(m["error"] < m["observed"] for m in pairs),
+                no_change_rms=sqrt(observed / len(pairs)), error_rms=sqrt(error / len(pairs)),
+                relative_rmse=sqrt(error / observed) if observed else None)
 
 
 def report(folder):
     meta = json.loads((folder/"status.json").read_bytes())
     count = meta["frames"]
-    goals, boundaries, fovea = [], [0], []
+    goals, boundaries, fovea, predictions = [], [0], [], []
     with (folder/"timeline.jsonl").open("rb") as file:
         for i in range(count):
             row = json.loads(file.readline())
@@ -68,11 +97,26 @@ def report(folder):
             if stats["nights"] >= len(boundaries):
                 boundaries.append(i+1)
             goals.append(stats["goal"])
+            if stats.get("prediction") is not None:
+                predictions.append(stats["prediction"])
             if stats.get("fovea") is not None:
                 fovea.append(stats["fovea"])
     blocks = [dict(first=a+1, last=b, **summarize(goals[a:b]))
               for a, b in zip(boundaries, boundaries[1:]+[count]) if any(goals[a:b])]
+    # Cumulative meters restart on waking. Read their endpoints once per
+    # waking interval, since a frame may cover several receptor grains.
+    nights = folder / "sleep.json"
+    endpoints = {s["frame"]: s["energy"] for s in json.loads(nights.read_bytes())
+                 if "energy" in s} if nights.exists() else {}
+    for block in blocks:
+        last = endpoints.get(block["last"])
+        if last is None:
+            last = next(g for g in reversed(goals[block["first"]-1:block["last"]]) if g)
+        for key in ("holding_loss", "confirmed_energy"):
+            if key in last:
+                block[key] = last[key]
     result = dict(complete=(folder/"end.json").is_file(), elapsed_s=meta["seconds"],
+                  motor_prediction=prediction_summary(predictions),
                   **summarize(goals), waking_intervals=blocks)
     if fovea:
         result["fovea"] = {

@@ -6,7 +6,7 @@ import os
 
 import numpy as np
 
-from memory.core import GRAIN_S, grain_weights
+from memory.core import GRAIN_S, grain_of, grain_weights
 from world.rewind import Rewind
 from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
@@ -23,6 +23,24 @@ def emission(bc, previous, opening):
     """
     hold = bc.motor_stroke(np.asarray(opening)[None], DT)
     return hold, np.subtract(opening, previous) * SUBSTEPS
+
+
+def sampled_emission(history, start):
+    """Command in the last complete receptor grain, using only the two
+    openings. Later regulator samples may already contain a load response.
+    The unobserved fraction of a late step remains for the next comparison.
+    """
+    drive, p = history.drive, history.previous_ticks
+    if not 0 < p < history.ticks or np.array_equal(drive[p], drive[p-1]):
+        return 0., drive[0], drive[-1].copy()
+    tick = DT / SUBSTEPS
+    boundary = p * tick
+    end = grain_of(start + history.ticks * tick) * GRAIN_S
+    share = min(1., max(0., (end - (start + boundary)) / GRAIN_S))
+    if not share:
+        return 0., drive[0], drive[p-1].copy()
+    step = drive[p] - drive[p-1]
+    return boundary, drive[p-1] + share * step, drive[-1] - (1. - share) * step
 
 
 class RoomBody:
@@ -150,17 +168,26 @@ class RoomBody:
             # Inertia continues under the last available excitation. Never
             # extend a command computed from the new image into its past.
             bc.motor_advance(bc.motor_current(bc.expectation()), dt - DT)
-        if history is not None and self.last_drive is not None and bc._front is not None:
-            stroke, change = emission(bc, self.last_drive, history.drive[0])
-            source, expected = bc.motor_echo(self.channels, stroke, change=change)
-            if stroke.any() or change.any():
-                motor = source
-            bc.expect_motion(expected)
-        else:
+        previous, self.last_drive = self.last_drive, None
+        if history is not None:
+            delay, opening, self.last_drive = sampled_emission(history, rt._clock)
+        if history is None or previous is None or bc._front is None:
             bc.release_motion()
+        else:
+            def emit():
+                nonlocal motor
+                stroke, change = emission(bc, previous, opening)
+                source, expected = bc.motor_echo(self.channels, stroke, change=change)
+                if stroke.any() or change.any():
+                    motor = source
+                bc.expect_motion(expected)
 
-        # Only now can the rest of the interval affect the organism.
-        self.last_drive = None if history is None else history.drive[-1].copy()
+            # A tick inside a grain acts on that grain. Take the last
+            # completed front before the step, never a later sensation.
+            if delay:
+                rt.at(grain_of(rt._clock + delay) * GRAIN_S, emit)
+            else:
+                emit()
         if self.effort and history is not None:
             # I² loss in equal normalized windings. Rate changes reach the
             # heart at emission, including a held joint at zero shaft speed.
@@ -207,6 +234,9 @@ def telemetry(frame, applied, learner=None):
                                distance=math.dist(person["pose"], stats["pose"]),
                                utterances=speech["count"], speaking=bool(speech["key"]))
     if learner is not None:
+        if frame.history is not None:
+            stats["end_contact"] = {k: float(frame.history.body[-1, learner.senses.index(k)])
+                                    for k in learner.contacts}
         stats.update(touches=learner.touches, updates=learner.updates, prediction=learner.comparison,
                      body_s=learner.elapsed, exposure_s=learner.steps * DT, gaze=learner.rt.gaze.eye,
                      substrate_s=learner.rt._clock - learner.started,

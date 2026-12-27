@@ -130,6 +130,7 @@ class Vision:
                 "saccade": saccade,               # копия скачка глаза (и первый шаг источника)
                 "cells": cells,                   # клетки пути, записанные шагом (`Cone.read`)
                 "view": view_at(sight, [sight.gaze], mask, fld, VIEW_PARTS)[0],
+                "view_mask": mask,
                 # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда)
                 "at": (float(sight.gaze[0]), float(sight.gaze[1])),
                 "head": head,                     # карта головы: ожидание места — взгляду

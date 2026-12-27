@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from house.runtime import Runtime
-from house.laws import MOMENT_S
+from memory.core import TAU_S
 from memory.night import SLEEP_S
 from scripts.world_life import ObservedLife, freeze, stamp, write
 from world import mentor_voice
@@ -42,12 +42,16 @@ class ExpectationTrace:
         front = bc._front[1]
         poles = bc._poles(channels)
         change = bc.motor_current(rest) - bc.motor_current(None)
-        carry = np.exp((1j * bc._lat.omega - 1 / MOMENT_S) * DT)
         current = bc._motor_wave
-        alternative = current - change * (1 - carry)
+        alternative = current - bc.motor_response(0., change, DT)
         command = (poles.conj() @ current).real.tanh()
         effect = command - (poles.conj() @ alternative).real.tanh()
-        record = dict(rms=float(rest.norm()) * bc.x_min,
+        rms = float(rest.norm()) * bc.x_min
+        # Instantaneous free loss per second, distinct from both confirmation
+        # and the body's integrated squared actuator effort.
+        record = dict(rms=rms, holding_power=2.*rms**2 / TAU_S,
+                      holding_loss=float(bc.holding_loss), confirmed_energy=float(bc.confirmed_energy),
+                      heat=0. if bc._heat is None else float(bc._heat),
                       intent_rms=float(command.square().mean().sqrt()),
                       effect_rms=float(effect.square().mean().sqrt()),
                       delta=effect.tolist())
@@ -128,13 +132,17 @@ class ObservedRuntime(Runtime):
             return super().sleep(span_s)
         with self._core:
             before = obs.responses()
+            # A natural night starts before the last exposure is logged.
+            # Read the counters here, before wake_at clears them.
+            bc = self.substrate.belief_core
+            energy = dict(holding_loss=float(bc.holding_loss), confirmed_energy=float(bc.confirmed_energy))
             info = super().sleep(span_s)
             obs.trace.history.clear()
             obs.fovea.previous = None
             obs.sleeps.append(dict(at=stamp(), frame=obs.learner.steps, exposure_s=obs.learner.steps * DT,
                                    substrate_s=self._clock - obs.learner.started,
                                    span=span_s, terminal=obs.stopped, before=before,
-                                   after=obs.responses(), replay=info))
+                                   after=obs.responses(), energy=energy, replay=info))
             write(obs.output / "sleep.json", obs.sleeps)
             return info
 

@@ -91,6 +91,46 @@ class CoordinationTests(TestCase):
         self.assertEqual(result["hands"]["right"]["contact_in_view"], 0.)
         self.assertEqual(result["hands"]["left"]["contact_in_view"], 1.)
 
+    def test_peak_pressure_before_the_frame_does_not_count_as_end_contact(self):
+        rows = [frame(n, (CENTER, OUT), gaze=(0., 0.), contact=(0, 1)) for n in (1, 2)]
+        for row in rows:
+            row["stats"]["vergence"] = 2*atan2(.034, .675)
+        rows[0]["stats"]["end_contact"] = dict(touch=0., left_touch=.2)
+        rows[1]["stats"]["end_contact"] = dict(touch=0., left_touch=0.)
+        result = analyze(rows)
+        self.assertEqual(result["observed"]["contact_samples"], 4)
+        self.assertEqual(result["pinch_fovea"]["contact"]["both"]["count"], 2)
+        end = result["end_contact"]
+        self.assertEqual(end["observed"]["contact_samples"], 1)
+        self.assertEqual(end["observed"]["contact_in_view_samples"], 0)
+        self.assertIsNone(end["hands"]["right"]["contact_in_view"])
+        self.assertEqual(end["hands"]["left"]["contact_in_view"], 0.)
+        self.assertEqual(end["pinch_fovea"]["contact"]["both"]["count"], 0)
+        self.assertEqual(end["pinch_fovea"]["no_contact"]["both"]["count"], 2)
+        self.assertIsNone(end["nearest_contact"])
+
+    def test_missing_end_pressure_is_unknown_and_preserves_rewind_indices(self):
+        rows = [frame(n, gaze=(0., 0.), contact=(0,)) for n in (1, 2, 3)]
+        for row in rows:
+            row["stats"]["vergence"] = 2*atan2(.034, .675)
+        self.assertIsNone(analyze(rows)["end_contact"])
+        rows[1]["stats"]["end_contact"] = dict(touch=0.)
+        rows[2]["stats"]["end_contact"] = dict(touch=.1)
+        end = analyze(rows)["end_contact"]
+        self.assertEqual((end["valid_frames"], end["missing_frames"]), (2, 1))
+        self.assertEqual(end["observed"]["contact_in_view"], 1.)
+        self.assertEqual(end["pinch_fovea"]["contact"]["n"], 1)
+        self.assertEqual(end["pinch_fovea"]["no_contact"]["n"], 1)
+        self.assertEqual(end["nearest_contact"]["n"], 3)
+        self.assertEqual(end["nearest_contact"]["hand"], "right")
+
+    def test_reject_partial_or_invalid_end_pressure(self):
+        row = frame(1, (CENTER, OUT))
+        for end in (dict(touch=0.), dict(touch=0., left_touch=float("nan"))):
+            row["stats"]["end_contact"] = end
+            with self.assertRaisesRegex(ValueError, "end_contact"):
+                analyze([row])
+
     def test_local_chords_ignore_body_translation_rotation_and_share_edge_weight(self):
         rows = [frame(1), frame(2, (OUT,), pose=(1., 2., 3.), yaw=pi/2),
                 frame(3, (OUT,), pose=(.3, .25, -1.), yaw=-.9)]

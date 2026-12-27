@@ -328,7 +328,7 @@ class StreamTests(TestCase):
         for cuts in (range(1, 40), [1, 5, 7, 13, 30, 39]):
             split, other = live(cuts)
             self.assertEqual(other, events)
-            for attr in ("H", "x", "Z", "lex", "trace", "_pending", "_absorbed", "ME", "MA", "MK"):
+            for attr in ("H", "x", "Z", "lex", "trace", "_pending", "_absorbed", "_heat", "ME", "MA", "MK"):
                 torch.testing.assert_close(getattr(split, attr), getattr(whole, attr), atol=0, rtol=0, msg=attr)
 
     def test_packets_prefix_and_silence(self):
