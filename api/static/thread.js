@@ -47,6 +47,31 @@ eventBus.on('thought', (e) => {
   if (e?.audio) playCortexAudio(null, { audio: e.audio, skipIfBusy: true });
 });
 
+// The projected wave and all three readings come from one locked snapshot.
+let expectationLoading = false;
+const expectationNumber = new Intl.NumberFormat('ru-RU', {maximumSignificantDigits: 3});
+async function refreshExpectation() {
+  if (expectationLoading) return;
+  expectationLoading = true;
+  let sample = null;
+  try {
+    const reply = await fetch('/api/mind/expectation', {cache: 'no-store'});
+    if (reply.ok) sample = await reply.json();
+  } catch { /* Clear stale readings while the runtime is unavailable. */ }
+  finally { expectationLoading = false; }
+  document.querySelectorAll('[data-expectation-image]').forEach(img => {
+    if (sample?.image) img.src = sample.image;
+    else img.removeAttribute('src');
+  });
+  document.querySelectorAll('[data-expectation-value]').forEach(el => {
+    const value = sample?.[el.dataset.expectationValue];
+    if (!Number.isFinite(value)) el.textContent = '—';
+    else if (value !== 0 && (Math.abs(value) < .001 || Math.abs(value) >= 10000)) {
+      el.textContent = value.toExponential(2).replace('.', ',');
+    } else el.textContent = expectationNumber.format(value);
+  });
+}
+
 // ── Живой 10D рентген (кристалл + внутренний образ V1 + активные сборки) ──
 async function refreshMindVisuals() {
   if (document.visibilityState !== 'visible') return;
@@ -55,6 +80,7 @@ async function refreshMindVisuals() {
   const vImg = document.getElementById('mind-imagery-img');
   const dImg = document.getElementById('drive-imagery-stream');
   if (typeof currentTab === 'undefined' || currentTab === 'assistant') {
+    refreshExpectation();
     if (cImg) cImg.src = '/api/mind/crystal.jpg?t=' + ts;
     if (vImg) vImg.src = '/api/mind/imagery.jpg?t=' + ts;
     try {
@@ -75,6 +101,7 @@ async function refreshMindVisuals() {
       }
     } catch (e) { /* idle */ }
   } else if (currentTab === 'drive') {
+    refreshExpectation();
     if (dImg) dImg.src = '/api/mind/imagery.jpg?t=' + ts;
   }
 }

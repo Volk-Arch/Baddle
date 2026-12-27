@@ -56,6 +56,7 @@ class BeliefCore(Core):
         self.holding_loss = self.confirmed_energy = 0.
         self.release_motion()
         self._front = None
+        self._optical_range = slice(0, 0)
         self._rp_cache: dict = {}
         self.Z = None
         self._alloc_tensors(64)
@@ -191,11 +192,12 @@ class BeliefCore(Core):
         power = dz.abs().square().sum() + back.abs().square().sum()
         return (2 * same / power.clamp_min(1e-12)).reshape(change.shape).cpu().numpy()
 
-    def feel(self, key: str, wave, t0: float, t1: float, a: float) -> None:
+    def feel(self, key: str, wave, t0: float, t1: float, a: float, *, elastic=False) -> None:
+        """Растяжение упругого рецептора и его противодействие живут один интервал."""
         r = self._r(key) if key in self else self._alloc(str(key), wave)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
         self._aff.append([r, k0, max(k0 + 1, int(round(float(t1) / GRAIN_S))),
-                          min(float(np.sqrt(self.n)), max(0.0, float(a)))])
+                          elastic, min(float(np.sqrt(self.n)), max(0.0, float(a)))])
 
     @property
     def H_echo(self):
@@ -216,6 +218,7 @@ class BeliefCore(Core):
         self._light.clear()
         self._incident.clear()
         self._front = None
+        self._optical_range = slice(0, 0)
         self._echoes.clear()
         self._scene.clear()
         self._view_link.clear()

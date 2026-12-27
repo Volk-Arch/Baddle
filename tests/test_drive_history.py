@@ -44,7 +44,8 @@ class HistoryTests(TestCase):
         self.assertEqual(first.senses.pcm[-1], 4409 / 32768)
         h = first.history
         self.assertEqual((h.ticks, h.previous_ticks), (ticks, 7))
-        self.assertEqual({f.name for f in fields(DriveHistory)}, {"drive", "body", "previous_ticks"})
+        self.assertEqual({f.name for f in fields(DriveHistory)}, {"drive", "body", "previous_ticks", "loads"})
+        self.assertIsNone(h.loads)
         self.assertEqual({f.name for f in fields(Observation)}, {"left", "right", "body", "pcm"})
         np.testing.assert_array_equal(h.drive, rows[:, :8])
         np.testing.assert_array_equal(h.body, rows[:, 8:])

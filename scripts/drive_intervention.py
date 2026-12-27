@@ -35,6 +35,13 @@ REPEATS = 4
 SLOT = 1
 
 
+def _add_prefix(prefix, frame):
+    prefix.update(fingerprint(frame.senses).encode())
+    prefix.update(frame.history.body.tobytes())
+    if frame.history.loads is not None:
+        prefix.update(frame.history.loads.tobytes())
+
+
 def _cycle(room, rest, gain):
     frames = [room.drive(dict(rest, slide=x), transmission={"slide": gain}) for x in CYCLE]
     if any(f.history is None or f.history.ticks != SUBSTEPS or f.history.previous_ticks for f in frames):
@@ -69,8 +76,7 @@ def _trial(disconnect, template=None):
     with Room("park") as room:
         first = room.drive()
         origin = first.senses.body["slide"]
-        prefix.update(fingerprint(first.senses).encode())
-        prefix.update(first.history.body.tobytes())
+        _add_prefix(prefix, first)
         rest = dict(zip(PORTS, first.state["servo"]["intent"], strict=True))
         prefix.update(np.array(list(rest.values()), dtype="<f8").tobytes())
         body.respond(first.senses, first.history)
@@ -92,8 +98,7 @@ def _trial(disconnect, template=None):
 
                 for j, frame in enumerate(frames):
                     if name == "active":
-                        prefix.update(fingerprint(frame.senses).encode())
-                        prefix.update(frame.history.body.tobytes())
+                        _add_prefix(prefix, frame)
                     # Only the actual transduced exposure and regulator history.
                     # Ignore the proposed command. This is an open-loop rig.
                     if j != SLOT:

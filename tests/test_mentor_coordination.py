@@ -42,6 +42,7 @@ class CoordinationTests(TestCase):
         row["stats"]["vergence"] = left-right
         result = analyze([row])["pinch_fovea"]
         self.assertEqual(result["contact"]["n"], 1)
+        self.assertEqual(result["contact"]["in_frame"], 1)
         for key in ("left", "right", "both", "either"):
             self.assertEqual(result["contact"][key], dict(count=1, fraction=1.))
             self.assertEqual(result["no_contact"][key], dict(count=0, fraction=0.))

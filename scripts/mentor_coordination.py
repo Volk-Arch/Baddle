@@ -117,6 +117,7 @@ def pinch_fovea(local, head, contacts, vergence):
         return None
     # arm.gd sets hand.basis = base.basis. Forward is -Z in chassis coordinates.
     eyes, left, right, y, z = stereo(local - np.array([0., 0., .175]), head)
+    inside = eyes.any(axis=2)
     # Invert optics.py and measure radial eccentricity as in vision/eye.py.
     dy = np.arctan2(y, z) - head[:, 3:4]
     for k, x in enumerate((left, right)):
@@ -126,7 +127,7 @@ def pinch_fovea(local, head, contacts, vergence):
     def summarize(mask):
         n = int(mask.sum())
         hits = eyes[mask]
-        result = dict(n=n)
+        result = dict(n=n, in_frame=int(inside[mask].sum()))
         for key, values in (("left", hits[:, 0]), ("right", hits[:, 1]),
                             ("either", hits.any(axis=1)), ("both", hits.all(axis=1))):
             count = int(values.sum())

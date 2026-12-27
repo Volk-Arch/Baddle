@@ -100,6 +100,7 @@ class Gaze:
 
     def __init__(self):
         self.held = None                 # держимая цель, рад, система головы (за орбитой — дальше глаза); None — не держит
+        self._held_before = None         # тот же луч перед встречным ходом глаза
         self.eye = None                  # рад, система головы; None — ещё не смотрел
         self.velocity = np.zeros(2)      # собственная скорость глаза без встречного поворота головы, рад/с
         self.retinal_overlap = None      # измерение последней встречи для телеметрии наблюдателя
@@ -110,10 +111,11 @@ class Gaze:
         self._ior_at = None              # взгляд, на котором слой лежит, рад, система головы
         self._map = None                 # ядро поля карты ⊕ крупная клетка над каждой мелкой — раз на глаз
 
-    def now(self, turn, flip: bool, dt: float | None = None) -> tuple:
+    def now(self, turn, flip: bool, dt: float | None = None, *, pitch: float | None = None) -> tuple:
         """Взгляд в голове, поворот за миг и саккада. Цель может лежать за орбитой.
         При заданном шаге глаз движется к ней с критическим затуханием.
-        Вызов без времени возвращает положение равновесия."""
+        Вызов без времени возвращает положение равновесия. С известным наклоном головы к концу шага
+        поворот задан в осях шеи, без наклона — угловым сдвигом карты."""
         from vision.eye import EYE_ORBIT_DEG, EYE_REST_DEG, default_eye
         if dt is not None and (not np.isfinite(dt) or dt < 0):
             raise ValueError("Invalid gaze interval")
@@ -124,12 +126,17 @@ class Gaze:
             self.ior = self._ior_at = None
             self.velocity.fill(0.)
         start = np.array([0., -np.radians(EYE_REST_DEG)]) if prev is None or flip else np.asarray(prev)
+        self._held_before = self.held
         target = None
         if self.held is not None:
             # VOR переносит фиксацию вместе с доступной частью цели. Пока цель
             # за упором, остаток угла по-прежнему доступен шее через held.
             before = np.clip(self.held, -orb, orb)
-            self.held = (self.held[0] - float(turn[0]), self.held[1] - float(turn[1]))
+            if pitch is None:
+                self.held = (self.held[0] - float(turn[0]), self.held[1] - float(turn[1]))
+            elif turn[0] or turn[1]:
+                from vision.standing_field import turned
+                self.held = turned(np, *self.held, -turn[0], -turn[1], pitch - turn[1])
             target = np.clip(self.held, -orb, orb)
             start = np.clip(start + (target - before), -orb, orb)
         if dt is None:
@@ -169,7 +176,7 @@ class Gaze:
 
     def _inhibition(self, fld, sight, dt: float) -> np.ndarray:
         """ТОРМОЖЕНИЕ ВОЗВРАТА — один тающий слой карты приоритета (Bisley & Goldberg 2010; Klein 2000), на мелких клетках:
-        его везёт стоячее поле — клетка берёт то, что держала клетка, откуда пришло её содержимое (`InnerEye.shift_at`:
+        его везёт стоячее поле — клетка берёт то, что держала клетка, откуда пришло её содержимое (`InnerEye.source_at`:
         поворот ⊕ ход от фокуса; через саккаду — переназначение, Duhamel, Colby & Goldberg 1992), — и он тает необъяснённым
         (что поле не объяснило, того карта не помнит). Под фовеей растёт шунтирующим законом τ·İ = −I + D·(1 − I) (D = 1 под
         фовеей; Grossberg 1973): осматриваемое тормозится к половине — это и есть усталость фиксации, — оставленное тает с τ
@@ -183,9 +190,8 @@ class Gaze:
         ior = np.zeros(fx.shape)
         par = self._geometry()[1]                                        # крупная клетка над мелкой
         if self.ior is not None:
-            cx, cy = cell_dirs(np.asarray(fld.ecc), np.asarray(fld.alpha), g)
-            sh = fld.shift_at(np.stack([cx.ravel(), cy.ravel()], axis=1))[par]   # поле везёт крупную клетку целиком
-            r, k, inside = cell_of(pe, fx.ravel() - sh[:, 0] - self._ior_at[0], fy.ravel() - sh[:, 1] - self._ior_at[1])
+            source = fld.source_at(np.stack([fx.ravel(), fy.ravel()], axis=1))
+            r, k, inside = cell_of(pe, *(source - self._ior_at).T)
             ior = np.where(inside, self.ior[r, k], 0.0).reshape(fx.shape)   # откуда пришло содержимое клетки
         ior = ior * (1.0 - np.asarray(fld.unexplained, dtype=float).ravel()[par].reshape(fx.shape))
         D = (fe <= float(eye.thf)).astype(float)[:, None]
@@ -228,8 +234,12 @@ class Gaze:
             # слежение: цель едет с куском под фовеей; держимое — что сетчатка у цели покрывает: фовея у цели ⊕ клетка, чьё
             #   поле цель вмещает (за орбитой фовея глаза до цели не достаёт); на пути едет с дорогой, назад — саккадой: пила
             #   водителя (Lappi & Lehtonen 2013; Authié & Mestre 2011)
-            s, turn = fld.held_shift(), own["turn"]
-            d0 = (float(self.held[0] + s[0] + turn[0]), float(self.held[1] + s[1] + turn[1]))
+            # VOR уже произошёл. Поле везёт исходный луч с поправкой света ровно один раз.
+            if self._held_before is None:
+                at, s = self.held, fld.held_shift()
+            else:
+                at, s = self._held_before, fld.held_shift(self._held_before)
+            d0 = (float(at[0] + s[0]), float(at[1] + s[1]))
             r, k, inside = cell_of(eye, d0[0] - g0[0], d0[1] - g0[1])
             zone = np.hypot(cx - d0[0], cy - d0[1]) <= float(eye.thf)
             zone[r, k] |= bool(inside)

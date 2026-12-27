@@ -7,6 +7,16 @@
 <link rel="stylesheet" href="/static/rewind.css">
 </head>
 <body>
+{% macro expectation_readout() %}
+<div class="expectation-readout">
+  <dl>
+    <div><dt title="Среднеквадратичная амплитуда неподтверждённой волны">Ожидание RMS</dt><dd data-expectation-value="rms">—</dd></div>
+    <div><dt>Тепло сейчас</dt><dd data-expectation-value="heat">—</dd></div>
+    <div><dt>Энергия подтверждений с пробуждения</dt><dd data-expectation-value="confirmed_energy">—</dd></div>
+  </dl>
+  <p>Ожидание V1 — условная проекция оставшейся волны. Нормировка меняет яркость. Будущий кадр здесь не вычисляется.</p>
+</div>
+{% endmacro %}
 <div id="app">
   <nav class="tabs tapbar">
     <button class="tab active" data-tab="assistant"><span class="tap-lb">Разговор</span></button>
@@ -121,7 +131,12 @@
                 <img id="mind-imagery-img" alt="Внутренний образ V1">
                 <span class="mind-vis-cap">образ в уме (V1)</span>
               </div>
+              <div class="mind-vis-box">
+                <img id="mind-expectation-img" data-expectation-image alt="Проекция ожидания на V1">
+                <span class="mind-vis-cap">Ожидание V1</span>
+              </div>
             </div>
+            {{ expectation_readout() }}
             <div class="mind-theme-row">
               <span class="muted">Тема:</span>
               <span id="mind-theme-text" class="mind-theme-val">—</span>
@@ -142,10 +157,16 @@
             <div id="cam-pair" style="margin-top:5px;font-size:12px;min-height:16px;"></div>
           </div>
           <div class="drive-view drive-view-imagery">
-            <div class="drive-label">внутренний образ в уме (V1 · 10D)</div>
+            <div class="drive-label">Внутренний образ V1</div>
             <div class="drive-imagery-box"><img id="drive-imagery-stream" alt="V1 образ"></div>
             <div class="muted" style="margin-top:5px;font-size:11px;">прямая проекция волны H(t) → сетчатка V1</div>
           </div>
+          <div class="drive-view drive-view-imagery">
+            <div class="drive-label">Ожидание V1</div>
+            <div class="drive-imagery-box"><img id="drive-expectation-stream" data-expectation-image alt="Проекция ожидания на V1"></div>
+            <div class="muted" style="margin-top:5px;font-size:11px;">неподтверждённая часть ожидания</div>
+          </div>
+          {{ expectation_readout() }}
           <div id="cam-status" class="muted" style="font-size:12px;grid-column:1/-1;">выключено</div>
         </div>
 
@@ -180,6 +201,7 @@
               <option value="lab">Лаборатория</option>
               <option value="workshop">Мастерская</option>
               <option value="bench">Сервисный стол</option>
+              <option value="tables">Два стола и шар</option>
               <option value="park">Парк</option>
               <option value="night">Ночной город</option>
             </optgroup>

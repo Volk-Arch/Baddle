@@ -67,6 +67,8 @@ def summarize(frames):
     return dict(frames=len(frames), measured=len(active), residual=moments(g["rms"] for g in active),
                 holding_power=moments(g.get("holding_power") for g in active),
                 heat=moments(g.get("heat") for g in active),
+                strain=moments(g.get("strain_rms") for g in active),
+                recoil=moments(g.get("recoil_rms") for g in active),
                 setpoint=moments(g["intent_rms"] for g in active),
                 effect=moments(g["effect_rms"] for g in active), windows=windows)
 

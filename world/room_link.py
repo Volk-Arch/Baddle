@@ -24,9 +24,15 @@ SENSES = ("speed", "spin", "pan", "tilt", "slide", "lift", "reach", "grip", "tou
 _LEFT_JOINTS = ("left_slide", "left_lift", "left_reach", "left_grip")
 DUAL_PORTS = PORTS + _LEFT_JOINTS
 DUAL_SENSES = SENSES + _LEFT_JOINTS + ("left_touch",)
+_ARM_LOADS = ("wrist_x", "wrist_y", "wrist_z", "elbow_x", "elbow_y", "elbow_z",
+              "shoulder_x", "shoulder_y", "shoulder_z")
+_TENSIONS = ("tension_slide", "tension_lift", "tension_reach", "tension_grip")
+LOAD_SENSES = (_ARM_LOADS + tuple("left_" + key for key in _ARM_LOADS)
+               + ("wheel_pull", "left_wheel_pull", "wheel_load", "left_wheel_load")
+               + _TENSIONS + tuple("left_" + key for key in _TENSIONS))
 SHAPE = (216, 384, 3)
 SITES = ("home", "screen", "street", "garage", "car", "track", "park", "school", "library", "terminal",
-         "lab", "workshop", "bench", "night", *mentor_voice.SITES)
+         "lab", "workshop", "bench", "night", "tables", *mentor_voice.SITES)
 
 
 def anatomy(dual: bool):
@@ -47,11 +53,13 @@ class DriveHistory:
 
     Each row holds the emitted current (legacy servos give regulated speed)
     and its encoders after the same tick, including contact and impact. The first
-    previous_ticks rows still used the prior setpoint.
+    previous_ticks rows still used the prior setpoint. In a negotiated
+    two-arm effort stream, loads are the signed reactions of the same ticks.
     """
     drive: np.ndarray
     body: np.ndarray
     previous_ticks: int
+    loads: np.ndarray | None = None
 
     @property
     def ticks(self) -> int:
@@ -67,6 +75,9 @@ class DriveHistory:
         # Encoders include vehicle speed and collision reactions, not just unit signals.
         if not np.all(np.abs(self.drive) <= 1) or not np.isfinite(self.body).all():
             raise ValueError("Invalid drive history values")
+        if self.loads is not None and (not dual or self.loads.shape != (self.ticks, len(LOAD_SENSES))
+                                       or not np.all(np.abs(self.loads) <= 1)):
+            raise ValueError("Invalid load history")
         for name in ("grip", "touch", "left_grip", "left_touch"):
             if name not in senses:
                 continue
@@ -143,6 +154,7 @@ class Room:
                 or (saved_velocity and saved_effort) or (velocity and effort)):
             raise ValueError("Invalid servo units")
         self.velocity, self.effort = bool(velocity), bool(effort)
+        self._load_history = False
         if wall_hz is not None and (type(wall_hz) is not int or not 1 <= wall_hz <= PHYSICS_HZ):
             raise ValueError("Expected 1–60 physics ticks per wall second")
         self.wall_hz = wall_hz
@@ -239,6 +251,8 @@ class Room:
         if self.seq == 0 and key == "intent":
             packet["history"] = True
             packet["velocity"] = self.velocity
+            if self.dual and self.effort:
+                packet["loads"] = 1
             if self.effort or packet.get("resume", {}).get("servo", {}).get("effort"):
                 packet["effort"] = self.effort
         if gains is not None:
@@ -266,6 +280,7 @@ class Room:
                 or not all(type(n) is int and 0 < n < 2_000_000 for n in (a, b))):
             raise ValueError("Invalid room packet")
         previous_ticks = None
+        load_history = False
         if key == "intent":
             servo = state.get("servo", {})
             if servo.get("velocity", False) is not self.velocity or servo.get("effort", False) is not self.effort:
@@ -281,6 +296,15 @@ class Room:
                     raise ValueError("Invalid setpoint boundary")
             elif self.dual or gains is not None:
                 raise ValueError("World does not support drive history or transmission tests")
+            # Older worlds ignore the request and keep the original row width.
+            # A negotiated stream must retain its layout on every exposure.
+            if "loads" in integral:
+                version = integral["loads"]
+                if not (self.dual and self.effort and type(version) is int and version == 1):
+                    raise ValueError("Unsupported load history version or servo mode")
+                load_history = True
+            if self.seq and load_history != self._load_history:
+                raise ValueError("Load history changed during a session")
             for field in ("intent", "speed"):
                 row = servo.get(field, [])
                 if len(row) != len(self.ports) or not all(-1 <= x <= 1 for x in row):
@@ -292,9 +316,12 @@ class Room:
         pcm = np.frombuffer(self._read(audio), dtype="<i2").astype(np.float32) / 32768.0
         history = None
         if previous_ticks is not None:
-            width = len(self.ports) + len(self.senses)
+            body_end = len(self.ports) + len(self.senses)
+            width = body_end + (len(LOAD_SENSES) if load_history else 0)
             rows = np.frombuffer(self._read(ticks * width * 4), dtype="<f4").reshape(ticks, width)
-            history = DriveHistory(rows[:, :len(self.ports)], rows[:, len(self.ports):], previous_ticks)
+            history = DriveHistory(rows[:, :len(self.ports)], rows[:, len(self.ports):body_end], previous_ticks,
+                                   rows[:, body_end:] if load_history else None)
+        self._load_history = load_history
         self.seq = seq
         self._received = time.monotonic()
         return Sample(seq, Observation(*eyes, dict(zip(self.senses, values)), pcm), views, state, query, history)

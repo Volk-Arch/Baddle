@@ -105,11 +105,16 @@ class Vision:
                 and self._sight.paired == (fr.right is not None))
         saccade = bool(saccade) or not same                       # новая камера — новый вид, как скачок
         verge = self._sight.verge_for(g) if same else 0.0
-        forward = (float(own["ahead"]), 0.0) if lives(law) else None
+        pitch = float(law.get("neck_pitch", 0.))
+        forward = None
+        if lives(law):
+            # Горизонтальный ход тела в наклонённой камере: фокус расширения лежит на её горизонте.
+            ahead = float(own["ahead"])
+            forward = (float(np.arctan2(np.sin(ahead), np.cos(ahead) * np.cos(pitch))), -pitch)
         reader, rargs = rider(src, fr.right is not None, own["step_s"])
         fld = self._inner
         surprise, cells = fld.step(fr.geo, default_eye().look_spec(fr, fine=parvo_eye()), g, verge, own["turn"], eye, saccade,
-                                   forward, reader, rargs, self._sight.seen if same else None, own["step_s"])
+                                   forward, reader, rargs, self._sight.seen if same else None, own["step_s"], pitch=pitch)
         sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, source=src))
         current = None if saccade else retinal_current(self._sight, sight)
         # MM predicts a change between successive receptor fronts. After a

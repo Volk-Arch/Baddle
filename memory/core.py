@@ -727,9 +727,24 @@ class Core:
         prediction = m * 0 if self.MM is None else self._bond_read_back(self._MM_tot, m)
         return m, prediction
 
-    def expect_motion(self, prediction):
-        """Начало экспозиции. У пассивного наблюдателя нет копии команды."""
-        self._efference = self._front, prediction
+    def optical_modes(self):
+        """Оптическая часть последнего измерения в базисе связей."""
+        return () if self._front is None else tuple(self._front[4][self._optical_range])
+
+    def expect_motion(self, prediction, *, previous_light=None):
+        """Начало экспозиции. У каждого датчика своё последнее измерение.
+
+        В паузе камеры тело продолжает измерения. Только для сравнения
+        двух снимков берём свет прошлого кадра. В MA и ME он не повторяется.
+        """
+        before = None
+        if self._front is not None:
+            before = self._front[2], self._front[4]
+        if previous_light is not None:
+            modes = [] if before is None else list(before[1])
+            modes[self._optical_range] = previous_light
+            before = (sum(modes), modes) if modes else None
+        self._efference = before, prediction
         self._motion_unmet = self._motion_current = self._motion_load = None
 
     def settle_motion(self, motor, dt):
@@ -742,14 +757,14 @@ class Core:
         self._efference = None
         observed = self.sensory_front()
         if before is not None:
-            observed = observed - before[2]
+            observed = observed - before[0]
         self._matched = None
         result = None
         if expected is not None:
             modes = list(self._front[4]) if self._front is not None else []
             if before is not None:
                 # Убывание волны встречает противоположную фазу старого контакта.
-                modes.extend(-u for u in before[4])
+                modes.extend(-u for u in before[1])
             self._matched = self._resonance(expected, modes, observed)
             result = MotionReturn(observed, expected, self._matched)
             self._motion_unmet = result.unmet
@@ -763,17 +778,12 @@ class Core:
                 # остаётся нагрузка, независимая волна может возбудить привод.
                 load = 0. if motor is None else self._cancelled(flow, motor)
                 free = flow - load
-                # Доля мощности свободного отклика в паре вход ↔ ответ.
-                # Ток переносит амплитуду, поэтому берём корень из доли.
+                # У изменения входа ещё не известна причина. В моторный
+                # порт входит доля мощности свободного отклика в паре.
                 power = free.norm().square()
                 incident = residual.norm().square()
                 share = cancellation_gain(power, power + incident)
-                # Пассивный порт. В поле мощность измеряется на узел, у
-                # привода — на всю принятую моду. Обратный ток ограничен
-                # обоими источниками: 1/P = 1/P_отклика + 1/P_входа.
-                available = incident / self.n
-                transfer = cancellation_gain(available, available + power * share)
-                self._motion_current = free * (share * transfer).sqrt()
+                self._motion_current = self._passive_current(free * share.sqrt(), incident)
                 if motor is not None:
                     self._motion_load = load * self.x_min
             elif result is not None:
@@ -791,6 +801,15 @@ class Core:
 
     def release_motion(self):
         self._efference = self._matched = self._motion_current = self._motion_unmet = self._motion_load = None
+        self._strain = self._recoil = None
+
+    def _passive_current(self, response, incident):
+        """Мощность поля на узел, у привода на принятую моду. Ограничение
+        обоими источниками 1/P = 1/P_отклика + 1/P_входа."""
+        power = response.norm().square()
+        available = incident / self.n
+        transfer = cancellation_gain(available, available + power)
+        return response * transfer.sqrt()
 
     def motor_return(self, m, error, dt):
         """Ошибка Δu − MM†m действует на те же рёбра. Подвижность ограничена
@@ -799,7 +818,7 @@ class Core:
         load = self._scatter_bonds(m.abs().square()[:, None].expand_as(nbr)) / self._lat.k
         self._motor_deposit(timewaves.bond_current(error / (TAU_S / dt + load), m, nbr))
 
-    def motor_current(self, rest):
+    def motor_current(self, rest, *, elastic=True):
         """Ток до инерции привода. Можно измерить без разряда и без записи."""
         field = self.H
         # Спонтанная флуктуация невыученного поля H входит в мере одной связи (1/√k),
@@ -821,6 +840,8 @@ class Core:
             current = current + self._read_hop(self._MM_tot, self._lat.gather(wave))
             if self._motion_current is not None:
                 current = current + self._motion_current
+            if elastic and self._recoil is not None:
+                current = current + self._recoil
         return current / (self.n + current.norm().square()).sqrt()
 
     def motor_response(self, initial, drive, dt):
@@ -1759,7 +1780,7 @@ class Core:
         gain = level * (1 + level**2 * power).rsqrt()
         return amplitude * gain * reply
 
-    def _turn(self, waves, strength, incoming=None, projected=None, words=0.):
+    def _turn(self, waves, strength, incoming=None, projected=None, words=0., *, optical=0):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
         # Ухо отдаёт приток за действительное время контакта. Только для
@@ -1799,6 +1820,9 @@ class Core:
             # Изменение одного рецептора не возобновляет все соседние.
             flux = u if prev is None else self._resonance(u - prev[2], modes, u)
             self._anticipate(contacts, self._induced(incoming, fraction) + words, flux, z)
+        # Ухо объединено в одну моду. Затем идут измеренный свет и кожа.
+        first = int(bool(self._incident))
+        self._optical_range = slice(first, first + optical)
         self._front = raw, z, u, a, modes
         if prev is not None:
             _, old, v, b, _ = prev
@@ -1806,7 +1830,7 @@ class Core:
             turn = timewaves.bond_current(v, z, nbr) - timewaves.bond_current(u, old, nbr)
             self._deposit(self.ME[0], self._ME_tot, turn * (a * b * GRAIN_S / TAU_S))
 
-    def _together(self, on, body):
+    def _together(self, on, body, elastic=()):
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
         held = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _ in on
                 if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
@@ -1826,12 +1850,16 @@ class Core:
         # current and all learned weights are still evaluated on every grain.
         sources = [self._lat.hop(z) for z, _ in waves]
         felt = []
+        self._strain = None
         for r, a in body.items():
             if a > 1.0:
                 felt.append((self.Z[r], (a - 1.0) * self.x_min))
                 if r not in self._skin_hops:
                     self._skin_hops[r] = self._lat.hop(self.Z[r])
                 sources.append(self._skin_hops[r])
+                if r in elastic:
+                    extension = sources[-1] * felt[-1][1]
+                    self._strain = extension if self._strain is None else self._strain + extension
         waves.extend(felt)
         if not waves:
             self._front = None
@@ -1864,7 +1892,7 @@ class Core:
         if seen:
             indices = [*range(len(sound)), *optical, *range(len(waves)-len(felt), len(waves))]
             self._turn(seen, sum(a for _, a in seen), [predictions[i] for i in indices],
-                       [sources[i] for i in indices], sum(words))
+                       [sources[i] for i in indices], sum(words), optical=len(views))
         else:
             self._front = None
             if words:
@@ -1949,10 +1977,12 @@ class Core:
             else:
                 new = torch.zeros(0, device=dev)
             aff = torch.zeros(self.Z.shape[0], dtype=torch.float32, device=dev)
-            body = {}
-            for r, k0, k1, s_val in self._aff:
+            body, elastic = {}, set()
+            for r, k0, k1, spring, s_val in self._aff:
                 if k0 <= self._k < k1:
                     body[r] = min(float(np.sqrt(self.n)), body.get(r, 0.0) + s_val)
+                    if spring:
+                        elastic.add(r)
             for r, strength in body.items():
                 aff[r] = strength
             k_seg, lit = self._k, []
@@ -1967,7 +1997,7 @@ class Core:
                 if self._pending is not None:
                     self._dissipate()
                 if k == k_seg:
-                    self._forecast = self._together(on, body)
+                    self._forecast = self._together(on, body, elastic)
                 if m > 0:
                     code = self._step_grain(k, ci, forced, free, aff, new, pressure)
                     lit.append(code)
@@ -1993,6 +2023,14 @@ class Core:
                 self._sweep()
                 self._age(AGE_GRAINS * GRAIN_S)
             self._flow()
+        # Читаем до записи MM в settle_motion. При U = ‖s‖²/2n и
+        # δs = MM†δm возвращающая сила идёт по −MM s. Нулевая связь
+        # не задаёт приводу направления даже при сильном растяжении.
+        self._recoil = None
+        if self._strain is not None and self.MM is not None:
+            # Растяжение измерено непосредственно на упругом рецепторе.
+            force = -self._read_hop(self._MM_tot, self._strain)
+            self._recoil = self._passive_current(force, self._strain.norm().square())
         return out
 
     # ── L11 лестница сосудов прямо на связях 10D кристалла (0 матриц M×M!) ──

@@ -22,6 +22,16 @@ from world.room import RoomBody
 from world.room_link import PORTS, SITES, Room
 
 
+def _initial_digest(frame):
+    s, h = frame.senses, frame.history
+    digest = sha256()
+    for block in (s.left, s.right, s.pcm, h.drive, h.body):
+        digest.update(block.tobytes())
+    if h.loads is not None:
+        digest.update(h.loads.tobytes())
+    return digest.hexdigest()
+
+
 def branch(checkpoint, site, steps, sleep, clear):
     rt = Runtime(auto_load=False)
     if checkpoint is not None:
@@ -42,8 +52,7 @@ def branch(checkpoint, site, steps, sleep, clear):
                 raise RuntimeError("Drive history required")
             s = frame.senses
             if not i:
-                initial = sha256(b"".join(a.tobytes() for a in
-                    (s.left, s.right, s.pcm, frame.history.drive, frame.history.body))).hexdigest()
+                initial = _initial_digest(frame)
             command, _ = body.respond(s, frame.history)
             commands.append([command[k] for k in PORTS])
             if body.comparison:

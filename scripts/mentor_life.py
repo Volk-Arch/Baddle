@@ -41,11 +41,16 @@ class ExpectationTrace:
             return None
         front = bc._front[1]
         poles = bc._poles(channels)
-        change = bc.motor_current(rest) - bc.motor_current(None)
         current = bc._motor_wave
-        alternative = current - bc.motor_response(0., change, DT)
+        drive = bc.motor_current(rest)
         command = (poles.conj() @ current).real.tanh()
-        effect = command - (poles.conj() @ alternative).real.tanh()
+
+        def contribution(without):
+            alternative = current - bc.motor_response(0., drive - without, DT)
+            return command - (poles.conj() @ alternative).real.tanh()
+
+        effect = contribution(bc.motor_current(None))
+        recoil = contribution(bc.motor_current(rest, elastic=False)) if bc._recoil is not None else command * 0.
         rms = float(rest.norm()) * bc.x_min
         # Instantaneous free loss per second, distinct from both confirmation
         # and the body's integrated squared actuator effort.
@@ -54,6 +59,8 @@ class ExpectationTrace:
                       heat=0. if bc._heat is None else float(bc._heat),
                       intent_rms=float(command.square().mean().sqrt()),
                       effect_rms=float(effect.square().mean().sqrt()),
+                      strain_rms=0. if bc._strain is None else float(bc._strain.norm()) * bc.x_min,
+                      recoil_rms=float(recoil.square().mean().sqrt()), recoil_delta=recoil.tolist(),
                       delta=effect.tolist())
         for delay in (1, 10, 30):
             if len(self.history) < delay:

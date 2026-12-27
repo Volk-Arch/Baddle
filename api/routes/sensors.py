@@ -1,6 +1,8 @@
 """Sensor routes: event stream, voice, drive session, book feed."""
 from __future__ import annotations
 
+from base64 import b64encode
+
 from flask import Blueprint, Response, jsonify, request
 
 from speech.mouth import wav_bytes
@@ -183,6 +185,23 @@ def api_mind_imagery():
     rt = get_runtime()
     target = (request.args.get("target") or "").strip() or None
     return Response(rt.imagine_jpeg(wave=target, out_size=192), mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@bp.get("/api/mind/expectation")
+def api_mind_expectation():
+    """One read-only snapshot of the unconfirmed wave and its projection."""
+    rt = get_runtime()
+    with rt._core:
+        bc = rt.substrate.belief_core
+        wave = bc.expectation()
+        # The general runtime renderer substitutes H for None. Here silence
+        # must stay black even when the rest of the field is active.
+        jpeg = rt.imagery.imagine_jpeg(wave, out_size=192)
+        rms = None if wave is None else float(wave.norm()) * bc.x_min
+        heat = None if bc._heat is None else float(bc._heat)
+        confirmed = float(bc.confirmed_energy)
+    return jsonify(image="data:image/jpeg;base64," + b64encode(jpeg).decode("ascii"),
+                   rms=rms, heat=heat, confirmed_energy=confirmed), 200, {"Cache-Control": "no-store"}
 
 
 @bp.route("/api/mind/state")

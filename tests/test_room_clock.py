@@ -11,7 +11,7 @@ import torch
 
 from house.runtime import Runtime
 from house.substrate import Substrate
-from memory.core import GRAIN_S
+from memory.core import GRAIN_S, THING
 from memory.field import BeliefCore
 from memory.hippocampus import Hippocampus
 from world.room import RoomBody, sampled_emission
@@ -164,3 +164,43 @@ class RoomClockTests(TestCase):
         self.assertEqual(delay, 0.)
         self.assertFalse(sample.any())
         self.assertFalse(carry.any())
+
+    def test_missing_camera_ticks_cannot_turn_a_steady_view_into_motion(self):
+        for at in (0, 6, 9, 11):
+            with self.subTest(at=at):
+                body, bc = self.fresh_body()
+                rt = body.rt
+                lamp = bc._motor_port("phase")[0]
+                phase = lamp.angle().cpu().numpy()
+
+                def frame(*args, **kwargs):
+                    bc.input(THING, phase, rt._clock, rt._clock+DT, key="вещь:свет")
+                    rt.gaze.eye = (.45, -.35)
+                    return {"paired": False}
+
+                with patch.object(rt, "see", side_effect=frame):
+                    for windows in (1, 2):
+                        obs, history = self.packet(windows)
+                        history.body[:, SENSES.index("lift")] = .4
+                        if windows == 2:
+                            history = DriveHistory(history.drive, history.body, at)
+                            history.drive[at:, 1] = .1
+                        body.respond(obs, history)
+                self.assertLess(body.comparison["observed"], 1.e-6)
+
+    def test_delayed_comparison_keeps_old_light_and_the_latest_proprioception(self):
+        bc = self.bc
+        first, second = bc._motor_port("retina")
+        skin = bc._motor_port("joint")[0]
+        bc._turn([(first, 1.), (skin, .1)], 1.1, optical=1)
+        old = bc.optical_modes()
+        bc._turn([(skin, .8)], .8)
+        measured = bc.sensory_front().clone()
+        bc.expect_motion(skin*0, previous_light=old)
+        torch.testing.assert_close(bc.sensory_front(), measured)
+        bc._turn([(second, 1.), (skin, .9)], 1.9, optical=1)
+        result = bc.settle_motion(None, DT)
+        target = bc._lat.hop(second) - bc._lat.hop(first) + .1 * bc._lat.hop(skin)
+        torch.testing.assert_close(result.observed, target)
+        bc.wake_at(0.)
+        self.assertFalse(bc.optical_modes())

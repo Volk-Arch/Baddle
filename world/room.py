@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+from itertools import chain
 
 import numpy as np
 
@@ -10,11 +11,11 @@ from memory.core import GRAIN_S, grain_of, grain_weights
 from world.rewind import Rewind
 from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
-from world.room_link import DT, SUBSTEPS, SENSES, DriveHistory, Observation, Room, anatomy
+from world.room_link import DT, SUBSTEPS, SENSES, LOAD_SENSES, DriveHistory, Observation, Room, anatomy
 from world.sources import _RunBase
 from world import mentor_voice
 from world.vocal_feedback import VocalFeedback
-from vision.eye import EYE_ORBIT_DEG
+from vision.eye import EYE_ORBIT_DEG, EYE_REST_DEG
 
 
 def emission(bc, previous, opening):
@@ -48,6 +49,9 @@ class RoomBody:
     @staticmethod
     def receptor_phases(bc, *, dual=False):
         _, senses = anatomy(dual)
+        if dual:
+            # Append after every existing polarity to keep established phases.
+            senses += LOAD_SENSES
         rng = np.random.default_rng(int(bc.seed) + 79)
         return {(k, sign): rng.uniform(0, 2 * np.pi, bc.n) for k in senses for sign in (-1, 1)}
 
@@ -68,6 +72,7 @@ class RoomBody:
         self.strength = math.sqrt(bc.n / len(SENSES))
         self.prev = None
         self.steps = self.touches = self.updates = 0
+        self.motion_sample = None  # one measured comparison, for passive observers only
         self.comparison = None
         self.channels = ["room." + p for p in self.ports]
         self.last_drive = None
@@ -88,20 +93,24 @@ class RoomBody:
         self.prev = None
         self.last_drive = None
         self.comparison = None
+        self.motion_sample = None
         if self.effort:
             self.rt.acts.tone = 0.
         self.rt.see(rgb, None, dict(t=self.elapsed, fov_deg=90., toe=0.), dt)
         self.rt.live(dt)
         bc.settle_motion(None, dt)
 
-    def feel(self, body):
-        for k in self.senses:
-            level = float(body[k])
+    def feel(self, body, loads=None):
+        readings = ((k, body[k]) for k in self.senses)
+        if loads is not None:
+            readings = chain(readings, zip(LOAD_SENSES, loads, strict=True))
+        for k, raw in readings:
+            level = float(raw)
             if level:
                 sign = 1 if level > 0 else -1
                 yield f"тело:room.{k}.{sign}", self.phases[k, sign], self.strength * min(1, abs(level))
 
-    def _sense(self, rows, tick):
+    def _sense(self, rows, tick, loads=None):
         rt = self.rt
         signals = {}
         for i, row in enumerate(rows):
@@ -118,7 +127,8 @@ class RoomBody:
             # speed and turn rate contribute. No inferred vertical impacts.
             law["g_lat"] = s["speed"] * law["yaw_rate"]
             otoliths, _ = rt.vestibular.moment(law)
-            for key, ph, a in (*self.feel(s), *otoliths):
+            reactions = loads[i] if loads is not None else None
+            for key, ph, a in (*self.feel(s, reactions), *otoliths):
                 if key not in signals:
                     signals[key] = ph, np.zeros(len(rows))
                 signals[key][1][i] = a
@@ -141,14 +151,17 @@ class RoomBody:
         if eye is None:
             return
         bc = rt.substrate.belief_core
-        for axis, angle in zip(("eye_x", "eye_y"), eye, strict=True):
+        # Paired stretch receptors are unloaded at the orbit's resting
+        # angle. Only actual displacement reaches the crystal, never held.
+        extension = eye[0], eye[1] + math.radians(EYE_REST_DEG)
+        for axis, angle in zip(("eye_x", "eye_y"), extension, strict=True):
             if not angle:
                 continue
             sign = 1 if angle > 0 else -1
             level = self.strength * min(1., abs(angle) / math.radians(EYE_ORBIT_DEG))
             for k, weights in grain_weights(rt._clock, rt._clock + DT, 1):
                 bc.feel(f"тело:room.{axis}.{sign}", self.orbit[axis, sign],
-                        k * GRAIN_S, (k + 1) * GRAIN_S, level * float(weights[0]))
+                        k * GRAIN_S, (k + 1) * GRAIN_S, level * float(weights[0]), elastic=True)
 
     def respond(self, obs: Observation, history: DriveHistory | None = None):
         rt = self.rt
@@ -163,6 +176,7 @@ class RoomBody:
         if history is not None and len(rows) % SUBSTEPS:
             raise ValueError("Expected complete physical exposure windows")
         self.comparison = None
+        self.motion_sample = None
         motor = None
         if dt > DT:
             # Inertia continues under the last available excitation. Never
@@ -174,13 +188,15 @@ class RoomBody:
         if history is None or previous is None or bc._front is None:
             bc.release_motion()
         else:
+            previous_light = bc.optical_modes() if delay else None
+
             def emit():
                 nonlocal motor
                 stroke, change = emission(bc, previous, opening)
                 source, expected = bc.motor_echo(self.channels, stroke, change=change)
                 if stroke.any() or change.any():
                     motor = source
-                bc.expect_motion(expected)
+                bc.expect_motion(expected, previous_light=previous_light)
 
             # A tick inside a grain acts on that grain. Take the last
             # completed front before the step, never a later sensation.
@@ -198,11 +214,15 @@ class RoomBody:
                 rt.at(rt._clock + i*tick, lambda p=float(power[i]): setattr(rt.acts, "tone", p))
         # The ear and skin cover the complete packet. Only its final 100 ms
         # have a camera exposure. No fictitious frames during the gap.
+        loads = history.loads if history is not None else None
         for i in range(0, len(rows), SUBSTEPS):
-            law = self._sense(rows[i:i + SUBSTEPS], tick)
+            window = slice(i, i + SUBSTEPS)
+            law = self._sense(rows[window], tick, loads[window] if loads is not None else None)
             if i == 0:
                 rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False, exposure=dt)
             if i + SUBSTEPS < len(rows):
+                # The eye position remains measurable between camera frames.
+                self._sense_eye()
                 rt._fed_at = rt._clock
                 rt.live(DT)
         law["exposure_s"] = DT
@@ -210,6 +230,7 @@ class RoomBody:
         self._sense_eye()
         rt.live(DT)
         result = bc.settle_motion(motor, DT)
+        self.motion_sample = result
         if result is not None:
             self.updates += int(motor is not None)
             self.comparison = {name: float(getattr(result, name).norm()) * bc.x_min
@@ -225,6 +246,9 @@ def telemetry(frame, applied, learner=None):
     fields = ("zone", "region", "hour", "pose", "yaw", "in_car", "route", "hits", "distance")
     stats = {key: frame.state[key] for key in fields}
     stats.update(body=frame.senses.body, motors=applied)
+    history = getattr(frame, "history", None)
+    if history is not None and history.loads is not None:
+        stats["loads"] = dict(zip(LOAD_SENSES, history.loads.mean(axis=0, dtype=np.float64).tolist(), strict=True))
     # External measuring instruments only. Never pass these fields to respond().
     stats.update({k: frame.state[k] for k in ("held", "left_held") if k in frame.state})
     person = frame.state.get("mentor")

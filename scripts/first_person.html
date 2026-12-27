@@ -1,0 +1,129 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Изнутри · Baddle</title>
+<style>
+*{box-sizing:border-box}body{background:#101716;color:#f1f2e8;margin:0 auto;max-width:1200px;padding:22px;font:15px/1.45 system-ui}
+header,nav,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{margin:0 auto 0 0;font-size:28px}small,.sub,summary{color:#b3c3bd}button,select{background:#213430;color:inherit;border:1px solid #4a625b;border-radius:7px;padding:6px 12px;font:inherit;cursor:pointer}
+nav{position:sticky;top:0;padding:12px 0;background:#101716;z-index:2}input{flex:1;min-width:130px;accent-color:#7ce2ca}
+section{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}figure{margin:0;min-width:0}canvas{width:100%;display:block;background:#050707}
+figcaption{padding-bottom:6px;color:#d6dee1}article{margin:14px 0;padding:14px 18px;background:#182220;border-radius:12px}
+.inside{display:grid;grid-template-columns:120px 120px 1fr;gap:16px;align-items:center}.inside img{width:100%}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}td,th{text-align:right;font-weight:400;padding:5px 8px;border-bottom:1px solid #30433e}th{color:#b7c6c1}td:first-child,th:first-child{text-align:left}
+.scroll{overflow:auto}td:last-child,.accent{color:#80e6c8}td:nth-child(4),.pred{color:#ffc37b}
+tr.contact{background:#39442e}#contact:disabled{opacity:.5;cursor:default}
+summary{cursor:pointer}p{margin:6px 0}h2{font-size:18px;margin:0 0 6px}#stamp{font-variant-numeric:tabular-nums}
+@media(max-width:700px){body{padding:10px}.inside{grid-template-columns:1fr 1fr}.inside div{grid-column:1/-1}article{padding:12px}}
+</style>
+<header><h1>Изнутри · Baddle</h1><span id="stamp"></span></header>
+<nav><button id="play">▶ Смотреть</button><button id="prev">←</button><input type="range" id="seek" min="0" step="1" aria-label="Кадр"><button id="next">→</button><button id="release">К началу движения</button><button id="contact">Первое касание</button></nav>
+<section><figure><figcaption>Левый глаз</figcaption><canvas width="768" height="432" id="left"></canvas></figure>
+<figure><figcaption>Правый глаз</figcaption><canvas width="768" height="432" id="right"></canvas></figure></section>
+<p class="sub">Кольца показывают фовею каждого глаза с учётом сведения. За границами кадров свет недоступен.</p>
+<article class="inside"><figure><figcaption>Образ H</figcaption><img id="h" alt="Образ текущего поля"></figure>
+<figure><figcaption>Ожидание</figcaption><img id="pending" alt="Остаток ожидания"></figure><div id="senses"></div></article>
+<article><h2>Что пришло от тела и что отправится в приводы</h2>
+<div class="scroll"><table><thead><tr><th>Канал</th><th>Датчик</th><th>Ток до кадра</th><th>Прогноз Δ</th><th>Пришло Δ</th><th>Остаток</th><th>Команда</th><th>Вклад ожидания</th></tr></thead><tbody id="bodyRows"></tbody></table></div></article>
+<article id="loads" hidden>
+<h2>От кисти к опоре</h2>
+<p class="sub">Последний такт и наибольший по модулю отсчёт за интервал. Знак сохранён. Для кисти показана сила, для локтя и плеча момент. Оси идут вправо, вверх и назад в системе корпуса. Все датчики нормированы.</p>
+<div class="scroll"><table><thead><tr><th>Рецептор</th><th>Сейчас</th><th>Пик</th><th>Прогноз Δ</th><th>Пришло Δ</th><th>Остаток</th></tr></thead><tbody id="loadRows"></tbody></table></div></article>
+<details open><summary>Как читать измерения</summary>
+<p>Датчик показывает текущее нормированное положение или давление. Ток до кадра усреднён по физическим тактам. Во время знакомства приводы удерживает стенд, команды только регистрируются.</p>
+<p><span class="pred">Прогноз Δ</span> даёт моторная память по копии вышедшего сигнала. «Пришло Δ» показывает изменение, с которым этот прогноз встретился. Оба значения выражены в амплитудах рецепторов после переноса на связи. Это проекции на пары собственных датчиков. Они могут содержать шум и не равны углам или метрам.</p>
+<p>«Остаток» показывает проекцию текущего неподтверждённого ожидания на пару рецепторов до переноса. Процент ошибки сравнивает квадрат нормы ошибки прогноза с квадратом нормы измеренного изменения всех ощущений. Отрицательное значение означает, что прогноз помог.</p>
+<p><span class="accent">Вклад ожидания</span> — изменение новой команды, если вернуть в неё остаток ожидания при неизменных связях и инерции. Знак показывает направление вклада. Это локальная проверка одного момента. По ней нельзя назвать желаемый предмет.</p>
+<p>Образ H и остаток ожидания декодированы одним и тем же зрительным слоем V1. Их яркость зависит от проекции. Прочерк означает, что измерение недоступно.</p>
+</details>
+<script id="record" type="application/json">/*RECORDING*/</script>
+<script>
+const rows=JSON.parse(document.getElementById('record').textContent);
+const el=id=>document.getElementById(id), seek=el('seek');
+const release=rows.findIndex(r=>r.phase==='free'), start=release>0?rows[release-1].t:0;
+let frame=0,timer=null;
+const fmt=(x,n=3)=>Number.isFinite(x)?x.toFixed(n).replace('.',','):'—';
+const data=x=>'data:image/jpeg;base64,'+x;
+const labels={speed:'Скорость',spin:'Вращение',pan:'Поворот головы',tilt:'Наклон головы',
+slide:'Отведение',lift:'Подъём',reach:'Вперёд',grip:'Смыкание',touch:'Касание',bump:'Удар',
+eye_x:'Глаз по горизонтали',eye_y:'Глаз по вертикали'};
+const deg=180/Math.PI;
+function drawLoads(r){
+  el('loads').hidden=!r.loads;
+  if(!r.loads)return;
+  const body=el('loadRows');body.replaceChildren();
+  const part={wrist:'Кисть',elbow:'Локоть',shoulder:'Плечо',tension:'Натяжение',wheel:'Опора'};
+  const end={...labels,pull:'тяга',load:'нагрузка'};
+  for(const [col,key] of Object.keys(r.loads).entries()){
+    const [place,k]=key.replace('left_','').split('_');
+    const title=(key.startsWith('left_')?'Л · ':'П · ')+part[place]+' · '+(end[k]||k.toUpperCase());
+    const peak=r.load_history.reduce((a,x)=>Math.abs(x[col])>Math.abs(a)?x[col]:a,0);
+    const row=body.insertRow();
+    for(const v of [title,fmt(r.loads[key]),fmt(peak),fmt(r.predicted?.components[key],5),
+        fmt(r.observed?.components[key],5),fmt(r.expectation?.components[key],5)])row.insertCell().textContent=v;
+  }
+}
+function eye(r,id,sign) {
+  const img=new Image(), c=el(id), g=c.getContext('2d');
+  img.onload=()=>{
+    if(r!==rows[frame])return;
+    g.drawImage(img,0,0,c.width,c.height);
+    const a=r.gaze[0]+sign*r.verge/2, b=r.gaze[1];
+    g.beginPath();
+    for(let k=0;k<=72;k++) {
+      const u=k*Math.PI/36;
+      const x=c.width/2*(1+Math.tan(a+2.5/deg*Math.cos(u)));
+      const y=c.height/2-c.width/2*Math.tan(b+2.5/deg*Math.sin(u));
+      if(k===0)g.moveTo(x,y);else g.lineTo(x,y);
+    }
+    g.strokeStyle='#102225';g.lineWidth=5;g.stroke();
+    g.strokeStyle='#77ffde';g.lineWidth=2.5;g.stroke();
+  };
+  img.src=data(r[id]);
+}
+function show(i){
+  frame=Math.max(0,Math.min(i,rows.length-1));
+  const r=rows[frame], c=r.comparison, keys=Object.keys(r.sensors);
+  seek.value=frame;
+  el('stamp').textContent='Кадр '+r.frame+' · '+(r.phase==='free'?'Свобода +':'Знакомство ')+fmt(r.t-(r.phase==='free'?start:0),2)+' с';
+  eye(r,'left',1); eye(r,'right',-1);
+  drawLoads(r);
+  for(const k of ['h','pending'])el(k).src=data(r[k]);
+  const delta=c&&c.observed>0?(1-c.error/c.observed)*100:null;
+  el('senses').innerHTML='<h2>Взгляд и обратная связь</h2><p>Сдвиг глаза '+fmt(r.jump*deg,1)+'° · движение на сетчатке '+(r.eye_motion?'измерено':'без пары кадров')+'</p>'+
+    '<p>Совпадение с движением на сетчатке '+fmt(r.overlap,5)+' · звук RMS '+fmt(r.rms_audio,5)+'</p>'+
+    '<p>Энергия ожидания в проекции на датчики тела и глаз '+(r.expectation?.fraction==null?'—':fmt(r.expectation.fraction*100,2)+'%')+'</p>'+
+    '<p>Изменение ошибки от прогноза MM '+(delta===null?'—':fmt(-delta,1)+'%')+'</p>';
+  const body=el('bodyRows');body.replaceChildren();
+  for(const key of [...keys,'eye_x','eye_y']){
+    const joint=key.replace('left_',''), port=({speed:'drive',spin:'turn'})[key]||key;
+    const hand=['slide','lift','reach','grip','touch'].includes(joint);
+    const title=(hand?(key.startsWith('left_')?'Л · ':'П · '):'')+labels[joint];
+    const angle=key==='eye_x'?r.gaze[0]:key==='eye_y'?r.gaze[1]:null;
+    const values=[title,angle===null?fmt(r.sensors[key]):fmt(angle*deg,1)+'°',fmt(r.emitted[port]),
+      fmt(r.predicted?.components[key],5),fmt(r.observed?.components[key],5),
+      fmt(r.expectation?.components[key],5),fmt(r.command[port]),fmt(r.effect?.[port])];
+    const row=body.insertRow();
+    if(joint==='touch'&&r.sensors[key]>0)row.className='contact';
+    for(const v of values)row.insertCell().textContent=v;
+  }
+}
+function pause(){clearTimeout(timer);timer=null;el('play').textContent='▶ Смотреть'}
+function step(){
+  if(frame===rows.length-1){pause();return}
+  timer=setTimeout(()=>{show(frame+1);step()},1000*(rows[frame+1].t-rows[frame].t));
+}
+seek.max=rows.length-1;
+seek.oninput=()=>{pause();show(+seek.value)};
+el('release').onclick=()=>{pause();show(release)};
+const touch=rows.findIndex(r=>r.phase==='free'&&(r.sensors.touch>0||r.sensors.left_touch>0));
+el('contact').disabled=touch===-1;
+el('contact').onclick=()=>{pause();show(touch)};
+el('prev').onclick=()=>{pause();show(frame-1)};
+el('next').onclick=()=>{pause();show(frame+1)};
+el('play').onclick=()=>{
+  if(timer!==null){pause();return}
+  if(frame===rows.length-1)show(0);
+  el('play').textContent='Ⅱ Пауза';step();
+};
+show(Math.max(0,location.hash==='#contact'&&touch>=0?touch:release));
+</script></html>
