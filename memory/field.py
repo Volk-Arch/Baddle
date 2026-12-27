@@ -50,6 +50,7 @@ class BeliefCore(Core):
         self._incident = []
         self._last: dict = {}
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
+        self._skin_hops = {}
         self._ax_buf, self._zc_buf = None, None
         self._forecast = self._pending = self._absorbed = None
         self.release_motion()
@@ -360,6 +361,7 @@ class BeliefCore(Core):
 
     def _restructure(self) -> None:
         self._stale, self._ax, self._Zc = True, None, None
+        self._skin_hops.clear()
 
     def _recruit(self, kind: str, phases) -> str:
         key = f"{kind}#{self._born}"

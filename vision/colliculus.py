@@ -213,7 +213,7 @@ class Gaze:
         Держимая цель едет со сдвигом куска под фовеей (`InnerEye.held_shift`); не покрывает видимого — держать нечем.
         Ожидание перераспределяет ток видящих клеток до порога разряда. Когда
         `template` отсутствует, виды кандидатов не читаются. САККАДА — когда клетка накопления (вне зоны)
-        перешла порог; популяционный вектор её бугра задаёт цель глаза (Lee, Rohrer & Sparks 1988), разряд тратит поле."""
+        перешла порог. Цель глаза даёт популяционный вектор разряда всей карты. Разряд тратит поле."""
         from body.self_motion import EYE_RANGE, HEAD_REACH
         from house.laws import MOMENT_S
         from vision.eye import VIEW_PARTS, cell_dirs, cell_of, default_eye, view_at
@@ -280,17 +280,19 @@ class Gaze:
         # поле после разряда: клетки накопления — в покое, клетки фиксации — у своего входа (фиксация тонична — Munoz &
         #   Wurtz 1993)
         u = self.u if self.u is not None else np.where(zone, x, -1.0) if zone is not None else np.full_like(x, -1.0)
-        n = K @ a.ravel().astype(float)
-        f = np.where(a.ravel(), np.clip(u.ravel(), 0.0, None) / np.maximum(n, 1.0), 0.0)   # активность в пятнах
+        n = np.maximum(K @ a.ravel().astype(float), 1.)
+        f = np.where(a.ravel(), np.clip(u.ravel(), 0.0, None) / n, 0.0)   # активность в пятнах
         inh = (f.sum() - K @ f).reshape(x.shape)
         u = np.where(a, u + min(1.0, float(dt) / float(MOMENT_S)) * (x - inh - u), -1.0)
-        build = np.clip(u, 0.0, None) * (a if zone is None else a & ~zone)
-        if not build.sum() > 0.0:
+        build = (np.clip(u, 0.0, None) * (a if zone is None else a & ~zone)).ravel()
+        # Вне пятна действует торможение 1 − K, внутри K связывает энергию
+        # разряда с током соседей. Обе величины берём на пятно (1/n), как
+        # у торможения: плотная фовеальная сетка не умножает энергию вида.
+        energy = build * build / n
+        current = build * ((K @ energy) / n)
+        total = current.sum()
+        if not total > 0.0:
             self.u = u
             return
-        # Популяционный вектор именно победившего бугра (Lee, Rohrer & Sparks 1988),
-        # чтобы десятки мелких фовеальных клеток старого объекта не перетягивали средний
-        # вектор от более сильного нового пика на периферии.
-        hill = build * K[int(np.argmax(build))].reshape(build.shape)
-        target = (float((hill * cx).sum() / hill.sum()), float((hill * cy).sum() / hill.sum()))
+        target = (float((current * cx.ravel()).sum() / total), float((current * cy.ravel()).sum() / total))
         self.held, self.taken, self.u = target, 0.0, None                   # разряд тратит поле

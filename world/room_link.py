@@ -9,6 +9,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,6 +17,7 @@ from world import mentor_voice
 
 DT = 0.1
 SUBSTEPS = 6
+PHYSICS_HZ = round(SUBSTEPS / DT)
 PORTS = ("drive", "turn", "pan", "tilt", "slide", "lift", "reach", "grip")
 SENSES = ("speed", "spin", "pan", "tilt", "slide", "lift", "reach", "grip", "touch", "bump")
 # The original right arm and chassis retain their positions in both streams.
@@ -43,7 +45,7 @@ class Observation:
 class DriveHistory:
     """One row per physics tick since the last exposure, oldest first.
 
-    Each row holds the selected body's actuator outputs after regulation
+    Each row holds the emitted current (legacy servos give regulated speed)
     and its encoders after the same tick, including contact and impact. The first
     previous_ticks rows still used the prior setpoint.
     """
@@ -114,7 +116,7 @@ def installation():
 class Room:
     """One client owns one Godot process. Legacy probes use one arm unless dual=True."""
     def __init__(self, spawn="home", resume=None, network=False, *, visitor=False, continuous=False, dual=False,
-                 velocity=None):
+                 velocity=None, effort=None, wall_hz=PHYSICS_HZ):
         if spawn not in SITES:
             raise ValueError("Unknown starting site")
         self.startup = dict(spawn=spawn, network=network, continuous=continuous)
@@ -132,10 +134,19 @@ class Room:
             self.startup["resume"] = resume
         # Old snapshots have position targets for joints. An explicit switch
         # resets joint targets in the world, where the current pose is known.
-        saved_velocity = self.startup.get("resume", {}).get("servo", {}).get("velocity", False)
-        self.velocity = saved_velocity if velocity is None else velocity
-        if type(saved_velocity) is not bool or type(self.velocity) is not bool:
-            raise ValueError("Invalid servo velocity mode")
+        servo = self.startup.get("resume", {}).get("servo", {})
+        saved_velocity, saved_effort = servo.get("velocity", False), servo.get("effort", False)
+        if velocity is None and effort is None:
+            velocity, effort = saved_velocity, saved_effort
+        if (any(type(v) is not bool for v in (saved_velocity, saved_effort))
+                or any(v is not None and type(v) is not bool for v in (velocity, effort))
+                or (saved_velocity and saved_effort) or (velocity and effort)):
+            raise ValueError("Invalid servo units")
+        self.velocity, self.effort = bool(velocity), bool(effort)
+        if wall_hz is not None and (type(wall_hz) is not int or not 1 <= wall_hz <= PHYSICS_HZ):
+            raise ValueError("Expected 1–60 physics ticks per wall second")
+        self.wall_hz = wall_hz
+        self._received = None
         self.answer = None
         self.display = None
         self.visitor = visitor
@@ -195,7 +206,8 @@ class Room:
     def drive(self, intent: dict[str, float] | None = None, *,
               transmission: dict[str, float] | None = None) -> Sample:
         """Hold the last command in Godot. The base always takes normalized speeds.
-        Joints take equilibria by default, or normalized speeds in velocity mode.
+        Low-level probes take equilibria by default, or normalized speeds in velocity mode.
+        In effort mode the ports excite damped joints with a passive equilibrium.
 
         Test rig only: transmission attenuates selected ports after the motor
         copy. None leaves the rig unchanged. An empty mapping restores all ports.
@@ -214,9 +226,21 @@ class Room:
             raise ValueError("Cannot change drive mode during a session")
         self._mode = key
         packet = dict(self.startup) if self.seq == 0 else {}
+        if self.startup["continuous"] and self.wall_hz != PHYSICS_HZ:
+            # The host can run the simulator slower than real time. Request
+            # one camera period per measured client computation in auto mode.
+            # Before the first measurement allow one wall second per period
+            # for GPU initialization. The renderer never waits for a command.
+            hz = self.wall_hz
+            if hz is None:
+                delay = 1. if self._received is None else time.monotonic() - self._received
+                hz = max(1, round(SUBSTEPS / max(delay, DT)))
+            packet["wall_hz"] = hz
         if self.seq == 0 and key == "intent":
             packet["history"] = True
             packet["velocity"] = self.velocity
+            if self.effort or packet.get("resume", {}).get("servo", {}).get("effort"):
+                packet["effort"] = self.effort
         if gains is not None:
             packet["transmission"] = gains
         packet[key] = values
@@ -231,6 +255,8 @@ class Room:
                 raise ConnectionError("Мир закрыл канал при запуске двух рук. Проверьте версию Baddle_World.")
             raise ConnectionError("Godot закрыл соединение")
         seq, values, a, b, audio, state, query = json.loads(line)
+        if "wall_hz" in packet and state.get("wall_hz") != packet["wall_hz"]:
+            raise ValueError("Мир не подтвердил темп физики. Обновите Baddle_World.")
         got_arms = state["arms"] if "arms" in state else 1
         want_arms = self.startup["arms"] if "arms" in self.startup else 1
         if got_arms != want_arms:
@@ -242,7 +268,7 @@ class Room:
         previous_ticks = None
         if key == "intent":
             servo = state.get("servo", {})
-            if servo.get("velocity", False) is not self.velocity:
+            if servo.get("velocity", False) is not self.velocity or servo.get("effort", False) is not self.effort:
                 raise ValueError("Режим приводов не совпадает с запросом. Проверьте версию Baddle_World.")
             integral = servo.get("integral", {})
             ticks = integral.get("ticks")
@@ -270,6 +296,7 @@ class Room:
             rows = np.frombuffer(self._read(ticks * width * 4), dtype="<f4").reshape(ticks, width)
             history = DriveHistory(rows[:, :len(self.ports)], rows[:, len(self.ports):], previous_ticks)
         self.seq = seq
+        self._received = time.monotonic()
         return Sample(seq, Observation(*eyes, dict(zip(self.senses, values)), pcm), views, state, query, history)
 
     def close(self):

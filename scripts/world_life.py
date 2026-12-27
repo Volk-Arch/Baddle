@@ -31,7 +31,17 @@ def stamp():
 def write(path, data):
     tmp = path.with_suffix(".part")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    os.replace(tmp, path)
+    # On Windows a concurrent status reader may briefly deny delete sharing.
+    # Keep publication atomic, and surface persistent or unrelated failures.
+    deadline = time.monotonic() + 1.
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or time.monotonic() >= deadline:
+                raise
+            time.sleep(.02)
 
 
 def freeze(out):
@@ -60,9 +70,9 @@ def freeze(out):
 
 class ObservedLife(RoomRun):
     """The observer never writes to the learner's state or action."""
-    def __init__(self, rt, site, out, seconds, frames, log, *, continuous=False, velocity=None):
+    def __init__(self, rt, site, out, seconds, frames, log, *, continuous=False, velocity=None, wall_hz=None):
         # Both clocks use the same servos. Lockstep advances exactly six ticks per frame.
-        super().__init__(rt, spawn=site, continuous=continuous, velocity=velocity)
+        super().__init__(rt, spawn=site, continuous=continuous, velocity=velocity, wall_hz=wall_hz)
         self.output, self.duration = out, seconds
         self.video, self.log = frames, log
         self.started = None

@@ -48,9 +48,9 @@ def capture(record, output):
         n_light = sum(k == bc._k for _, k, _, _ in bc._light)
         return meet(on, body)
 
-    def observe(waves, strength):
+    def observe(waves, strength, *args):
         nonlocal receptors, sound_level
-        original(waves, strength)
+        original(waves, strength, *args)
         receptors = waves[len(bc._incident):]
         sound_level = sum(a for _, a in waves[:len(bc._incident)])
 

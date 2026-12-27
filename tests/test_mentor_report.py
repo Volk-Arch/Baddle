@@ -208,6 +208,14 @@ class MentorReportTests(TestCase):
         self.assertEqual(result["totals"]["exposure_s"], .3)
         self.assertFalse(result["terminal_sleep"])
 
+    def test_active_loss_is_weighted_by_simulated_duration(self):
+        rows = [frame(1, .1, substrate_s=.1, load_s=.1), frame(2, .4, substrate_s=.4, load_s=.1)]
+        totals = analyze(rows, 1)["totals"]
+        self.assertEqual(totals["mean_effort"], .25)
+        self.assertEqual(totals["substrate_s"], .4)
+        self.assertEqual(totals["exposure_s"], .2)
+        self.assertNotIn("mean_effort", analyze([frame(1, .1)], 1)["totals"])
+
     def test_live_partial_tail_is_ignored_and_end_summary_takes_precedence(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)

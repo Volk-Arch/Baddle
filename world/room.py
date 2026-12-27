@@ -33,7 +33,7 @@ class RoomBody:
         rng = np.random.default_rng(int(bc.seed) + 79)
         return {(k, sign): rng.uniform(0, 2 * np.pi, bc.n) for k in senses for sign in (-1, 1)}
 
-    def __init__(self, rt, *, dual=False):
+    def __init__(self, rt, *, dual=False, effort=False):
         from hearing.stream import SoundStream
         self.rt = rt
         bc = rt.substrate.belief_core
@@ -54,18 +54,27 @@ class RoomBody:
         self.channels = ["room." + p for p in self.ports]
         self.last_drive = None
         self.elapsed = 0.
+        self.effort = effort
+        self.load_s = 0.
+        self.started = rt._clock
 
     def watch(self, rgb, dt=DT):
         """Внешняя камера даёт только свет. Нет ни проприоцепции, ни копии команды."""
         if not np.isfinite(dt) or dt <= 0:
             raise ValueError("Expected a positive exposure")
+        bc = self.rt.substrate.belief_core
+        bc.release_motion()
+        if self.elapsed and self.prev is None and self.rt.vision._sight is not None and bc._front is not None:
+            bc.expect_motion(None)
         self.elapsed += dt
         self.prev = None
         self.last_drive = None
         self.comparison = None
-        self.rt.substrate.belief_core.release_motion()
+        if self.effort:
+            self.rt.acts.tone = 0.
         self.rt.see(rgb, None, dict(t=self.elapsed, fov_deg=90., toe=0.), dt)
         self.rt.live(dt)
+        bc.settle_motion(None, dt)
 
     def feel(self, body):
         for k in self.senses:
@@ -96,11 +105,11 @@ class RoomBody:
                     signals[key] = ph, np.zeros(len(rows))
                 signals[key][1][i] = a
             self.prev = s
-        # The body clock sees every tick. Its receptors share one cortical exposure.
+        # Preserve the duration of every physics tick, even between images.
         # Integrate each polarity *after* transduction, in units of one grain.
         # bc.feel sums the two sides of a grain split across successive frames.
         bc = rt.substrate.belief_core
-        for k, weights in grain_weights(rt._clock, rt._clock + DT, len(rows)):
+        for k, weights in grain_weights(rt._clock, rt._clock + tick * len(rows), len(rows)):
             for key, (ph, signal) in signals.items():
                 a = float(weights @ signal)
                 if a > 0.:
@@ -133,8 +142,14 @@ class RoomBody:
         rows, tick = (history.body, DT / SUBSTEPS) if history is not None else (
             np.array([[obs.body[k] for k in self.senses]]), DT)
         dt = len(rows) * tick
+        if history is not None and len(rows) % SUBSTEPS:
+            raise ValueError("Expected complete physical exposure windows")
         self.comparison = None
         motor = None
+        if dt > DT:
+            # Inertia continues under the last available excitation. Never
+            # extend a command computed from the new image into its past.
+            bc.motor_advance(bc.motor_current(bc.expectation()), dt - DT)
         if history is not None and self.last_drive is not None and bc._front is not None:
             stroke, change = emission(bc, self.last_drive, history.drive[0])
             source, expected = bc.motor_echo(self.channels, stroke, change=change)
@@ -146,10 +161,23 @@ class RoomBody:
 
         # Only now can the rest of the interval affect the organism.
         self.last_drive = None if history is None else history.drive[-1].copy()
-        if dt > DT:
-            bc._age(dt - DT)
-        law = self._sense(rows, tick)
-        rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False, exposure=DT)
+        if self.effort and history is not None:
+            # I² loss in equal normalized windings. Rate changes reach the
+            # heart at emission, including a held joint at zero shaft speed.
+            power = np.square(history.drive, dtype=np.float64).mean(axis=1)
+            self.load_s += tick * float(power.sum())
+            rt.acts.tone = float(power[0])
+            for i in np.flatnonzero(np.diff(power)) + 1:
+                rt.at(rt._clock + i*tick, lambda p=float(power[i]): setattr(rt.acts, "tone", p))
+        # The ear and skin cover the complete packet. Only its final 100 ms
+        # have a camera exposure. No fictitious frames during the gap.
+        for i in range(0, len(rows), SUBSTEPS):
+            law = self._sense(rows[i:i + SUBSTEPS], tick)
+            if i == 0:
+                rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False, exposure=dt)
+            if i + SUBSTEPS < len(rows):
+                rt._fed_at = rt._clock
+                rt.live(DT)
         law["exposure_s"] = DT
         exposure = rt.see(obs.left, obs.right, law, dt, defer_gaze=True)
         self._sense_eye()
@@ -181,13 +209,17 @@ def telemetry(frame, applied, learner=None):
     if learner is not None:
         stats.update(touches=learner.touches, updates=learner.updates, prediction=learner.comparison,
                      body_s=learner.elapsed, exposure_s=learner.steps * DT, gaze=learner.rt.gaze.eye,
+                     substrate_s=learner.rt._clock - learner.started,
                      retinal_overlap=learner.rt.gaze.retinal_overlap)
+        if learner.effort:
+            stats.update(load_s=learner.load_s, effort=learner.rt.acts.tone)
     return stats
 
 
 class RoomRun(_RunBase):
     """New runs have two arms. Resume keeps the saved anatomy and servo mode."""
-    def __init__(self, rt, spawn="continue", *, fork=False, continuous=True, dual=None, velocity=None):
+    def __init__(self, rt, spawn="continue", *, fork=False, continuous=True, dual=None, velocity=None, effort=None,
+                 wall_hz=None):
         self._init_readout(rt)
         saved = rt.world_state if spawn == "continue" else None
         if dual is None:
@@ -197,7 +229,10 @@ class RoomRun(_RunBase):
         self.fork = fork
         self.kiosk = Kiosk() if os.environ.get("BADDLE_WORLD_WEB") == "1" else None
         self.continuous = continuous
-        self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous, dual=dual, velocity=velocity,
+        if effort is None and velocity is None and not saved:
+            effort = True
+        self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous, dual=dual,
+                         velocity=velocity, effort=effort, wall_hz=wall_hz,
                          resume=saved["physics"] if saved else None, network=self.kiosk is not None)
         self.terminal = Terminal(self.room.root, self.kiosk is not None, saved.get("desktop") if saved else None,
                                  feed=os.environ.get("BADDLE_WORLD_FEED")=="1")
@@ -205,7 +240,7 @@ class RoomRun(_RunBase):
         site = saved["physics"].get("spawn") if saved else spawn
         tail = saved.get("vocal_tail", "") if saved else ""
         self.speaker = VocalFeedback(tail) if site in mentor_voice.SITES else None
-        self.learner = RoomBody(rt, dual=dual)
+        self.learner = RoomBody(rt, dual=dual, effort=self.room.effort)
         self.stats = {}
 
     def _loop(self):
@@ -258,6 +293,8 @@ class RoomRun(_RunBase):
                     self.stats = dict(telemetry(frame, applied, self.learner), nights=nights)
                     self.stats.update(ticks=ticks, intent=frame.state["servo"]["intent"],
                                       previous_ticks=frame.history.previous_ticks)
+                    if self.continuous:
+                        self.stats["wall_hz"] = frame.state["wall_hz"]
                     self.rewind.push(frame.seq, frame.views, self.stats, pcm=heard.pcm)
                     self._tick_done(frame.senses.left, ticks * DT / SUBSTEPS)
         except Exception as exc:
@@ -271,6 +308,8 @@ class RoomRun(_RunBase):
                 bc = self.rt.substrate.belief_core
                 bc._EM = None
                 bc.release_motion()
+                if self.learner.effort:
+                    self.rt.acts.tone = 0.
 
     def state(self):
         return {**super().state(), "mode": "room", "stats": self.stats, "range": self.rewind.limits(),

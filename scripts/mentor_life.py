@@ -131,7 +131,8 @@ class ObservedRuntime(Runtime):
             info = super().sleep(span_s)
             obs.trace.history.clear()
             obs.fovea.previous = None
-            obs.sleeps.append(dict(at=stamp(), frame=obs.learner.steps, exposure_s=self._clock,
+            obs.sleeps.append(dict(at=stamp(), frame=obs.learner.steps, exposure_s=obs.learner.steps * DT,
+                                   substrate_s=self._clock - obs.learner.started,
                                    span=span_s, terminal=obs.stopped, before=before,
                                    after=obs.responses(), replay=info))
             write(obs.output / "sleep.json", obs.sleeps)
@@ -139,8 +140,9 @@ class ObservedRuntime(Runtime):
 
 
 class Lesson(ObservedLife):
-    def __init__(self, rt, out, seconds, images, log, audio, continuous, velocity=False, *, right=None):
-        super().__init__(rt, "lesson", out, seconds, images, log, continuous=continuous, velocity=velocity)
+    def __init__(self, rt, out, seconds, images, log, audio, continuous, velocity=None, *, right=None, wall_hz=None):
+        super().__init__(rt, "lesson", out, seconds, images, log, continuous=continuous, velocity=velocity,
+                         wall_hz=wall_hz)
         self.audio = audio
         self.right = right
         self.trace = ExpectationTrace()
@@ -193,7 +195,7 @@ def save(rt, target):
     return result
 
 
-def main(out, seconds, continuous=True, *, velocity=False):
+def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None):
     os.environ.update(BADDLE_WORLD_WEB="0", BADDLE_WORLD_FEED="0")
     mentor_voice.prepare(installation()[0])
     out = out.resolve()
@@ -209,14 +211,16 @@ def main(out, seconds, continuous=True, *, velocity=False):
     rt.speech_mode = "wave"
     rt.use_text_labels = rt.substrate.belief_core._use_labels = False
     write(out/"run.json", dict(started=stamp(), seconds=seconds, site="lesson", web=False,
-                                continuous=continuous, velocity=velocity, source=sha256(manifest.read_bytes()).hexdigest(),
+                                continuous=continuous, wall_hz=wall_hz, velocity=bool(velocity), effort=velocity is None,
+                                source=sha256(manifest.read_bytes()).hexdigest(),
                                 control="reciprocal-mm", feed=False, parent=None, arms=2,
                                 voice="wave", labels=False, audio_rate=mentor_voice.RATE))
     save(rt, out/"initial.baddle")
     with (out/"views.bin").open("xb") as images, (out/"room.pcm").open("xb") as audio, \
             (out/"right.bin").open("xb") as right, \
             (out/"timeline.jsonl").open("x", encoding="utf-8") as log:
-        life = Lesson(rt, out, seconds, images, log, audio, continuous, velocity=velocity, right=right)
+        life = Lesson(rt, out, seconds, images, log, audio, continuous, velocity=velocity, right=right,
+                      wall_hz=wall_hz)
         rt.observer = life
         life.start()
         life.thread.join()
@@ -241,9 +245,13 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--seconds", type=int, default=900, help="Wall time per lesson (default 15 minutes)")
     parser.add_argument("--lockstep", action="store_true")
-    parser.add_argument("--servo", choices=("velocity", "position"), default="position",
-                        help="Drive all motors by velocity or use the previous joint position control")
+    parser.add_argument("--wall-hz", type=int, help="Fixed physics ticks per wall second (1–60, default adaptive)")
+    parser.add_argument("--servo", choices=("effort", "velocity", "position"), default="effort",
+                        help="Active effort against passive joints, or either legacy servo")
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error("Expected positive duration")
-    main(args.out, args.seconds, not args.lockstep, velocity=args.servo == "velocity")
+    if args.wall_hz is not None and (not 1 <= args.wall_hz <= 60 or args.lockstep):
+        parser.error("--wall-hz requires continuous physics and a value between 1 and 60")
+    main(args.out, args.seconds, not args.lockstep,
+         velocity=None if args.servo == "effort" else args.servo == "velocity", wall_hz=args.wall_hz)

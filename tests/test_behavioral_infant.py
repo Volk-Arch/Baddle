@@ -7,7 +7,10 @@
 """
 from __future__ import annotations
 
+from copy import copy
+import os
 from unittest import TestCase
+from unittest.mock import patch
 
 import numpy as np
 
@@ -35,6 +38,19 @@ def _grating_patch(orientation: int, size: int = 48) -> np.ndarray:
 
 
 class BehavioralInfantTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The two sides of a behavioural probe must start on the same
+        # numerical trajectory. Parallel CUDA reductions can otherwise change
+        # the accumulated visual memory before the observer even switches sides.
+        workspace = patch.dict(os.environ, CUBLAS_WORKSPACE_CONFIG=":4096:8")
+        workspace.start()
+        cls.addClassCleanup(workspace.stop)
+        import torch
+        cls.addClassCleanup(torch.use_deterministic_algorithms,
+                            torch.are_deterministic_algorithms_enabled(),
+                            warn_only=torch.is_deterministic_algorithms_warn_only_enabled())
+        torch.use_deterministic_algorithms(True)
 
     def test_01_visual_tracking_of_moving_colored_circle(self):
         """Глаз плавно следит за движущимся цветным кругом по обеим осям (X и Y)."""
@@ -226,6 +242,7 @@ class BehavioralInfantTests(TestCase):
         mm_before = bc.MM.clone()
         poles = bc._poles(port)
         pulls = {}
+        commands = {}
         for label, dx in (("right", 6), ("left", -6)):
             bc.wake_at(rt._clock)
             rt.gaze.now((0.0, 0.0), True, 0.0)
@@ -233,7 +250,12 @@ class BehavioralInfantTests(TestCase):
             body.watch(shifted(w // 2 + dx), DT)
             reply = bc._read_hop(bc._MM_tot, bc.sensory_front())
             pulls[label] = float((poles.conj() @ reply).real.item())
+            # Read the real actuator law without moving the observer or
+            # carrying this hypothetical command into the next measurement.
+            commands[label] = copy(bc).motor_flow(port, DT)[0]
 
         self.assertTrue(bc.MM.equal(mm_before), "пассивный просмотр не должен менять MM")
         self.assertGreater(pulls["right"], 0.0, f"чужой жест вправо не дал положительную тягу: {pulls}")
         self.assertLess(pulls["left"], 0.0, f"чужой жест влево не дал отрицательную тягу: {pulls}")
+        self.assertGreater(commands["right"], 0.0, commands)
+        self.assertLess(commands["left"], 0.0, commands)

@@ -720,9 +720,9 @@ class Core:
         return m, prediction
 
     def expect_motion(self, prediction):
-        """Одна копия на экспозицию. До встречи с рецепторами она не даёт тяги."""
+        """Начало экспозиции. У пассивного наблюдателя нет копии команды."""
         self._efference = self._front, prediction
-        self._motion_unmet = None
+        self._motion_unmet = self._motion_current = None
 
     def settle_motion(self, motor, dt):
         """Встреча на границе экспозиции. Измерение и прогноз одного сдвига
@@ -733,18 +733,38 @@ class Core:
         before, expected = self._efference
         self._efference = None
         observed = self.sensory_front()
-        modes = list(self._front[4]) if self._front is not None else []
         if before is not None:
             observed = observed - before[2]
-            # Убывание волны встречает противоположную фазу старого контакта.
-            modes.extend(-u for u in before[4])
-        self._matched = self._resonance(expected, modes, observed)
-        result = MotionReturn(observed, expected, self._matched)
-        self._motion_residual = result.residual
-        # Выбор следующей фиксации происходит уже ПОСЛЕ встречи. До этого
-        # чтения доступна непогашенная часть исходного прогноза MM.
-        self._motion_unmet = result.unmet
-        if motor is not None:
+        self._matched = None
+        result = None
+        if expected is not None:
+            modes = list(self._front[4]) if self._front is not None else []
+            if before is not None:
+                # Убывание волны встречает противоположную фазу старого контакта.
+                modes.extend(-u for u in before[4])
+            self._matched = self._resonance(expected, modes, observed)
+            result = MotionReturn(observed, expected, self._matched)
+            self._motion_unmet = result.unmet
+        # Обратный ток по тем же рёбрам ДО их записи. Своя только что
+        # выписанная связь не может служить свидетельством увиденного.
+        if self.MM is not None:
+            residual = observed if result is None else result.residual
+            flow = self._read_hop(self._MM_tot, residual)
+            if before is not None and self._front is not None:
+                # В полюсах отделяем уже ушедший импульс. В его направлении
+                # остаётся нагрузка, независимая волна может возбудить привод.
+                load = 0. if motor is None else self._cancelled(flow, motor)
+                free = flow - load
+                # Доля мощности свободного отклика в паре вход ↔ ответ.
+                # Ток переносит амплитуду, поэтому берём корень из доли.
+                power = free.norm().square()
+                share = cancellation_gain(power, power + residual.norm().square())
+                self._motion_current = free * share.sqrt() - load / np.sqrt(self._lat.k)
+            elif result is not None:
+                # Без пары измерений нет хода. Одиночный контакт может
+                # только затормозить фоновую тягу при встрече с прогнозом.
+                self._motion_current = -flow / np.sqrt(self._lat.k)
+        if motor is not None and result is not None:
             self.motor_return(motor, result.error, dt)
         return result
 
@@ -754,7 +774,7 @@ class Core:
         return front if self._matched is None else front - self._matched
 
     def release_motion(self):
-        self._efference = self._matched = self._motion_residual = self._motion_unmet = None
+        self._efference = self._matched = self._motion_current = self._motion_unmet = None
 
     def motor_return(self, m, error, dt):
         """Ошибка Δu − MM†m действует на те же рёбра. Подвижность ограничена
@@ -772,34 +792,31 @@ class Core:
         current = field * spont
         if self.MM is not None:
             base = field
-            # Уже подтверждённая/погашенная мода `_absorbed` больше не требует движения.
+            # Подтверждённое направление шунтирует фон. Дисперсия одной
+            # квадратуры H не даёт бесконечно слабой моде снять всю проекцию.
             if self._absorbed is not None:
                 ab = self._absorbed
-                ab2 = float(ab.norm().square())
-                if ab2 > 1e-12:
-                    proj = ((base.conj() @ ab).real / ab2).clamp_min(0.0)
-                    base = base - proj * ab
+                noise = base.norm().square() / (2 * self.n)
+                overlap = (base.conj() @ ab).real.clamp_min(0.)
+                base = base - ab * (overlap / (ab.norm().square() + noise).clamp_min(1e-30))
             # Продолжающееся поле H — фоновый ток (1/√k), непогашенное ожидание `rest` —
             # ведущий сигнал MM (тот же `rest`, что ведёт взгляд в `orient()`).
             wave = base * spont if rest is None else base * spont + rest
-            missing = self._lat.gather(wave)
-            # MM связывает ход с изменением входа. Торможение даёт только
-            # необъяснённое изменение за эту экспозицию. Постоянный контакт
-            # не вызывает бесконечной обратной тяги после совпадения.
-            if self._motion_residual is not None:
-                missing = missing - self._motion_residual * spont
-            current = current + self._read_hop(self._MM_tot, missing)
+            current = current + self._read_hop(self._MM_tot, self._lat.gather(wave))
+            if self._motion_current is not None:
+                current = current + self._motion_current
         return current / (self.n + current.norm().square()).sqrt()
+
+    def motor_advance(self, drive, dt):
+        """Точный перенос моторной волны при постоянном токе за интервал."""
+        carry = np.exp((1j * self._lat.omega - 1 / MOMENT_S) * dt)
+        self._motor_wave = drive + (self._motor_wave - drive) * carry
 
     def motor_flow(self, channels, dt):
         """На тех же полюсах слышны флуктуации H и согласованный ответ MM.
         Несовпадение продолжающегося поля с входом остаётся источником тяги."""
         poles = self._poles(channels)
-        drive = self.motor_current(self.expectation())
-        # Комплексная амплитуда на выходе. Свободный ход за любой интервал
-        # согласован по фазе с кристаллом, затухание за один миг тела.
-        carry = np.exp((1j * self._lat.omega - 1 / MOMENT_S) * dt)
-        self._motor_wave = drive + (self._motor_wave - drive) * carry
+        self.motor_advance(self.motor_current(self.expectation()), dt)
         return (poles.conj() @ self._motor_wave).real.tanh().tolist()
 
     def _motor_deposit(self, current):
@@ -1693,7 +1710,7 @@ class Core:
         gain = level * (1 + level**2 * power).rsqrt()
         return amplitude * gain * reply
 
-    def _turn(self, waves, strength, incoming=None):
+    def _turn(self, waves, strength, incoming=None, projected=None):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
         # Ухо отдаёт приток за действительное время контакта. Только для
@@ -1714,8 +1731,10 @@ class Core:
         if self._incident:
             modes.append(self._lat.hop(now.sgn()))
             z, u = now, modes[-1] * sound_level
-        for x, w in waves[len(self._incident):]:
-            modes.append(self._lat.hop(x))
+        # The optical and skin projections already reached MA on this grain.
+        # Only the ear has a different phase here (fresh current above).
+        for i, (x, w) in enumerate(waves[len(self._incident):], start=len(self._incident)):
+            modes.append(self._lat.hop(x) if projected is None else projected[i])
             z, u = z + w * x, u + w * modes[-1]
         a = sum(w*w for _, w in waves) / strength
         if incoming is not None:
@@ -1746,14 +1765,23 @@ class Core:
         waves = sound + light + [(z, 1.0) for z in held.values()]
         # Если вещь удерживает узнанную идентичность и внешнее слово сейчас не звучит,
         # её волна-идентичность участвует в том же общем законе со-удержания MA.
-        if not any(int(self.area[r]) == WORD for r in held):
+        if not any(self._key_at[r].startswith(_AREAS[WORD]) for r in held):
             waves.extend((self._view_link[r][1], 1.0) for r in held
-                         if int(self.area[r]) == THING and r in self._view_link and self._view_link[r][1] is not None)
+                         if self._key_at[r].startswith(_AREAS[THING]) and r in self._view_link and self._view_link[r][1] is not None)
         if self.H_goal is not None and any(self._same_phase((z @ self.H_goal.conj()).real / self.n)
                                            for z, _ in waves):
             self.clear_goal()
         external = bool(waves)
-        felt = [(self.Z[r], (a - 1.0) * self.x_min) for r, a in body.items() if a > 1.0]
+        # Skin phases are fixed until Z changes. The amplitude, incoming
+        # current and all learned weights are still evaluated on every grain.
+        sources = [self._lat.hop(z) for z, _ in waves]
+        felt = []
+        for r, a in body.items():
+            if a > 1.0:
+                felt.append((self.Z[r], (a - 1.0) * self.x_min))
+                if r not in self._skin_hops:
+                    self._skin_hops[r] = self._lat.hop(self.Z[r])
+                sources.append(self._skin_hops[r])
         waves.extend(felt)
         if not waves:
             self._front = None
@@ -1761,7 +1789,6 @@ class Core:
         total = sum(a * z for z, a in waves)
         strength = sum(a for _, a in waves)
         # Все входы видят одни и те же H и MA до прихода фронта.
-        sources = [self._lat.hop(z) for z, _ in waves]
         prior = [self._read_hop(self._MA_tot, u) for u in sources]
         predictions = [a * self._residual(z, y) for (z, a), y in zip(waves, prior)]
         eye, ear, skin = self.medium.sites
@@ -1782,13 +1809,14 @@ class Core:
         seen = sound + views + felt
         if seen:
             indices = [*range(len(sound)), *optical, *range(len(waves)-len(felt), len(waves))]
-            self._turn(seen, sum(a for _, a in seen), [predictions[i] for i in indices])
+            self._turn(seen, sum(a for _, a in seen), [predictions[i] for i in indices],
+                       [sources[i] for i in indices])
         else:
             self._front = None
         # Внешне услышанное слово (`rt.hear`) заряжает то же ожидание MA, что и речевой поток уха,
         # чтобы взгляд находил названный предмет по слову и после сна.
         word_preds = [predictions[len(sound) + len(light) + i]
-                      for i, r in enumerate(held) if int(self.area[r]) == WORD]
+                      for i, r in enumerate(held) if self._key_at[r].startswith(_AREAS[WORD])]
         if word_preds:
             self._expect((1.0 - _KEEP) * sum(word_preds))
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
@@ -1854,7 +1882,8 @@ class Core:
                 inputs.add(r)
                 if start == self._k and self._key_at[r].startswith(_AREAS[WORD]):
                     echo.onset(self, stream, r)
-            ci = torch.as_tensor(sorted(inputs), dtype=torch.int64, device=dev)
+            ordered = sorted(inputs)
+            ci = torch.as_tensor(ordered, dtype=torch.int64, device=dev)
             if ci.numel():
                 free[ci] = 0
             # У свёртки есть момент в истории, но нет второго внешнего тока.
@@ -1862,10 +1891,10 @@ class Core:
             Zs = self.Z[ci] * self._geo.drive[ci, None] if ci.numel() else self.Z[:0]
             # У внешнего вида уже есть контакт. Не подаём его второй раз на весь объём.
             local = {r for r, _, _, _, dream, _ in on if not dream and self._key_at[r].startswith(_AREAS[THING])}
-            forced = Zs[[r not in local for r in sorted(inputs)]] if local else Zs
+            forced = Zs[[r not in local for r in ordered]] if local else Zs
             starts = {s[0] for s in self._src if s[1] == self._k}
             if ci.numel() > 0:
-                new = torch.as_tensor([r in starts for r in ci.tolist()],
+                new = torch.as_tensor([r in starts for r in ordered],
                                       dtype=torch.float32, device=dev) * self._heft(ci)
             else:
                 new = torch.zeros(0, device=dev)
@@ -1884,7 +1913,7 @@ class Core:
                 old = self.H
                 self.medium.field = self._propagate()
                 # Погашение относится только к фронту, который сейчас ушёл.
-                self._matched = self._motion_residual = self._motion_unmet = None
+                self._matched = self._motion_current = self._motion_unmet = None
                 if self._pending is not None:
                     self._pending.mul_(_KEEP)
                     if self._absorbed is not None:

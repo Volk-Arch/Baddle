@@ -37,6 +37,8 @@ def in_view(stats, point, *, either_eye=False):
 
 def summarize(counts):
     result = {k: round(v, 4) for k, v in counts.items() if not k.startswith("sq_")}
+    if "load_s" in counts and counts["body_s"] > 0:
+        result["mean_effort"] = round(counts["load_s"] / counts["body_s"], 6)
     energy = counts["sq_observed"]
     for key in ("cancelled", "residual", "error"):
         result[key+"_sq_over_observed_sq"] = round(counts["sq_"+key] / energy, 7) if energy else None
@@ -219,6 +221,9 @@ def analyze(rows, goal, terminal=False):
         palms.append(palm_sample(row))
         for key in ("body_s", "exposure_s", "route", "distance", "hits", "touches", "updates", "nights"):
             increment[key] = s[key] - (old[key] if old else 0)
+        for key in ("substrate_s", "load_s"):
+            if key in s:
+                increment[key] = s[key] - (old[key] if old else 0.)
         zones[s["zone"]] += increment["body_s"]
         if increment["nights"]:
             sleeps.append(dict(**stamp(row), hour=s["hour"], exposure_s=round(s["exposure_s"], 3)))
