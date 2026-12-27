@@ -9,6 +9,7 @@ from hearing.stream import Cochlea, SoundStream
 from house.runtime import Runtime
 from house.substrate import Substrate
 from memory.core import GRAIN_S, TAU_S
+from memory.crystal import EAR, SKIN
 from memory.field import BeliefCore
 from memory.hippocampus import Hippocampus
 from world.room_link import DT
@@ -112,8 +113,8 @@ class AcousticInputs(TestCase):
             actual.append((self.bc._k, z, a))
             incident(z, a, **kwargs)
 
-        def capture(*args):
-            turn(*args)
+        def capture(*args, **kwargs):
+            turn(*args, **kwargs)
             fronts.append(self.bc.sensory_front())
 
         with mock.patch.object(self.bc, "incident", side_effect=record), \
@@ -129,7 +130,7 @@ class AcousticInputs(TestCase):
         for frames, trace, (_, _, level), front in zip(
                 np.diff([0] + stops), expected, actual, fronts, strict=True):
             fresh = trace - np.exp(-frames * FRAME_S / TAU_S) * previous
-            reference = self.bc._lat.hop(fresh.sgn()) * level
+            reference = self.bc._lat.hop(self.bc.medium.wire(fresh.sgn(), EAR)) * level
             self.assertLess(float((front - reference).norm() / reference.norm()), 1e-4)
             previous = trace
 
@@ -142,13 +143,16 @@ class AcousticInputs(TestCase):
         signal = np.concatenate((first, pause, weak))
         rt.hear_stream(stream, signal, source="room", live_out=False)
         rt.live((len(first) + len(pause)) / SR)
-        self.assertIsNone(self.bc._front)
+        # Outside silence still includes the final grain of the 3 s
+        # heartbeat. There must be no other current at this boundary.
+        heart = self.bc._lat.hop(self.bc.medium.wire(self.bc._z(rt.heart.phases), SKIN)) * self.bc.x_min
+        torch.testing.assert_close(self.bc.sensory_front(), heart)
         rt.live(GRAIN_S)
         # At 22,050 Hz a 10 ms frame alternates half-sample roundings. Hold
         # the absolute sample positions fixed in the silent control.
         reference = SoundStream(self.bc).feed(np.r_[np.zeros_like(first), pause, weak])[-1][0]
         self.assertGreater(float(stream.trace.norm()), 100 * float(reference.norm()))
-        direction = self.bc._lat.hop(reference.sgn())
+        direction = self.bc._lat.hop(self.bc.medium.wire(reference.sgn(), EAR))
         front = self.bc.sensory_front()
         self.assertGreater(float(front.norm()), 0.)
         torch.testing.assert_close(front / front.norm(), direction / direction.norm(), atol=1e-5, rtol=1e-4)
@@ -163,7 +167,7 @@ class AcousticInputs(TestCase):
         bc.incident(np.exp(-GRAIN_S/TAU_S)*old + new, .3)
         bc.incident(10*first + second, .2, fresh=second)
         bc.live_to(2 * GRAIN_S)
-        torch.testing.assert_close(bc.sensory_front(), .5 * bc._lat.hop((new + second).sgn()))
+        torch.testing.assert_close(bc.sensory_front(), .5 * bc._lat.hop(bc.medium.wire((new + second).sgn(), EAR)))
         bc.incident(10*first + 2*second, .2, fresh=second)
         bc.live_to(3 * GRAIN_S)
-        torch.testing.assert_close(bc.sensory_front(), .2 * bc._lat.hop(second.sgn()))
+        torch.testing.assert_close(bc.sensory_front(), .2 * bc._lat.hop(bc.medium.wire(second.sgn(), EAR)))

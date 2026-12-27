@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from memory.core import GRAIN_S, TAU_S
 from memory.field import BeliefCore
+from memory.crystal import SKIN
 from world.room_link import DT
 
 
@@ -28,7 +29,7 @@ def branches(seed):
     patterns = rng.normal(size=(2, 17))
     patterns /= np.linalg.norm(patterns, axis=1, keepdims=True)
     phases = rng.uniform(0, 2*np.pi, (2, bc.n))
-    outcomes = [bc._z(z) for z in phases]
+    outcomes = [bc.medium.wire(bc._z(z), SKIN) for z in phases]
     port = ["axis"]
 
     def expose(indices, seconds, skin=None):

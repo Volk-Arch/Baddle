@@ -59,12 +59,14 @@ def comparison(sample):
 class FirstPerson:
     def __init__(self, body):
         import torch
+        from memory.crystal import SKIN
         from world.room_link import LOAD_SENSES
         bc = body.rt.substrate.belief_core
         phases = {**body.phases, **body.orbit}
         self.loads = tuple(key for key in LOAD_SENSES if (key, 1) in phases)
         names = [*body.senses, "eye_x", "eye_y", *self.loads]
         modes = torch.stack([bc._z(phases[key, sign]) for key in names for sign in (-1, 1)])
+        modes = bc.medium.wire(modes, SKIN)
         self.contacts = Electrodes(modes, names)
         self.bonds = Electrodes(torch.stack([bc._lat.hop(m) for m in modes]), names)
         self.rows = []
@@ -83,6 +85,7 @@ class FirstPerson:
             left=encoded(obs.left), right=encoded(obs.right), gaze=list(sight.gaze), verge=sight.verge,
             h=encoded(rt.imagery.imagine(bc.H)), pending=encoded(rt.imagery.imagine(pending)),
             eye_motion=rt.vision._current is not None, jump=rt.gaze.jump, overlap=rt.gaze.retinal_overlap,
+            spatial_overlap=rt.gaze.spatial_overlap,
             rms_audio=float(np.sqrt(np.mean(np.square(obs.pcm, dtype=np.float64)))) if len(obs.pcm) else None,
             sensors=obs.body, command=command,
             loads=None if history.loads is None else dict(zip(self.loads, history.loads[-1].tolist(), strict=True)),

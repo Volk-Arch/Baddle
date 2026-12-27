@@ -123,6 +123,7 @@ class GazePhysicsTests(TestCase):
 
     def test_eye_moment_passes_the_source_interval_to_the_eye(self):
         rt = MagicMock()
+        rt.substrate.belief_core.optical_return.return_value = (None, None)
         rt.gaze = self.gaze
         rt.gaze.held = (.35, REST[1])
         rt.head.feel.return_value = dict(turn=STILL, flip=False, when=1., step_s=.3)

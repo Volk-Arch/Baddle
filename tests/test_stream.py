@@ -629,13 +629,18 @@ class StreamTests(TestCase):
         self.assertFalse(BeliefCore.from_dict(state).medium.area.any())
 
     def test_contact_spreads_before_a_local_trace_can_form(self):
-        from memory.crystal import contact_sites
+        from memory.crystal import EAR, contact_sites
         torch, dev = torch_device()
         bc = self.bc
         sites = contact_sites(bc.n, spread=True)
         self.assertEqual(len(np.unique(sites)), 3)
         outside = torch.ones(bc.n, dtype=torch.bool, device=dev)
-        outside[torch.as_tensor(sites, device=dev)] = False
+        # One raw wire now occupies its own group of difference modes
+        # plus one common mode. No other group may write a destination.
+        columns = torch.arange(bc.n, device=dev) % bc.medium.basis.width
+        outside[bc.medium.basis.read[EAR, torch.isin(columns, torch.as_tensor(
+            sites[:, 0], device=dev) % bc.medium.basis.width)]] = False
+        self.assertTrue(outside.any())
         phases = np.random.default_rng(13).uniform(0, 2*np.pi, (1, 3, 3, bc.n))
         signals = torch.exp(1j * torch.as_tensor(phases, device=dev)).to(bc.H.dtype)
         for pulse in signals[0]:

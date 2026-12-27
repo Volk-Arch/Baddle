@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import numpy as np
 
@@ -14,7 +15,7 @@ from house.laws import TWO_PI
 from memory import echo, timewaves
 from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, HALF_SATURATED, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
                          TAU_S, THING, WORD, Core, grain_of, grain_weights)
-from memory.crystal import Resonator, clock, lattice as _crystal_lattice
+from memory.crystal import EYE, SKIN, Resonator, clock, lattice as _crystal_lattice
 
 #: состояние строки — вещественные · комплексные волны (n)
 _ROWS = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull", "lvl", "span", "wt", "place_wt")
@@ -23,10 +24,21 @@ _WAVES = ("Z", "lex")
 _ACTIVE = ("x", "u", "f", "dep", "trace", "ctx", "ign", "pull")
 
 
+class Exposure(NamedTuple):
+    row: int
+    start: int
+    end: int
+    wave: object
+    dream: bool
+    stream: str | None
+    derived: bool = False  # cortical readout of an already measured exposure
+
+
 class BeliefCore(Core):
     """Волновая среда на 10D золотом квазикристалле Z[τ]¹⁰ (по умолчанию n = 16 384 узлов, 96 связей/узел → 1 572 864 связей)."""
 
-    def __init__(self, n_units: int = N_UNITS, seed: int = 42, k_bonds: int = K_BONDS):
+    def __init__(self, n_units: int = N_UNITS, seed: int = 42, k_bonds: int = K_BONDS,
+                 *, coupled=True, sites=None):
         self.n, self._seed = int(n_units), int(seed)
         kb = int(k_bonds)
         self._lat = _crystal_lattice(self.n, kb, GRAIN_S)
@@ -44,16 +56,18 @@ class BeliefCore(Core):
         self._changed: set[int] = set()
         self._born = 0
         self._k = 0
-        self._src: list = []
+        self._src: list[Exposure] = []
         self._aff: list = []
         self._light = []
         self._incident = []
         self._last: dict = {}
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
         self._skin_hops = {}
+        self._skin_rows = set()
         self._ax_buf, self._zc_buf = None, None
         self._forecast = self._pending = self._absorbed = self._heat = None
-        self.holding_loss = self.confirmed_energy = 0.
+        self._polarization = None
+        self.holding_loss = self.confirmed_energy = self.return_energy = 0.
         self.release_motion()
         self._front = None
         self._optical_range = slice(0, 0)
@@ -61,7 +75,9 @@ class BeliefCore(Core):
         self.Z = None
         self._alloc_tensors(64)
         torch, dev = torch_device()
-        self.medium = Resonator(self._lat, unit=np.sqrt(self.n))
+        self.medium = Resonator(self._lat, sites, unit=np.sqrt(self.n), coupled=coupled)
+        if self.medium.sites.ndim != 2 or self.medium.sites.shape[0] != 3:
+            raise ValueError("Expected contacts for eye, ear and skin")
         self._advance = torch.as_tensor(clock(self.n), device=dev)
         self.H_play = None
         self.H_goal = None
@@ -74,6 +90,9 @@ class BeliefCore(Core):
         # Фраза, правило, моторная проба и её подкрепление возникают при первой записи.
         self.MC = self.MR = self.MM = self._MM_tot = self._EM = None
         self._motor_rng = np.random.default_rng(self._seed + 77)
+        self._motor_coupling = None
+        self._opening = self._opening_before = 0.
+        self._direct_wave = 0.
         self._motor_wave = 0.
         self._ME_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._MA_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
@@ -104,11 +123,11 @@ class BeliefCore(Core):
 
     def last_input(self, row: int):
         """Свежая фаза входа до усреднения в строке памяти, без воспроизведения."""
-        return next((z for r, _, _, z, dream, _ in reversed(self._src) if r == row and not dream), None)
+        return next((e.wave for e in reversed(self._src) if e.row == row and not e.dream), None)
 
     def input(self, area: int, wave, t0: float, t1: float, onset: bool = True, key: "str | None" = None,
               label: "str | None" = None, replay: bool = False,
-              stream: str | None = None) -> str:
+              stream: str | None = None, *, derived=False) -> str:
         now = self._driving(area)
         zin = None if wave is None else self._z(wave)
         # Внезапный разрыв вида при удержании без саккады (перекрытие чужим объектом):
@@ -146,7 +165,7 @@ class BeliefCore(Core):
                     id_wave = None
                 self._view_link[self._r(k)] = [zin.clone(), id_wave, zin.clone()]
         # Поток разделяет последовательности слов. Одинаковый вид имеет одну экспозицию.
-        self._sound(k, wave, t0, t1, replay, stream if area == WORD else None, onset)
+        self._sound(k, wave, t0, t1, replay, stream if area == WORD else None, onset, derived)
         return k
 
     def incident(self, wave, strength: float, stream=None, *, fresh=None) -> None:
@@ -154,7 +173,7 @@ class BeliefCore(Core):
         if strength > 0:
             self._incident.append((wave, strength, stream, fresh))
 
-    def retina(self, current, t0, t1):
+    def retina(self, current, t0, t1, *, spatial=False):
         """Магно на контакте глаза. Проектор переносит обе квадратуры
         одной матрицей. Амплитуда остаётся у входа, как у кожи и уха.
         У тока нет ключа вещи и записи в словаре сборок."""
@@ -165,7 +184,8 @@ class BeliefCore(Core):
         field = torch.as_tensor(current, dtype=self.H.dtype, device=dev).flatten()
         # Нормируем всё поле один раз. Отдельная нормировка каждого
         # узла до hop стёрла бы амплитуды интерференции соседних клеток.
-        z = self._cue(torch.as_tensor(self.prepare(field.numel()), device=dev) @ field)
+        projector = torch.as_tensor(self.prepare(field.numel(), spatial=spatial), device=dev)
+        z = self.medium.wire(self._cue(projector @ field), EYE)
         for k, weight in grain_weights(t0, t1, 1):
             if k >= self._k:
                 self._light.append((z, k, k+1, a * float(weight[0])))
@@ -177,24 +197,55 @@ class BeliefCore(Core):
         Сверяем знак и обе квадратуры. Клетка без изменения света молчит.
         Это локальное чтение для глаза, без повторной записи в кристалл.
         """
-        if self._motion_unmet is None or change is None or not np.any(change):
-            return None
+        return self.optical_return(change, None)[0]
+
+    def optical_return(self, change, spatial):
+        """One power budget across retinal motion and head-centred contrast."""
+        if self._motion_unmet is None:
+            return None, None
+        measured = {band: x for band, x in enumerate((change, spatial)) if x is not None and np.any(x)}
+        if not measured:
+            return None, None
         torch, dev = torch_device()
         # Прогноз именно до обучения на этом кадре. Его совпавшая часть
         # важна для пространственной локализации даже после вычитания.
         prior = self._gather_back(self._matched + self._motion_unmet)
-        dz = torch.as_tensor(change, dtype=prior.dtype, device=dev).flatten()
-        R = torch.as_tensor(self.prepare(dz.numel()), device=dev)
-        # У комплексного проектора две независимые единичные квадратуры.
-        # Сопряжённое произведение берём целиком, без нормировки клеток.
-        back = (prior.conj() @ R) / (self.n * np.sqrt(2.))
-        same = ((dz * back).real - dz.abs() * self._floor(prior)).clamp_min(0)
-        power = dz.abs().square().sum() + back.abs().square().sum()
-        return (2 * same / power.clamp_min(1e-12)).reshape(change.shape).cpu().numpy()
+        prior = self.medium.wire(prior, EYE, adjoint=True)
+        matches = {}
+        power = 0.
+        for band, x in measured.items():
+            dz = torch.as_tensor(x, dtype=prior.dtype, device=dev).flatten()
+            R = torch.as_tensor(self.prepare(dz.numel(), spatial=bool(band)), device=dev)
+            back = (prior.conj() @ R) / (self.n * np.sqrt(2.))
+            same = ((dz * back).real - dz.abs() * self._floor(prior)).clamp_min(0)
+            matches[band] = same.reshape(x.shape)
+            power = power + dz.abs().square().sum() + back.abs().square().sum()
+        result = [None, None]
+        for band, same in matches.items():
+            result[band] = (2 * same / power.clamp_min(1e-12)).cpu().numpy()
+        return tuple(result)
+
+    def spatial_response(self, shape):
+        """Return the unresolved optical power to its own angular receptors.
+
+        A negative contrast and a positive contrast excite the same location.
+        This is a receptive field, not an image added to the afferents.
+        """
+        rest = self.expectation()
+        if rest is None:
+            return None
+        torch, dev = torch_device()
+        R = torch.as_tensor(self.prepare(np.prod(shape), spatial=True), device=dev)
+        rest = self.medium.wire(rest, EYE, adjoint=True)
+        back = (rest.conj() @ R) / (self.n * np.sqrt(2.))
+        # Signed luminance occupies a single quadrature, hue occupies two.
+        local = back.reshape(shape)
+        components = torch.stack((local[..., 0].real, local[..., 1].real, local[..., 1].imag), dim=-1)
+        return (components.abs() - self._floor(rest)).clamp_min(0).square().sum(-1).cpu().numpy()
 
     def feel(self, key: str, wave, t0: float, t1: float, a: float, *, elastic=False) -> None:
         """Растяжение упругого рецептора и его противодействие живут один интервал."""
-        r = self._r(key) if key in self else self._alloc(str(key), wave)
+        r = self._r(key) if key in self else self._alloc(str(key), wave, skin=True)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
         self._aff.append([r, k0, max(k0 + 1, int(round(float(t1) / GRAIN_S))),
                           elastic, min(float(np.sqrt(self.n)), max(0.0, float(a)))])
@@ -213,7 +264,8 @@ class BeliefCore(Core):
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
         self._forecast = self._pending = self._absorbed = self._heat = None
-        self.holding_loss = self.confirmed_energy = 0.
+        self._polarization = None
+        self.holding_loss = self.confirmed_energy = self.return_energy = 0.
         self.release_motion()
         self._light.clear()
         self._incident.clear()
@@ -226,6 +278,8 @@ class BeliefCore(Core):
         self.H_play = None
         self.clear_goal()
         self._EM = None
+        self._opening = self._opening_before = 0.
+        self._direct_wave = 0.
         self._motor_wave = 0.
         for name in _ACTIVE:
             getattr(self, name).zero_()
@@ -249,23 +303,23 @@ class BeliefCore(Core):
                 return self._key_at[int(row)]
         return self._recruit(_AREAS[area], phases)
 
-    def _sound(self, key: str, phases, t0: float, t1: float, dream: bool, stream, onset: bool) -> None:
+    def _sound(self, key: str, phases, t0: float, t1: float, dream: bool, stream, onset: bool, derived: bool) -> None:
         r = self._r(key)
         k0 = max(self._k, int(round(float(t0) / GRAIN_S)))
         k1 = max(k0 + 1, int(round(float(t1) / GRAIN_S)))
-        for s in self._src:
-            if s[0] == r and stream == s[5] and dream == s[4] and (s[1] == k0 or (not onset and s[1] < k0 <= s[2])):
-                s[2] = max(s[2], k1)
-                if phases is not None and s[3] is not None:
-                    s[3] = self._z(phases)
+        for i, s in enumerate(self._src):
+            if (s.row == r and stream == s.stream and dream == s.dream and derived == s.derived
+                    and (s.start == k0 or (not onset and s.start < k0 <= s.end))):
+                wave = self._z(phases) if phases is not None and s.wave is not None else s.wave
+                self._src[i] = s._replace(end=max(s.end, k1), wave=wave)
                 return
-        self._input(r, phases, k0, k1, dream, stream)
+        self._input(r, phases, k0, k1, dream, stream, derived=derived)
 
-    def _input(self, r: int, phases, k0: int, k1: int, dream: bool, stream=None) -> None:
+    def _input(self, r: int, phases, k0: int, k1: int, dream: bool, stream=None, *, derived=False) -> None:
         if not float(self.span[r]) > 0.0:
             self.span[r] = (k1 - k0) * GRAIN_S
         self._src = [s for s in self._src if s[0] != r or s[2] >= self._k]
-        self._src.append([r, k0, k1, None if phases is None else self._z(phases), bool(dream), stream])
+        self._src.append(Exposure(r, k0, k1, None if phases is None else self._z(phases), bool(dream), stream, derived))
 
     def _driving(self, area: int) -> "str | None":
         k = self._last[area] if area in self._last else None
@@ -288,7 +342,7 @@ class BeliefCore(Core):
             setattr(self, name, t)
         self._restructure()
 
-    def _alloc(self, key: str, phases) -> int:
+    def _alloc(self, key: str, phases, *, skin=False) -> int:
         if self._free:
             r = self._free.pop()
         else:
@@ -301,7 +355,13 @@ class BeliefCore(Core):
         self.area[r] = _AREAS.index(prefix) if prefix in _AREAS else OTHER
         self.lvl[r] = -1.0 if prefix == "тело:" else 0.0
         self.live[r] = True
-        self.Z[r] = self._z(phases)
+        z = self._z(phases)
+        if skin and self.medium.basis is not None:
+            # The electrode, the assembly it excites and its learned echo
+            # must use one basis, including when the assembly fires alone.
+            self._skin_rows.add(r)
+            z = self.medium.wire(z, SKIN)
+        self.Z[r] = z
         self._restructure()
         return r
 
@@ -356,6 +416,7 @@ class BeliefCore(Core):
             getattr(self, name)[ix] = 0
         self.live[ix], self.area[ix] = False, OTHER
         row_set = set(rows)
+        self._skin_rows.difference_update(row_set)
         self._changed.difference_update(row_set)
         for r in rows:
             self._spectral.pop(r, None)
@@ -498,9 +559,18 @@ class BeliefCore(Core):
         rows = [r for r, k in enumerate(self._key_at) if k is not None]
         key = self._key_at
         ph = np.angle(self.Z[: self._m].cpu().numpy())
+        # Files store phases at the sensor. Taking the angle *after* the
+        # reflection would discard the amplitudes of difference modes.
+        skin = sorted(self._skin_rows)
+        if skin:
+            original = self.medium.wire(self.Z[skin], SKIN, adjoint=True)
+            ph[skin] = np.angle(original.cpu().numpy())
         lex = self.lex[: self._m].cpu().numpy()
         out = {
             "n_units": self.n, "seed": self._seed, "k_bonds": self._lat.k,
+            "contact_basis": int(self.medium.basis is not None),
+            "contact_sites": self.medium.sites.tolist(),
+            "skin_rows": [key[r] for r in skin],
             "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
             "sums": {key[r]: [np.real(lex[r]).tolist(), np.imag(lex[r]).tolist()] for r in rows if np.any(lex[r])},
             "labels": {k: v for k, v in self._labels.items() if k in self._row},
@@ -530,16 +600,22 @@ class BeliefCore(Core):
 
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
+        basis = d.get("contact_basis", 0)
+        if basis not in (0, 1) or (basis and "contact_sites" not in d):
+            raise ValueError("Unknown or incomplete contact basis")
         inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]),
-                   k_bonds=int(d["k_bonds"]))
+                   k_bonds=int(d["k_bonds"]), coupled=bool(basis), sites=d.get("contact_sites"))
         torch, dev = torch_device()
         if "crystal_area" in d:
             area = torch.as_tensor(d["crystal_area"], device=dev)
             if area.shape != inst.medium.area.shape or not area.isfinite().all():
                 raise ValueError("Повреждена геометрия резонатора")
             inst.medium.area.copy_(area)
+        skin = set(d.get("skin_rows", ()))
+        if not skin.issubset(d["nodes"]) or (skin and not basis):
+            raise ValueError("Inconsistent skin wiring")
         for k, ph in d["nodes"].items():
-            inst._alloc(str(k), ph)
+            inst._alloc(str(k), ph, skin=k in skin)
         row = inst._row
         inst._spectral = {row[k]: int(v) for k, v in d["spectral"].items()}
         for name, attr in cls._VECS:

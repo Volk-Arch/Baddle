@@ -126,7 +126,7 @@ class PlaceFloor:
             self._fam = self.cortex.live(x)
             here = self._here = self.read(v, x)
         elif here is not None:
-            bc.input(PLACE, None, rt._clock, rt._clock + rt._frame_dt, onset=False, key=here)
+            bc.input(PLACE, None, rt._clock, rt._clock + rt._frame_dt, onset=False, key=here, derived=True)
         return here
 
     def read(self, v, x) -> str:
@@ -152,8 +152,8 @@ class PlaceFloor:
             j = int(np.argmax(np.where(mine, s, -np.inf)))
             others = s[V @ V[j] < field]                              # другие места — её поле их не накрывает
             if mine[j] and float(s[j]) >= field and (others.size == 0 or float(s[j]) > out_of_ordinary(others)):
-                return bc.input(PLACE, None, t0, t1, key=old[j])
-        born = bc.input(PLACE, bc.project(x), t0, t1)
+                return bc.input(PLACE, None, t0, t1, key=old[j], derived=True)
+        born = bc.input(PLACE, bc.project(x), t0, t1, derived=True)
         self._views[born], self._born[born], self._course[born] = v, now, course
         return born
 

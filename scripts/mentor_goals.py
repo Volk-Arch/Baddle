@@ -114,7 +114,7 @@ def report(folder):
         last = endpoints.get(block["last"])
         if last is None:
             last = next(g for g in reversed(goals[block["first"]-1:block["last"]]) if g)
-        for key in ("holding_loss", "confirmed_energy"):
+        for key in ("holding_loss", "return_energy", "confirmed_energy"):
             if key in last:
                 block[key] = last[key]
     result = dict(complete=(folder/"end.json").is_file(), elapsed_s=meta["seconds"],

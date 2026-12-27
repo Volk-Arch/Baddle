@@ -26,6 +26,12 @@ def emission(bc, previous, opening):
     return hold, np.subtract(opening, previous) * SUBSTEPS
 
 
+def couple_drive(bc, channels):
+    """Unit variation of one present opening at a fixed previous opening."""
+    hold, slope = emission(bc, np.zeros(1), np.ones(1))
+    bc.couple_motor(channels, hold.item(), slope.item())
+
+
 def sampled_emission(history, start):
     """Command in the last complete receptor grain, using only the two
     openings. Later regulator samples may already contain a load response.
@@ -75,6 +81,7 @@ class RoomBody:
         self.motion_sample = None  # one measured comparison, for passive observers only
         self.comparison = None
         self.channels = ["room." + p for p in self.ports]
+        couple_drive(bc, self.channels)
         self.last_drive = None
         self.elapsed = 0.
         self.effort = effort
@@ -181,7 +188,8 @@ class RoomBody:
         if dt > DT:
             # Inertia continues under the last available excitation. Never
             # extend a command computed from the new image into its past.
-            bc.motor_advance(bc.motor_current(bc.expectation()), dt - DT)
+            current, direct = bc.motor_sources(bc.expectation())
+            bc.motor_advance(current, dt - DT, direct=direct)
         previous, self.last_drive = self.last_drive, None
         if history is not None:
             delay, opening, self.last_drive = sampled_emission(history, rt._clock)

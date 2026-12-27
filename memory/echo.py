@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 
 from house.device import torch_device
+from memory.crystal import EAR
 
 
 def imprint(bc, row, cue):
@@ -54,15 +55,15 @@ def observe(bc, on, body, free):
     """Два встречных тока за одно зерно фразы. Внешний вход и достроенное полем."""
     from memory.core import _AREAS, PLACE, THING, WORD
     streams = {s for _, _, s, _ in bc._incident if s is not None}
-    streams.update(s for r, _, _, z, _, s in on if z is not None and bc._key_at[r].startswith(_AREAS[WORD]))
+    streams.update(e.stream for e in on if e.wave is not None and bc._key_at[e.row].startswith(_AREAS[WORD]))
     if not streams:
         return
-    senses = [a*z.sgn() for z, a, _, _ in bc._incident]
+    senses = [a*bc.medium.wire(z.sgn(), EAR) for z, a, _, _ in bc._incident]
     senses.extend(a*z for z, k, _, a in bc._light if k == bc._k)
-    senses.extend(bc.Z[r] * ((a-1)*bc.x_min) for r, a in body.items() if a > 1.)
+    senses.extend(bc.Z[r] * (a*bc.x_min) for r, a in body.items() if a > 0.)
     inside = []
-    for r, _, _, z, dream, _ in on:
-        if dream:
+    for r, _, _, z, dream, _, derived in on:
+        if dream or derived:
             inside.append(bc.Z[r] if z is None else z)
         elif bc._key_at[r].startswith(_AREAS[PLACE]):
             senses.append(bc.Z[r] if z is None else z)
@@ -148,7 +149,7 @@ def play(bc, free, keep):
     m = bc._m
     wave = bc.H_play
     if bc._incident:
-        heard = sum(a * z.sgn() for z, a, _, _ in bc._incident)
+        heard = bc.medium.wire(sum(a * z.sgn() for z, a, _, _ in bc._incident), EAR)
         wave = wave - bc._cancelled(wave, heard)
     score = (bc.Z[:m] @ wave.conj()).real / bc.n
     # У независимых единичных частей E/n оценивает оставшуюся длину.

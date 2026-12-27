@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from body.vestibular import PLANAR_AXES, Vestibular
 from house.runtime import Runtime
 from memory.field import BeliefCore
+from memory.crystal import SKIN
 from memory.core import AGE_GRAINS, GRAIN_S, grain_of
 from world.room import RoomBody, emission
 from world.room_link import DT, PORTS, SENSES, SUBSTEPS, DriveHistory, Observation
@@ -39,69 +40,39 @@ def capture(record, output):
     rt = Runtime(auto_load=False)
     animal = RoomBody(rt)
     bc = rt.substrate.belief_core
-    # Measure only the last actual grain of each exposure, as in sensory_front().
-    original = bc._turn
-    meet = bc._together
-
-    def count_contacts(on, body):
-        nonlocal n_skin, n_light
-        n_skin = sum(a > 1. for a in body.values())
-        n_light = sum(k == bc._k for _, k, _, _ in bc._light)
-        return meet(on, body)
-
-    def observe(waves, strength, *args):
-        nonlocal receptors, sound_level
-        original(waves, strength, *args)
-        receptors = waves[len(bc._incident):]
-        sound_level = sum(a for _, a in waves[:len(bc._incident)])
-
-    receptors, n_skin, n_light = [], 0, 0
-    series, motion = [], []
+    series = []
     # Intern repeated physical modes by exact complex samples. No receptor
     # labels or object identities are stored or reconstructed from the sum.
     modes, indices, offsets = {}, [], [0]
     # Decouple the acquisition gaze from the tested anticipation.
-    with (patch.object(bc, "_turn", observe),
-          patch.object(bc, "_together", count_contacts),
-          patch.object(bc, "expect_motion", lambda prediction: None),
+    with (patch.object(bc, "expect_motion", lambda prediction, **kwargs: None),
           patch.object(bc, "motor_return", lambda *args: None)):
         for i, (v, s, l, r, audio) in enumerate(zip(drive, body, left, right, pcm, strict=True)):
             history = DriveHistory(v, s, 0)
             senses = dict(zip(SENSES, s[-1]))
             for k in ("touch", "bump"):
                 senses[k] = float(s[:, SENSES.index(k)].max())
-            receptors = []
-            sound_level = 0.
             animal.respond(Observation(l, r, senses, audio), history)
             total = bc.sensory_front()
-            skin, view, current, sound = (torch.zeros_like(total) for _ in range(4))
-            if bc._front is None:
-                receptors, sound_level = [], 0.
             modes_now = bc._front[4] if bc._front is not None else []
             for mode in modes_now:
                 indices.append(modes.setdefault(mode.cpu().numpy().tobytes(), len(modes)))
             offsets.append(len(indices))
             # Order at the contact is sound, light, body. Both eye and body
             # have variable amplitude, so level cannot identify an organ.
-            if sound_level:
-                sound = modes_now[0]
-            # Read the actual modes. Subtraction of two loud signals can
-            # easily dwarf the remaining signal during an acoustic pause.
-            physical = modes_now[int(bool(sound_level)):]
-            for j, (_, mode) in enumerate(zip(receptors, physical, strict=True)):
-                target = skin if j >= len(receptors) - n_skin else view
-                target.add_(mode)
-                if j < n_light:
-                    current.add_(mode)
+            optical = bc._optical_range
+            sound = sum(modes_now[:optical.start], torch.zeros_like(total))
+            view = sum(modes_now[optical], torch.zeros_like(total))
+            skin = sum(modes_now[optical.stop:], torch.zeros_like(total))
             torch.testing.assert_close(total, skin + view + sound)
-            motion.append(current.cpu().numpy())
             series.append(torch.stack((skin, view, sound)).cpu().numpy())
             if (i + 1) % 50 == 0:
                 print("exposures", i + 1, file=sys.stderr, flush=True)
     with output.open("xb") as out:
         table = np.frombuffer(b"".join(modes), np.complex64).reshape(-1, bc.n)
         np.savez(out, drive=drive, waves=np.stack(series), seed=bc.seed, k=bc._lat.k,
-                 weighted_modes=table, indices=indices, offsets=offsets, retinal=np.stack(motion))
+                 coupled=bc.medium.basis is not None, sites=bc.medium.sites.cpu().numpy(),
+                 weighted_modes=table, indices=indices, offsets=offsets)
 
 
 def score(actual, forecast):
@@ -118,9 +89,12 @@ def body_meter(bc, skin, predictions):
     The axes are fixed at birth, independently of the trial. Use a real inner
     product because receptor levels are real. QR removes axis cross-talk.
     """
-    axes = [bc._lat.hop(bc._z(ph)) for ph in RoomBody.receptor_phases(bc).values()]
+    def axis(ph):
+        return bc._lat.hop(bc.medium.wire(bc._z(ph), SKIN))
+
+    axes = [axis(ph) for ph in RoomBody.receptor_phases(bc).values()]
     vestibular = Vestibular(bc.seed, bc.n)
-    axes.extend(bc._lat.hop(bc._z(vestibular.phases[k])) for k in PLANAR_AXES)
+    axes.extend(axis(vestibular.phases[k]) for k in PLANAR_AXES)
 
     def components(field):
         return torch.cat((field.real, field.imag), dim=-1)
@@ -130,12 +104,15 @@ def body_meter(bc, skin, predictions):
     return {key: score(actual, components(p) @ q) for key, p in predictions.items()}
 
 
-def assay(waves, drive, seed, k, *, skin=None, frozen=None, contacts=None):
+def assay(waves, drive, seed, k, *, skin=None, frozen=None, contacts=None, coupled=True, sites=None):
     """Hold out the final third. An external checkpoint sees no training data."""
-    geometry = dict(n_units=waves.shape[-1], seed=seed, k_bonds=k)
+    geometry = dict(n_units=waves.shape[-1], seed=seed, k_bonds=k, coupled=coupled, sites=sites)
     bc = BeliefCore(**geometry) if frozen is None else frozen
     if (bc.n, bc.seed, bc._lat.k) != (waves.shape[-1], seed, k):
         raise ValueError("Mismatched receptor geometry")
+    if (bc.medium.basis is not None) != coupled or (
+            sites is not None and not np.array_equal(bc.medium.sites.cpu().numpy(), sites)):
+        raise ValueError("Capture and memory have different contact wiring")
     front = torch.as_tensor(waves, device=bc.H.device)
     samples = len(drive) - 1
     if samples < 6 or len(front) != samples + 1 or drive.shape[1:] != (SUBSTEPS, len(PORTS)):
@@ -213,6 +190,7 @@ def compare(record, checkpoint=None):
         waves, drive = data["waves"], data["drive"]
         current = data["retinal"] if "retinal" in data else None
         seed, k = int(data["seed"]), int(data["k"])
+        wiring = dict(coupled=bool(data.get("coupled", False)), sites=data.get("sites"))
         contacts = None
         if "weighted_modes" in data:
             contacts = data["weighted_modes"], data["indices"], data["offsets"]
@@ -222,12 +200,13 @@ def compare(record, checkpoint=None):
         rt = Runtime(auto_load=False)
         rt._load_from_file(checkpoint, activate=False)
         return dict(joint=assay(waves.sum(1), drive, seed, k, skin=waves[:, 0],
-                                frozen=rt.substrate.belief_core, contacts=contacts))
+                                frozen=rt.substrate.belief_core, contacts=contacts, **wiring))
     # Separate preparations. The organism only ever sees the joint wave.
     fronts = dict(joint=waves.sum(1), skin=waves[:, 0], vision=waves[:, 1], audio=waves[:, 2])
-    if current is not None:
+    if current is not None:  # Older recordings also injected the derived foveal code.
         fronts.update(retinal=current, foveal=waves[:, 1] - current)
-    return {name: assay(w, drive, seed, k, skin=fronts["skin"] if name == "joint" else None, contacts=contacts)
+    return {name: assay(w, drive, seed, k, skin=fronts["skin"] if name == "joint" else None, contacts=contacts,
+                        **wiring)
             for name, w in fronts.items()}
 
 

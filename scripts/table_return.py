@@ -100,6 +100,51 @@ def outcome(rows, moved):
                 placed=bool(moved and held and stable >= 1.-1.e-9))
 
 
+def over_table(position, geom):
+    """Table under the ball's centre, including when carried high above it."""
+    for side in ("a", "b"):
+        x, y, z = np.subtract(position, geom["center_" + side])
+        if y >= 0 and abs(x) < geom["width"]/2 and abs(z) < geom["depth"]/2:
+            return side
+    return None
+
+
+def transfer_outcome(rows):
+    """Free observations only. Require a sampled grasp over both tables
+    in one uninterrupted hold, then a separate grasp after supported rest.
+    """
+    events = []
+    i = 0
+    while i < len(rows):
+        if not rows[i]["held"]:
+            i += 1
+            continue
+        first = i
+        while i < len(rows) and rows[i]["held"]:
+            i += 1
+        source = rows[first-1]["support"] if first else None
+        target = rows[i-1]["over"]
+        if not source or rows[first]["over"] != source or not target or source == target:
+            continue
+        since = event = None
+        while i < len(rows) and not rows[i]["held"] and rows[i]["over"] == target:
+            row = rows[i]
+            if row["support"] != target:
+                since = None
+            elif since is None:
+                since = row["seconds"]
+            elif row["seconds"] - since >= 1.-1.e-9 and event is None:
+                event = dict(source=source, target=target, grasp_s=rows[first]["seconds"],
+                             supported_since_s=since, confirmed_s=row["seconds"], regrasp_s=None)
+                events.append(event)
+            i += 1
+        if (event and since is not None and rows[i-1]["seconds"] - since >= 1.-1.e-9
+                and i < len(rows) and rows[i]["held"] and rows[i]["over"] == target):
+            event["regrasp_s"] = rows[i]["seconds"]
+    return dict(transferred=bool(events), reused=any(e["regrasp_s"] is not None for e in events),
+                transfers=events)
+
+
 def jpeg(rgb):
     buf = BytesIO()
     Image.fromarray(rgb).save(buf, "JPEG", quality=86)
@@ -149,6 +194,9 @@ def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, in
             exposure.append(row)
         else:
             angles.append(sample)
+            over = over_table(position, geom)
+            row["over"] = over
+            row["support"] = over if over and on_table(world, over) else None
             row["seconds"] -= exposure[-1]["seconds"]
             rows.append(row)
         return command
@@ -164,7 +212,8 @@ def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, in
     # Equal pixels alone are insufficient. Reject drift in the actual
     # trajectory or the fields that can affect the first released command.
     live = sha256(json.dumps(exposure, sort_keys=True, allow_nan=False).encode())
-    for field in (bc.H, bc.expectation(), bc._motor_wave, bc._MM_tot if bc.MM is not None else None, bc._front[1]):
+    for field in (bc.H, bc.expectation(), bc._polarization, bc._motor_wave, bc._direct_wave, bc._opening,
+                  bc._MM_tot if bc.MM is not None else None, bc._front[1]):
         if field is not None:
             live.update(field.detach().cpu().numpy().tobytes())
     if reference is not None and live.hexdigest() != reference["live_sha256"]:
@@ -191,8 +240,9 @@ def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, in
                   seed=seed, live_sha256=live.hexdigest(),
                   prefix_frames=len(prefix), free_frames=len(rows), seconds=rows[-1]["seconds"],
                   exposure=summarize([r["observation"] for r in exposure]), free=summarize(angles),
-                  **outcome(rows, side != familiar))
-    print(name, len(rows), "grasp", result["grasped"], "placed", result["placed"], flush=True)
+                  **outcome(rows, side != familiar), **transfer_outcome(rows))
+    print(name, len(rows), "grasp", result["grasped"], "placed", result["placed"],
+          "transfer", result["transferred"], "reuse", result["reused"], flush=True)
     return result
 
 

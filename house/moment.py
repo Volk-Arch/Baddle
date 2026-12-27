@@ -54,8 +54,15 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False
     def next_gaze():
         with rt._core:
             template = rt.thing.template if rt.thing.minded() else None
-            m["retinal_return"] = rt.substrate.belief_core.retinal_return(m.get("current_change"))
-        rt.gaze.next(m, rt.place.mismatch(m["head"], want), template, rt.path.reading, going,
+            bc = rt.substrate.belief_core
+            m["retinal_return"], m["spatial_return"] = bc.optical_return(
+                m.get("current_change"), m.get("contrast_change"))
+            if template is not None and m.get("contrast") is not None:
+                m["spatial_power"] = bc.spatial_response(m["contrast"].shape)
+        # Only the separate steering controller has a road to follow.
+        # A body with independent actuators receives no preferred route.
+        route = rt.path.reading if "steer" in law else None
+        rt.gaze.next(m, rt.place.mismatch(m["head"], want), template, route, going,
                      rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)
 
     result = {"paired": bool(m["paired"]), "pulls": pulls}
@@ -78,6 +85,8 @@ def memory(rt, m: dict, frame=None, law=None) -> None:
         bc = rt.substrate.belief_core
         if m.get("current") is not None:
             bc.retina(m["current"], rt._clock, rt._clock + rt._frame_dt)
+        if m.get("contrast") is not None:
+            bc.retina(m["contrast"], rt._clock, rt._clock + rt._frame_dt, spatial=True)
         k_th = rt.thing.moment(m["view"], m["at"], m["saccade"], m["field"].shift_at)
         k_pl = rt.place.moment(m["layout"], rt.body.walked, m["surprise"])
         if frame is not None:

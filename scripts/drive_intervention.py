@@ -60,7 +60,8 @@ def _trial(disconnect, template=None):
     bc = rt.substrate.belief_core
     body = RoomBody(rt)
     # An external meter for one known receptor. The learner never receives it.
-    axis = bc._lat.hop(bc._z(body.phases["slide", 1]))
+    from memory.crystal import SKIN
+    axis = bc._lat.hop(bc.medium.wire(bc._z(body.phases["slide", 1]), SKIN))
 
     def project(wave):
         return float((axis.conj() @ wave).real) / bc.n

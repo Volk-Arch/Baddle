@@ -10,6 +10,45 @@ from types import SimpleNamespace
 import numpy as np
 
 
+def head_contrast(out, gaze):
+    """Measured parvo light in fixed head directions, before the standing field.
+
+    Integrate solid angles, not cell counts. A fixation increases sampling
+    density, but does not make that portion of the image brighter. No light
+    is carried forward from a previous fixation or filled in from memory.
+    """
+    from vision.eye import cell_dirs, cell_of, default_eye, parvo_eye
+    fine, coarse = parvo_eye(), default_eye()
+    r, s, inside = cell_of(coarse, *cell_dirs(fine.ecc_of(), fine.alpha, gaze))
+    visible = inside & out["fseen"].cpu().numpy()
+    at = (r[visible] * coarse.spokes + s[visible])
+    weights = fine.area()[np.where(visible)[0]]
+    shape = (coarse.rings, coarse.spokes)
+
+    def pool(values):
+        return np.bincount(at, weights=weights * values, minlength=np.prod(shape)).reshape(shape)
+
+    area = pool(1.)
+    valid = area > 0.
+    light = np.zeros((*shape, 2), np.complex64)
+    if not valid.any():
+        return light, valid
+    y = out["flum"].cpu().numpy()[visible]
+    chroma = out["fcol"]
+    if chroma is not None:
+        c = np.nan_to_num(chroma.cpu().numpy()[visible])
+        light[..., 1] = pool(c.real) + 1j * pool(c.imag)
+    # Remove spatially uniform illumination. A one-count dark floor keeps
+    # quantisation noise in near darkness from becoming a full-strength cue.
+    mean = y[0] + np.average(y - y[0], weights=weights)
+    light[..., 0] = pool(y - mean)
+    light[valid] /= area[valid, None]
+    aperture = np.minimum(area, coarse.area()[:, None])
+    light *= np.sqrt(aperture[..., None] / aperture.sum())
+    light /= np.sqrt(1. + mean**2 + np.vdot(light, light).real)
+    return light, valid
+
+
 def retinal_current(before, after):
     """Ориентированная площадь между двумя отсчётами тех же клеток ⊕ межклеточный ток Рейхардта.
 
@@ -74,6 +113,7 @@ class Vision:
     def __init__(self):
         self._sight = None               # прошлый взгляд: источник, видимое (окно поворота), сведение; None — не смотрел
         self._current = None
+        self._contrast = None
         from vision.standing_field import InnerEye
         self._inner = InnerEye()         # стоячее поле
 
@@ -81,6 +121,7 @@ class Vision:
         """Через разрыв наблюдения нет пары ни для движения, ни для сведения."""
         self._sight = None
         self._current = None
+        self._contrast = None
 
     # ── что видит миг ──
     def see(self, frame, frame_right, gaze, eye, saccade: bool, own, law, rider) -> dict:
@@ -116,6 +157,12 @@ class Vision:
         surprise, cells = fld.step(fr.geo, default_eye().look_spec(fr, fine=parvo_eye()), g, verge, own["turn"], eye, saccade,
                                    forward, reader, rargs, self._sight.seen if same else None, own["step_s"], pitch=pitch)
         sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, source=src))
+        light, visible = head_contrast(fld.look_out, g)
+        delta = None
+        if same and self._contrast is not None:
+            prior, was = self._contrast
+            delta = (light - prior) * (visible & was)[..., None]
+        self._contrast = light, visible
         current = None if saccade else retinal_current(self._sight, sight)
         # MM predicts a change between successive receptor fronts. After a
         # saccade there is no pair in a common retinal frame yet.
@@ -128,6 +175,7 @@ class Vision:
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())   # громкость мод ⊕ цвет
         # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
         return {"sight": sight,
+                "contrast": light, "contrast_change": delta,
                 "current_change": change,
                 "current": current,                # локальное биение до переноса и узнавания
                 "field": fld,                     # стоячее поле, как его оставил шаг: его чтения — взгляду, акту, пути

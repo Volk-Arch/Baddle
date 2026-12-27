@@ -107,7 +107,8 @@ class Runtime(PersistenceMixin):
         self.vision = Vision()
         self.place = PlaceFloor(self)
         self.thing = ThingFloor(self)
-        self.gaze = Gaze()
+        # При смене стороны обзора кадры принадлежат разным полям зрения.
+        self.gaze = Gaze(on_reset=self.vision.interrupt)
         self.vestibular = Vestibular(self.substrate.belief_core.seed, self.substrate.belief_core.n)
         self._arm_heart()                  # интероцепция: живёт своими ударами — ключами мира (`at`)
 

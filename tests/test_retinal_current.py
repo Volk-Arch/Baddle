@@ -58,6 +58,22 @@ class OpticalInputTests(TestCase):
         rt.sleep(60.)
         self.assertIsNone(expose(rt.vision, a, right=a)["current"])
 
+    def test_eye_reset_between_exposures_is_a_boundary(self):
+        rt = self.runtime()
+        with patch.object(rt.gaze, "next"):
+            rt.see(image((-96, 0)), None, dict(fov_deg=90.), .1)
+            rt.live(.1)
+            self.bc.wake_at(rt._clock)
+            rt.see(image((-90, 0)), None, dict(fov_deg=90.), .1)
+            self.assertGreater(np.linalg.norm(rt.vision._current), 0.)
+            rt.live(.1)
+            rt.gaze.now((0., 0.), True, 0.)
+            rt.see(image((90, 0)), None, dict(fov_deg=90.), .1)
+            self.assertIsNone(rt.vision._current)
+            rt.live(.1)
+            rt.see(image((96, 0)), None, dict(fov_deg=90.), .1)
+            self.assertGreater(np.linalg.norm(rt.vision._current), 0.)
+
     def test_camera_without_body_or_timestamp_accumulates_texture_on_exposure_time(self):
         rt = self.runtime()
         frame, law = image((0, 0)), dict(fov_deg=90.)
@@ -145,6 +161,8 @@ class OpticalInputTests(TestCase):
         for x, dx, dy in [(-96, 6, 0), (-96, -6, 0), (96, 6, 0), (96, 0, 6), (96, 0, -6)]:
             row = measure(rt, image((x-dx, -dy)), image((x, 0)))
             self.assertFalse(row["clamped"].any())
+            self.assertTrue(row["stationary"].any())
+            np.testing.assert_allclose(row["both"], row["open"] + row["stationary"], atol=1.e-5)
             self.assertGreater(row["x"]*x, 0.)
             self.assertGreater((np.exp(1j*np.deg2rad(row["angle"]))*(dx-1j*dy)).real, 5.)
             self.assertAlmostEqual(row["rms"], float(np.linalg.norm(row["open"]))*self.bc.x_min, places=5)

@@ -1,4 +1,4 @@
-"""A timed autonomous lesson and a separate sleep at the end, with no cues from the examiner."""
+"""An autonomous life at a chosen site and a separate sleep, without examiner cues."""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,7 @@ from memory.core import TAU_S
 from memory.night import SLEEP_S
 from scripts.world_life import ObservedLife, freeze, stamp, write
 from world import mentor_voice
-from world.room_link import DT, installation
+from world.room_link import DT, SITES, installation
 
 
 class ExpectationTrace:
@@ -40,22 +40,24 @@ class ExpectationTrace:
             self.history.clear()
             return None
         front = bc._front[1]
-        poles = bc._poles(channels)
         current = bc._motor_wave
-        drive = bc.motor_current(rest)
-        command = (poles.conj() @ current).real.tanh()
+        direct = bc._direct_wave
+        drive, base = bc.motor_sources(rest)
+        command = bc.motor_output(channels, current, direct, previous=bc._opening_before)
 
-        def contribution(without):
+        def contribution(without, background):
             alternative = current - bc.motor_response(0., drive - without, DT)
-            return command - (poles.conj() @ alternative).real.tanh()
+            bypass = direct - bc.motor_response(0., base - background, DT)
+            return command - bc.motor_output(channels, alternative, bypass, previous=bc._opening_before)
 
-        effect = contribution(bc.motor_current(None))
-        recoil = contribution(bc.motor_current(rest, elastic=False)) if bc._recoil is not None else command * 0.
+        effect = contribution(*bc.motor_sources(None))
+        recoil = contribution(*bc.motor_sources(rest, elastic=False)) if bc._recoil is not None else command * 0.
         rms = float(rest.norm()) * bc.x_min
         # Instantaneous free loss per second, distinct from both confirmation
         # and the body's integrated squared actuator effort.
         record = dict(rms=rms, holding_power=2.*rms**2 / TAU_S,
                       holding_loss=float(bc.holding_loss), confirmed_energy=float(bc.confirmed_energy),
+                      return_energy=float(bc.return_energy),
                       heat=0. if bc._heat is None else float(bc._heat),
                       intent_rms=float(command.square().mean().sqrt()),
                       effect_rms=float(effect.square().mean().sqrt()),
@@ -142,7 +144,8 @@ class ObservedRuntime(Runtime):
             # A natural night starts before the last exposure is logged.
             # Read the counters here, before wake_at clears them.
             bc = self.substrate.belief_core
-            energy = dict(holding_loss=float(bc.holding_loss), confirmed_energy=float(bc.confirmed_energy))
+            energy = dict(holding_loss=float(bc.holding_loss), confirmed_energy=float(bc.confirmed_energy),
+                          return_energy=float(bc.return_energy))
             info = super().sleep(span_s)
             obs.trace.history.clear()
             obs.fovea.previous = None
@@ -155,8 +158,9 @@ class ObservedRuntime(Runtime):
 
 
 class Lesson(ObservedLife):
-    def __init__(self, rt, out, seconds, images, log, audio, continuous, velocity=None, *, right=None, wall_hz=None):
-        super().__init__(rt, "lesson", out, seconds, images, log, continuous=continuous, velocity=velocity,
+    def __init__(self, rt, out, seconds, images, log, audio, continuous, velocity=None, *, right=None,
+                 wall_hz=None, site="lesson"):
+        super().__init__(rt, site, out, seconds, images, log, continuous=continuous, velocity=velocity,
                          wall_hz=wall_hz)
         self.audio = audio
         self.right = right
@@ -177,11 +181,12 @@ class Lesson(ObservedLife):
         scene = self.rt.world_state["physics"]
         self.stats["audio_offset"] = self.audio.tell()
         self.stats["audio_bytes"] = len(exposure.pcm)
-        self.stats["phrase"] = scene["lesson"]["last"]
+        self.stats["phrase"] = (scene.get("lesson") or {}).get("last")
         self.stats["ticks_total"] = scene["ticks"]
         # Observer only, after the action has been issued. No tracking data
         # enters a receptor or an efference copy.
-        self.stats["mentor"].update(hands=scene["mentor"]["hands"], yaw=scene["mentor"]["yaw"])
+        if scene.get("mentor"):
+            self.stats["mentor"].update(hands=scene["mentor"]["hands"], yaw=scene["mentor"]["yaw"])
         self.stats["palms"] = [scene[name] for name in ("hand", "left_hand") if name in scene]
         self.stats["velocity"] = scene["servo"].get("velocity", False)
         sight = self.rt.vision._sight
@@ -210,9 +215,10 @@ def save(rt, target):
     return result
 
 
-def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None):
+def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None, site="lesson"):
     os.environ.update(BADDLE_WORLD_WEB="0", BADDLE_WORLD_FEED="0")
-    mentor_voice.prepare(installation()[0])
+    if site in mentor_voice.SITES:
+        mentor_voice.prepare(installation()[0])
     out = out.resolve()
     out.mkdir(exist_ok=False, parents=True)
     freeze(out)
@@ -225,7 +231,7 @@ def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None):
     rt = ObservedRuntime(auto_load=False, data_path=out/"final.baddle")
     rt.speech_mode = "wave"
     rt.use_text_labels = rt.substrate.belief_core._use_labels = False
-    write(out/"run.json", dict(started=stamp(), seconds=seconds, site="lesson", web=False,
+    write(out/"run.json", dict(started=stamp(), seconds=seconds, site=site, web=False,
                                 continuous=continuous, wall_hz=wall_hz, velocity=bool(velocity), effort=velocity is None,
                                 source=sha256(manifest.read_bytes()).hexdigest(),
                                 control="reciprocal-mm", feed=False, parent=None, arms=2,
@@ -235,7 +241,7 @@ def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None):
             (out/"right.bin").open("xb") as right, \
             (out/"timeline.jsonl").open("x", encoding="utf-8") as log:
         life = Lesson(rt, out, seconds, images, log, audio, continuous, velocity=velocity, right=right,
-                      wall_hz=wall_hz)
+                      wall_hz=wall_hz, site=site)
         rt.observer = life
         life.start()
         life.thread.join()
@@ -258,6 +264,7 @@ def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--site", choices=SITES, default="lesson", help="Starting site in Baddle World")
     parser.add_argument("--seconds", type=int, default=900, help="Wall time per lesson (default 15 minutes)")
     parser.add_argument("--lockstep", action="store_true")
     parser.add_argument("--wall-hz", type=int, help="Fixed physics ticks per wall second (1–60, default adaptive)")
@@ -268,5 +275,5 @@ if __name__ == "__main__":
         parser.error("Expected positive duration")
     if args.wall_hz is not None and (not 1 <= args.wall_hz <= 60 or args.lockstep):
         parser.error("--wall-hz requires continuous physics and a value between 1 and 60")
-    main(args.out, args.seconds, not args.lockstep,
+    main(args.out, args.seconds, not args.lockstep, site=args.site,
          velocity=None if args.servo == "effort" else args.servo == "velocity", wall_hz=args.wall_hz)

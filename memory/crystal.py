@@ -557,19 +557,87 @@ def contact_sites(n, width=1, *, spread=False):
     return sites
 
 
+EYE, EAR, SKIN = range(3)
+
+
+class ContactBasis:
+    """Lossless change of coordinates between the sensor wires and the lattice.
+
+    Each column j::width has one coherent mode and m-1 difference modes.
+    Reflect the unit vector of the first wire into the unit common mode,
+    then move those first wires to the physical sites of this organ.
+    """
+
+    def __init__(self, n, sites):
+        from house.device import torch_device
+        torch, _ = torch_device()
+        ports = sites.cpu().numpy()
+        if ports.ndim != 2 or not ports.size:
+            raise ValueError("Each port needs a row of contact sites")
+        width = self.width = ports.shape[1]
+        if (ports.min() < 0 or ports.max() >= n
+                or np.unique(ports).size != ports.size):
+            raise ValueError("Expected distinct contact sites inside the lattice")
+        self.tail = -n % width
+        counts = (n - 1 - np.arange(width)) // width + 1
+        self.root = torch.tensor(np.sqrt(counts), dtype=torch.float32, device=sites.device)
+        self.difference_norm = (self.root - 1).masked_fill(self.root == 1, 1)
+        # The other rows retain their addresses wherever possible. A row
+        # displaced by a terminal takes one of the vacated addresses.
+        order = np.tile(np.arange(n), (len(ports), 1))
+        for row, port in zip(order, ports):
+            row[:width] = port
+            row[port[port >= width]] = np.setdiff1d(np.arange(width), port)
+        self.read = torch.as_tensor(order, device=sites.device)
+        self.write = torch.as_tensor(order.argsort(axis=1), device=sites.device)
+
+    def _reflect(self, x):
+        if self.tail:
+            from torch.nn.functional import pad
+            x = pad(x, (0, self.tail))
+        cols = x.unflatten(-1, (-1, self.width))
+        common = cols.sum(-2) / self.root
+        # Householder reflection in e₀ − (1,…,1)/√m. For a singleton
+        # the numerator vanishes and the reflection is the identity.
+        shift = (cols[..., 0, :] - common) / self.difference_norm
+        out = cols + shift.unsqueeze(-2)
+        out[..., 0, :] = common
+        flat = out.flatten(-2)
+        return flat[..., :-self.tail] if self.tail else flat
+
+    def wire(self, wave, port, *, adjoint=False):
+        if adjoint:
+            return self._reflect(wave.index_select(-1, self.read[port]))
+        return self._reflect(wave).index_select(-1, self.write[port])
+
+
 class Resonator:
     """Одно поле. Контактам можно одновременно передавать и снимать комплексные амплитуды."""
 
-    def __init__(self, lat, sites=None, *, unit=1.):
+    def __init__(self, lat, sites=None, *, unit=1., coupled=True):
         from house.device import torch_device
         torch, _ = torch_device()
         self.lat = lat
         self.unit = unit
         if sites is None:
             sites = contact_sites(lat.n, min(lat.k, lat.n // 3))
-        self.sites = torch.as_tensor(sites, device=lat.weights.device, dtype=torch.long)
+        # Keep the field and its routing independent of later edits to the
+        # caller's array (as_tensor can share storage on CPU).
+        self.sites = torch.as_tensor(sites, device=lat.weights.device, dtype=torch.long).clone()
+        self.basis = ContactBasis(lat.n, self.sites) if coupled else None
         self.field = lat.weights.new_zeros(lat.n, dtype=torch.complex64)
         self.area = torch.zeros_like(lat.weights)
+
+    def wire(self, wave, port, *, adjoint=False):
+        if self.basis is None:  # Memories recorded before the contact basis.
+            return wave
+        return self.basis.wire(wave, port, adjoint=adjoint)
+
+    def terminal(self, wave, port):
+        """The terminal sees exactly the component available to memory."""
+        if self.basis is None:
+            return self.project(wave)
+        return wave[..., self.sites[port]]
 
     def project(self, wave):
         """Когерентное сложение всех компонент входа на конечной ширине контакта."""
@@ -578,7 +646,10 @@ class Resonator:
         if tail:
             from torch.nn.functional import pad
             wave = pad(wave, (0, tail))
-        return wave.unflatten(-1, (-1, width)).sum(-2) * (self.unit / math.sqrt(self.lat.n))
+        common = wave.unflatten(-1, (-1, width)).sum(-2)
+        if self.basis is None:
+            return common * (self.unit / math.sqrt(self.lat.n))
+        return common / self.basis.root
 
     def record(self, old, h):
         j = self.lat.neighbors

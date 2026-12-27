@@ -9,6 +9,7 @@ import torch
 
 from memory.core import GRAIN_S, TAU_REC_S, TAU_S, THING, WORD
 from memory.field import BeliefCore
+from memory.crystal import EAR, SKIN
 from scripts.expectation_probe import branches
 from scripts.mentor_gesture import FRAMES, contrast, validate_pair
 from scripts.mentor_goals import components, contraction, prediction_summary, report
@@ -104,6 +105,7 @@ class ExpectationTests(TestCase):
         self.picture = image / np.linalg.norm(image)
         self.phase = rng.uniform(0, 2*np.pi, self.bc.n)
         self.z = self.bc._z(self.phase)
+        self.touch = self.bc.medium.wire(self.z, SKIN)
 
     def eye(self, span):
         self.bc.retina(self.picture, self.bc.lived_to, self.bc.lived_to + span)
@@ -120,7 +122,7 @@ class ExpectationTests(TestCase):
         bc.live_to(1.2)
         for _ in range(32):
             motor, predicted = bc.motor_echo(self.keys, [sign])
-            bc.motor_return(motor, bc._lat.hop(self.z) - predicted, DT)
+            bc.motor_return(motor, bc._lat.hop(self.touch) - predicted, DT)
         bc.wake_at(0.)
 
     def test_retina_alone_recruits_the_learned_sign(self):
@@ -131,7 +133,7 @@ class ExpectationTests(TestCase):
                 self.eye(.3)
                 bc.live_to(.3)
                 self.assertIsNone(bc.H_goal)
-                self.assertGreater(float((bc.expectation().conj() @ self.z).real/bc.n), .01)
+                self.assertGreater(float((bc.expectation().conj() @ self.touch).real/bc.n), .01)
                 # Same H, inputs, inertia and MM. Compare only this exposure.
                 drive = bc.motor_flow(self.keys, DT)
                 held = bc._motor_wave.clone()
@@ -168,13 +170,16 @@ class ExpectationTests(TestCase):
             pending = bc.expectation().clone()
             bc.live_to(.6)
             torch.testing.assert_close(bc.expectation(), pending * np.exp(-.3/TAU_S))
-            self.assertGreater(float((self.z.conj() @ bc.expectation()).real/bc.n), .01)
+            # Equal raw phases at two different organs no longer describe
+            # an identical direction. Only the presented mode can be met.
+            measured = self.touch if receiver == "skin" else bc.medium.wire(self.z, EAR)
+            self.assertGreater(float((measured.conj() @ bc.expectation()).real/bc.n), .01)
             if receiver == "skin":
                 self.skin(GRAIN_S)
             else:
                 bc.incident(self.z, 1.)
             bc.live_to(.6+GRAIN_S)
-            self.assertAlmostEqual(float((self.z.conj() @ bc.expectation()).real/bc.n), 0., places=5)
+            self.assertAlmostEqual(float((measured.conj() @ bc.expectation()).real/bc.n), 0., places=5)
 
     def test_only_a_real_transition_can_charge_the_next_visit(self):
         self.prepare()
@@ -190,7 +195,7 @@ class ExpectationTests(TestCase):
         bc.wake_at(0.)
         self.eye(GRAIN_S)
         bc.live_to(GRAIN_S)
-        self.assertGreater(float((self.z.conj() @ bc.expectation()).real), 0.)
+        self.assertGreater(float((self.touch.conj() @ bc.expectation()).real), 0.)
         bc.wake_at(0., slept=60)
         bc.input(THING, self.phase, 0., GRAIN_S, replay=True)
         bc.live_to(GRAIN_S)
@@ -218,7 +223,7 @@ class ExpectationTests(TestCase):
         self.eye(3*TAU_S)
         bc.live_to(GRAIN_S)
         start = bc.expectation().clone()
-        self.assertGreater(float((self.z.conj() @ start).real), 0.)
+        self.assertGreater(float((self.touch.conj() @ start).real), 0.)
         bc.live_to(3*TAU_S)
         torch.testing.assert_close(bc.expectation(), start * np.exp(GRAIN_S/TAU_S - 3))
         bc.live_to(bc.lived_to + GRAIN_S)

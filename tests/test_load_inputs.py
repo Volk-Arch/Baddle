@@ -12,6 +12,7 @@ import torch
 
 from body.self_motion import Body
 from body.vestibular import Vestibular
+from memory.crystal import SKIN
 from memory.field import BeliefCore, GRAIN_S
 from world.room import RoomBody, telemetry
 from world.room_link import (DT, SUBSTEPS, DUAL_PORTS, DUAL_SENSES, LOAD_SENSES, PORTS,
@@ -162,8 +163,9 @@ class LoadReceptorTests(TestCase):
         expected = 0.
         for name in ("slide", "left_tension_grip"):
             for sign, fraction in ((1, 5/9), (-1, 4/9)):
-                gain = (.9*fraction*self.animal.strength-1.)/math.sqrt(self.bc.n)
-                expected += gain*self.bc._lat.hop(self.bc._z(self.animal.phases[name, sign]))
+                gain = .9*fraction*self.animal.strength/math.sqrt(self.bc.n)
+                z = self.bc.medium.wire(self.bc._z(self.animal.phases[name, sign]), SKIN)
+                expected += gain*self.bc._lat.hop(z)
         torch.testing.assert_close(self.bc.sensory_front(), expected)
         self.assertIsNone(self.bc._strain)
 

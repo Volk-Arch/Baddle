@@ -35,7 +35,7 @@ class ThingFloor:
         rt = self.rt
         continuing = self._fixating and not saccade and bc._driving(THING) is not None
         code = self.cortex.code(view, continuing=continuing, dt=rt._frame_dt)
-        key = bc.input(THING, bc.project(code), rt._clock, rt._clock + rt._frame_dt, onset=not continuing)
+        key = bc.input(THING, bc.project(code), rt._clock, rt._clock + rt._frame_dt, onset=not continuing, derived=True)
         self._fixating = True
         self._at[key] = (float(at[0]), float(at[1]))
         return key
@@ -62,7 +62,7 @@ class ThingFloor:
         bc = self.rt.substrate.belief_core
         return bc._forecast is not None or bc.orienting() or bc.now().minded(THING)
 
-    def template(self, views, drive=None) -> np.ndarray:
+    def template(self, views, drive=None, *, spatial_power=None) -> np.ndarray:
         """Ток карты взгляда после резонанса с доступными видами. Фон коры не обучается."""
         views = np.asarray(views)
         current = np.ones(len(views)) if drive is None else np.array(drive, dtype=float)
@@ -74,7 +74,8 @@ class ThingFloor:
         bc = self.rt.substrate.belief_core
         with self.rt._core:
             phases = bc.project_rows(self.cortex.codes(views[valid]))
-            current[valid] = bc.orient(phases, current[valid])
+            power = None if spatial_power is None else spatial_power[valid]
+            current[valid] = bc.orient(phases, current[valid], spatial_power=power)
         return current
 
     def looking_at(self, law) -> "tuple[str | None, float | None, bool]":

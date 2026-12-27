@@ -40,12 +40,7 @@ def saccade_field(sight, field, mem=None) -> tuple:
     from vision.eye import default_eye
     thf = float(default_eye().thf)
     form = zz * (thf / (thf + np.asarray(sight.ecc, dtype=float)))[:, None]
-    # форма — долей своего среднего, остаток памяти — долей энергии, в которой его мерили
-    e = float(form[seen].mean()) if seen.any() else 0.0
     er = float(zz[seen].mean()) if seen.any() else 0.0
-    if e <= 1e-12:
-        return np.zeros_like(zz), np.zeros_like(zz)
-    sal = np.where(seen, form / e, 0.0)                             # невидимое не манит
     # Цвет сравнивается со своим перенесённым следом в мелких клетках.
     # На крупную карту приходит модуль несовпадения до записи нового цвета.
     if field.color_rest is not None:
@@ -58,10 +53,14 @@ def saccade_field(sight, field, mem=None) -> tuple:
     else:
         col_a = np.abs(field.coarse_col())
     col_a = np.where(np.isfinite(col_a) & seen, col_a, 0.0)
-    cm = float(col_a[seen].mean()) if seen.any() else 0.0
-    if cm > 1e-6:
-        sal = sal + np.where(seen, col_a / cm, 0.0)
-    if mem is not None:
+    # Одна шкала за экспозицию. След хроматического шума не получает
+    # столько же тока, сколько вся форма на почти сером изображении.
+    signal = np.where(seen, form + col_a, 0.)
+    level = float(signal[seen].mean()) if seen.any() else 0.
+    if not level:
+        return np.zeros_like(zz), np.zeros_like(zz)
+    sal = signal / level
+    if mem is not None and er > 0.:
         sal = sal + np.where(seen, mem / er, 0.0)
     # Память независимого движения: недавно двигавшийся, но замерший агент остаётся выделенным для взгляда.
     tr = np.where(seen, field.moving_trace(), 0.0)
@@ -98,12 +97,14 @@ class Gaze:
     """Состояние взгляда: держимая цель (`held`), прошлый взгляд (`eye`), поле карты (`u`), слой торможения возврата
     (`ior`)."""
 
-    def __init__(self):
+    def __init__(self, on_reset=None):
+        self._on_reset = on_reset
         self.held = None                 # держимая цель, рад, система головы (за орбитой — дальше глаза); None — не держит
         self._held_before = None         # тот же луч перед встречным ходом глаза
         self.eye = None                  # рад, система головы; None — ещё не смотрел
         self.velocity = np.zeros(2)      # собственная скорость глаза без встречного поворота головы, рад/с
         self.retinal_overlap = None      # измерение последней встречи для телеметрии наблюдателя
+        self.spatial_overlap = None
         self.jump = 0.0                  # пройденный за миг угол без VOR, рад
         self.taken = 0.0                 # сколько вида под фовеей холст уже впитал
         self.u = None                    # мембрана поля карты (кольца × спицы), в обычном побуждении; None — в покое
@@ -122,6 +123,8 @@ class Gaze:
         orb = float(np.radians(EYE_ORBIT_DEG))
         prev = self.eye
         if flip:
+            if self._on_reset is not None:
+                self._on_reset()
             self.held, self.u, self.taken = None, None, 0.0
             self.ior = self._ior_at = None
             self.velocity.fill(0.)
@@ -228,6 +231,18 @@ class Gaze:
         g0 = (float(sight.gaze[0]), float(sight.gaze[1]))                    # где глаз
         cx, cy = cell_dirs(sight.ecc, sight.alpha, sight.gaze)
         seen = np.asarray(sight.seen, dtype=bool)
+        spatial = m.get("spatial_return")
+        self.spatial_overlap = None
+        if spatial is not None:
+            # Return an angular bin's power once, even when multiple fine
+            # retinal cells now cover it. Never excite an invisible ray.
+            hx, hy = cell_dirs(eye.ecc_of(), eye.alpha)
+            r, s, inside = cell_of(eye, hx - g0[0], hy - g0[1])
+            measured = inside & seen[r, s]
+            returned = np.zeros(seen.shape)
+            np.add.at(returned, (r[measured], s[measured]), spatial.sum(-1)[measured])
+            self.spatial_overlap = float(returned.sum())
+            overlap = returned if overlap is None else overlap + returned
         free = 1.0 - self._inhibition(fld, sight, own["step_s"])
         zone = None
         if self.held is not None:
@@ -291,7 +306,13 @@ class Gaze:
             drive = np.where(zone, prio * (1.0 - self.taken), drive)
         if template is not None:
             codes = view_at(sight, np.stack([cx[a], cy[a]], axis=1), None, fld, VIEW_PARTS)
-            drive[a] = template(codes, drive[a])
+            power = m.get("spatial_power")
+            if power is None:
+                drive[a] = template(codes, drive[a])
+            else:
+                bins = m["head"].back[a]
+                local = np.where(bins >= 0, power.ravel()[bins], 0.)
+                drive[a] = template(codes, drive[a], spatial_power=local)
         x = np.where(a, (drive * free + rest) / ordinary - cost - 1.0, -1.0)
         # поле после разряда: клетки накопления — в покое, клетки фиксации — у своего входа (фиксация тонична — Munoz &
         #   Wurtz 1993)

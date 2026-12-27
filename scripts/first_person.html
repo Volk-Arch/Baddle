@@ -90,7 +90,7 @@ function show(i){
   for(const k of ['h','pending'])el(k).src=data(r[k]);
   const delta=c&&c.observed>0?(1-c.error/c.observed)*100:null;
   el('senses').innerHTML='<h2>Взгляд и обратная связь</h2><p>Сдвиг глаза '+fmt(r.jump*deg,1)+'° · движение на сетчатке '+(r.eye_motion?'измерено':'без пары кадров')+'</p>'+
-    '<p>Совпадение с движением на сетчатке '+fmt(r.overlap,5)+' · звук RMS '+fmt(r.rms_audio,5)+'</p>'+
+    '<p>Совпадение с движением на сетчатке '+fmt(r.overlap,5)+' · с изменением контраста в осях головы '+fmt(r.spatial_overlap ?? null,5)+' · звук RMS '+fmt(r.rms_audio,5)+'</p>'+
     '<p>Энергия ожидания в проекции на датчики тела и глаз '+(r.expectation?.fraction==null?'—':fmt(r.expectation.fraction*100,2)+'%')+'</p>'+
     '<p>Изменение ошибки от прогноза MM '+(delta===null?'—':fmt(-delta,1)+'%')+'</p>';
   const body=el('bodyRows');body.replaceChildren();

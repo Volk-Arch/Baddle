@@ -9,6 +9,7 @@ import torch
 from body.self_motion import Body, Head
 from body.vestibular import AXES, PLANAR_AXES, Vestibular
 from memory.core import grain_weights
+from memory.crystal import SKIN
 from memory.field import BeliefCore, GRAIN_S, grain_of
 from world.room import RoomBody
 from world.room_link import DT, SENSES, SUBSTEPS
@@ -57,15 +58,15 @@ class BodyInputs(TestCase):
         return law, fronts
 
     def wave(self, key, level, sign=1):
-        # Independent prediction at the crystal's input after its unit noise floor.
+        # The physical signal scales continuously down to zero.
         if key in self.rt.vestibular.phases:
             phase = self.rt.vestibular.phases[key]
             strength = math.sqrt(self.bc.n)
         else:
             phase = self.animal.phases[key, sign]
             strength = math.sqrt(self.bc.n / 10)
-        gain = max(0., level * strength - 1) / math.sqrt(self.bc.n)
-        return gain * self.bc._lat.hop(self.bc._z(phase))
+        gain = level * strength / math.sqrt(self.bc.n)
+        return gain * self.bc._lat.hop(self.bc.medium.wire(self.bc._z(phase), SKIN))
 
     def test_all_ten_encoders_and_centripetal_load_reach_the_same_front(self):
         values = dict(speed=-.65, spin=.8, pan=-.25, tilt=-.32, slide=.4, lift=.5,
@@ -126,8 +127,10 @@ class BodyInputs(TestCase):
         # The initial speed is observed. The next five ticks decelerate at half g.
         law, fronts = self.expose(samples(speed=np.arange(5, -1, -1) * 4.905 * TICK))
         self.assertAlmostEqual(law["g_lon"], -4.905)
-        # In the final completed grain the speed signal is below the input floor.
-        torch.testing.assert_close(fronts[-1], self.wave(PLANAR_AXES[3], .5))
+        # In [60,90) ms the speed samples are 2, 1 and 0 steps, with
+        # durations 2/9, 5/9 and 2/9 of the grain. They survive alongside g.
+        expected = self.wave(PLANAR_AXES[3], .5) + self.wave("speed", 4.905*TICK)
+        torch.testing.assert_close(fronts[-1], expected)
         _, fronts = self.expose(samples())
         self.assertFalse(fronts[-1].any())
 
@@ -177,6 +180,7 @@ class BodyInputs(TestCase):
         _, fronts = self.expose(samples(speed=[9.81*TICK, 0., 0., 0., 0., 0.]))
         # At t=.1 the current grain already contains 10 ms of rest.
         expected = self.wave(PLANAR_AXES[1], 5/9) + self.wave(PLANAR_AXES[3], 1/9)
+        expected += self.wave("speed", 9.81*TICK*5/9)
         torch.testing.assert_close(fronts[0], expected)
 
     def test_neck_delta_does_not_bridge_passive_video_or_a_clock_reset(self):

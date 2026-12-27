@@ -37,7 +37,7 @@ def cosine(x, y):
 
 
 def measure(rt, first, last, *, stereo=False):
-    """The counterfactual leaves recognition and place inputs intact."""
+    """Factor the two optical bands while keeping recognition and place intact."""
     bc, v = rt.substrate.belief_core, Vision()
     pair = [expose(v, f, right=f if stereo else None) for f in (first, last)]
     on = pair[-1]
@@ -47,14 +47,19 @@ def measure(rt, first, last, *, stereo=False):
     row = dict(rms=float(np.linalg.norm(currents)),
                x=float((x * power).sum() / power.sum()) if power.any() else 0.,
                angle=float(np.angle(currents.sum(), deg=True)))
-    for key in ("clamped", "open"):
+    for key in ("clamped", "open", "stationary", "both"):
         # Replay the identical eye output, without the heart or sound. The
         # instrument reads only the physical front, before any motor return.
         bc.wake_at(0.)
         rt._frame_dt = DT
         for i, m in enumerate(pair):
             rt._clock = i * DT
-            memory(rt, m if key == "open" else dict(m, current=None))
+            sample = dict(m)
+            if key in ("clamped", "stationary"):
+                sample["current"] = None
+            if key in ("clamped", "open"):
+                sample["contrast"] = None
+            memory(rt, sample)
             bc.live_to(rt._clock + DT)
         row[key] = bc.sensory_front().cpu().numpy().copy()
     return row

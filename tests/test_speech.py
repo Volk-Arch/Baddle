@@ -136,7 +136,7 @@ class SpeechTests(TestCase):
         bc.wake_at(0)
         bc.input(WORD, a[0], 0, end)
         bc.input(THING, b[1], 0, end, key="вещь:1")
-        bc.feel("тело:толчок", body[0], 0, end, 1 + .5*np.sqrt(bc.n))
+        bc.feel("тело:толчок", body[0], 0, end, .5*np.sqrt(bc.n))
         bc.live_to(end)
         key = bc.wrap(1)
         hc = Hippocampus()
@@ -193,7 +193,7 @@ class SpeechTests(TestCase):
                 bc.input(WORD, z, 4*i*GRAIN_S, 4*(i+1)*GRAIN_S)
             bc.input(THING, views[view], 0, 8*GRAIN_S, key=f"вещь:{view}")
             if touch is not None:
-                bc.feel(f"тело:ось{touch}", body[touch], 0, 8*GRAIN_S, 1 + .7*np.sqrt(bc.n))
+                bc.feel(f"тело:ось{touch}", body[touch], 0, 8*GRAIN_S, .7*np.sqrt(bc.n))
             bc.live_to(8*GRAIN_S)
             key = bc.wrap(1)
             hc.lay(key)
@@ -222,7 +222,7 @@ class SpeechTests(TestCase):
             bc.wake_at(0)
             bc.input(WORD, word, 0, 8*GRAIN_S)
             if i < 5:
-                bc.feel("тело:толчок", touch, 0, 8*GRAIN_S, 1 + .7*np.sqrt(bc.n))
+                bc.feel("тело:толчок", touch, 0, 8*GRAIN_S, .7*np.sqrt(bc.n))
             bc.live_to(8*GRAIN_S)
             keys.append(bc.wrap(1))
         self.assertEqual(len(set(keys[:-1])), 1)
@@ -252,7 +252,7 @@ class SpeechTests(TestCase):
         from memory import echo
         bc = self.bc
         body, sound = self.rng.uniform(0, 2*np.pi, (2, bc.n))
-        bc.feel("тело:толчок", body, 0, GRAIN_S, 1 + .5*np.sqrt(bc.n))
+        bc.feel("тело:толчок", body, 0, GRAIN_S, .5*np.sqrt(bc.n))
         bc.incident(bc._z(sound), .75, stream="radio")
         bc.live_to(GRAIN_S)
         row = bc._coherent(WORD, sound, 0)

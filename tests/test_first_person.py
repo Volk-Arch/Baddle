@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from memory.core import MotionReturn
+from memory.crystal import SKIN
 from memory.field import BeliefCore
 from scripts.first_person import Electrodes, FirstPerson, comparison, export
 from world.room import RoomBody
@@ -21,12 +22,12 @@ class FirstPersonTests(TestCase):
         rgb = np.zeros((8, 8, 3), dtype=np.uint8)
         rt = SimpleNamespace(_clock=0., substrate=SimpleNamespace(belief_core=bc),
                              imagery=SimpleNamespace(imagine=lambda _: rgb),
-                             gaze=SimpleNamespace(jump=0., retinal_overlap=None),
+                             gaze=SimpleNamespace(jump=0., retinal_overlap=None, spatial_overlap=None),
                              vision=SimpleNamespace(_current=None, _sight=SimpleNamespace(gaze=(0., 0.), verge=0.)))
         body = RoomBody(rt, dual=True, effort=True)
         reader = FirstPerson(body)
         self.assertEqual(reader.loads, LOAD_SENSES)
-        contact = bc._z(body.phases["wheel_pull", -1])
+        contact = bc.medium.wire(bc._z(body.phases["wheel_pull", -1]), SKIN)
         self.assertAlmostEqual(reader.contacts.read(contact)["components"]["wheel_pull"], -1., places=4)
         loads = np.linspace(-.9, .9, 6*len(LOAD_SENSES)).reshape(6, -1)
         for channels in (None, loads):
