@@ -62,6 +62,14 @@ def relative_error(predicted, observed):
     return float((predicted - observed).norm() / observed.norm())
 
 
+def forecast(body, sign):
+    # Compare the live prediction with a read made before this packet.
+    # The raw MM probe omits the earlier waves and cannot test this boundary.
+    motor, _ = echo(body, sign)
+    rt = body.rt
+    return rt.substrate.belief_core.motion_forecast(motor, rt._clock, rt._clock + DT)[0]
+
+
 def single_wire(channel):
     """Isolate one sensor and its real crystal on a fresh, small lattice."""
     bc = BeliefCore(512, k_bonds=16)
@@ -116,7 +124,7 @@ class LoadMemoryTests(TestCase):
             body.respond(obs, packet(-1, wiring))
             for sign in (1, -1) * 4:
                 # The real room path also includes eyes, hearing and actuator load.
-                _, before = echo(body, sign)
+                before = forecast(body, sign)
                 body.respond(obs, packet(sign, wiring))
                 sample = body.motion_sample
                 torch.testing.assert_close(sample.expected, before)
@@ -137,9 +145,12 @@ class LoadMemoryTests(TestCase):
             self.assertLess(relative_error(recalled, predicted), 1.e-3)
             # First test after loading. The entire comparison precedes the next MM write.
             restored.respond(obs, packet(-1, wiring))
+            before = forecast(restored, 1)
             restored.respond(obs, packet(1, wiring))
             test = restored.motion_sample
-            torch.testing.assert_close(test.expected, recalled)
+            torch.testing.assert_close(test.expected, before)
+            self.assertLess(relative_error(test.expected, test.observed), 1.)
+            self.assertGreater(relative_error(test.expected, sample.observed), 1.)
             self.assertLess(relative_error(recalled, test.observed), 1.)
             self.assertGreater(relative_error(recalled, sample.observed), 1.)
             trials.append((motor, recalled, test.observed))
@@ -149,4 +160,21 @@ class LoadMemoryTests(TestCase):
         torch.testing.assert_close(measured_a, -measured_b)
         self.assertGreater(relative_error(pred_a, measured_b), 1.)
         self.assertGreater(relative_error(pred_b, measured_a), 1.)
-        self.assertLess(relative_error(pred_a, -pred_b), 1.e-4)
+        # Swapping the load wires also changes the pre-action front.
+        self.assertLess(float((pred_a.conj() @ pred_b).real), 0.)
+
+    def test_identical_context_and_opposite_load_changes_are_exactly_odd(self):
+        readings = []
+        for wiring in (1, -1):
+            bc = BeliefCore(512, seed=42, k_bonds=16)
+            fixed, load = bc._motor_port("fixture")
+            m = bc.motor_source(["terminal"], [.25], change=[3.])
+            for _ in range(8):
+                bc.release_motion()
+                bc._turn([(fixed, .5)], .5)
+                bc.open_motion(m, 0., DT)
+                bc._turn([(fixed, .5), (wiring*load, .75)], 1.25)
+                bc.settle_motion(m, DT)
+            readings.append(bc.motor_echo(["terminal"], [.25], change=[3.])[1])
+        self.assertGreater(float(readings[0].norm()), 0.)
+        self.assertLess(relative_error(readings[0], -readings[1]), 1.e-4)

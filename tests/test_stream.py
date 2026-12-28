@@ -496,6 +496,96 @@ class StreamTests(TestCase):
         torch.testing.assert_close(count, area[i].long())
         torch.testing.assert_close(gain, sparks[i].long())
 
+    def test_edge_plasticity_depends_only_on_its_endpoints_and_conductance(self):
+        torch, _ = torch_device()
+        for n in (512, 2048):
+            bc = BeliefCore(n, k_bonds=16)
+            lat, medium = bc._lat, bc.medium
+            slot = int(lat.weights[0].argmax())
+            j = int(lat.neighbors[0, slot])
+            a, b = torch.zeros_like(bc.H), torch.zeros_like(bc.H)
+            a[j], b[0] = 1., 1.
+            medium.record(a, b)
+            trace = medium.area.clone()
+            # The same local exposure gives the same fractional change
+            # at both sizes. Only the two directions of this edge move.
+            self.assertEqual(int(trace.count_nonzero()), 2)
+            torch.testing.assert_close(trace[0, slot], lat.weights[0, slot] / 2)
+            torch.testing.assert_close(trace.sum(), trace.new_zeros(()))
+            medium.record(b, a)
+            self.assertFalse(medium.area.any())
+            medium.record(a, a)
+            self.assertFalse(medium.area.any())
+            a[1 if j != 1 else 2] = 1000.
+            medium.record(a, b)
+            torch.testing.assert_close(medium.area[0, slot], trace[0, slot])
+            medium.area.zero_()
+            medium.record(1e3*a, 1e3*b)
+            self.assertTrue((medium.area.abs() <= lat.weights).all())
+
+    def test_one_deformation_sets_both_edge_strength_and_phase(self):
+        torch, _ = torch_device()
+        lat, medium = self.bc._lat, self.bc.medium
+        slot = int(lat.weights[0].argmax())
+        j = int(lat.neighbors[0, slot])
+        a, b = torch.zeros_like(self.bc.H), torch.zeros_like(self.bc.H)
+        a[j], b[0] = 1., 1.
+        medium.record(a, b)
+        unit = medium.area / medium.area[0, slot]
+        incident = lat.velocity(a)[0]
+        # Isolate the pair for the finite step, so no other route can interfere.
+        blocked = (a + b) == 0
+        for strain in (0., 1., -1., 100., 1.e25, -1.e25):
+            area = strain * unit
+            speed = lat.velocity(a, area=area)
+            ratio = speed[0] / incident
+            phase = np.arctan(np.sin(np.arctan(strain)))
+            self.assertAlmostEqual(float(ratio.angle()), phase, places=6)
+            self.assertAlmostEqual(float(ratio.abs()), np.cos(phase), places=6)
+            self.assertGreaterEqual(float(ratio.abs()), np.sqrt(.5) - 1e-6)
+            torch.testing.assert_close(speed.norm(), lat.local_rate(area=area)[j])
+            wave = lat.step(a, area=area, blocked=blocked)
+            angle = GRAIN_S * lat.omega * float(lat.weights[0, slot]) * np.cos(phase)
+            expected = np.cos(angle)*a - 1j*np.sin(angle)*np.exp(1j*phase)*b
+            torch.testing.assert_close(wave, expected, atol=1e-7, rtol=1e-5)
+        torch.testing.assert_close(lat.velocity(a)[0], incident)
+
+        # Repetition can store more strain even near the limiting tilt.
+        # A hard cap on the trace would lose the reverse path.
+        for _ in range(63):
+            medium.record(a, b)
+        self.assertGreater(float(medium.area[0, slot]), 1.)
+        ratio = lat.velocity(a, area=medium.area)[0] / incident
+        self.assertGreater(float(ratio.abs()), np.sqrt(.5))
+        self.assertLess(float(ratio.abs()), 1.)
+        for _ in range(64):
+            medium.record(b, a)
+        torch.testing.assert_close(lat.velocity(a, area=medium.area), lat.velocity(a))
+
+    def test_after_sleep_a_pulse_reads_the_order_from_the_edges_alone(self):
+        torch, _ = torch_device()
+        bc = self.bc
+        lat = bc._lat
+        j = int(lat.neighbors[0, lat.weights[0].argmax()])
+        a, b = torch.zeros_like(bc.H), torch.zeros_like(bc.H)
+        a[0], b[j] = 1., 1.
+        bc.medium.record(a, b)
+        frozen = bc.medium.area.clone()
+        bc.H.copy_(b)
+        bc.wake_at(0., slept=7200.)
+        self.assertFalse(bc.H.any())
+        self.assertTrue(bc.medium.area.equal(frozen))
+        self.assertFalse(bc.ME.any() or bc.MA.any())
+        # Measure the coherent component. Interference on other paths
+        # means that total received power need not follow its sign.
+        probes = torch.stack((a, b))
+        forward = lat.step(probes, area=bc.medium.area)
+        self.assertGreater(float((forward[0, j] - forward[1, 0]).real), 0.)
+        reverse = lat.step(probes, area=-frozen)
+        torch.testing.assert_close(forward[0, j], reverse[1, 0])
+        bc.medium.record(b, a)
+        torch.testing.assert_close(lat.step(probes, area=bc.medium.area), lat.step(probes))
+
     def test_contact_order_changes_reciprocity_without_adding_energy(self):
         from memory.crystal import Resonator
         from scripts.bench_stream import ring

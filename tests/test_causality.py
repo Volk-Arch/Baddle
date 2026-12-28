@@ -19,7 +19,10 @@ class BoundaryTests(TestCase):
         idle = np.zeros(len(PORTS))
         x, edge = emission(bc, idle + 1/SUBSTEPS, idle)
         self.assertFalse(x.any())
-        np.testing.assert_allclose(edge, -1.)
+        # Unit negative slope for one tick, zero for the rest of the
+        # window. The signed equivalent must spend exactly one tick.
+        self.assertTrue((edge < 0).all())
+        np.testing.assert_allclose(edge**2 * DT, DT/SUBSTEPS)
         source, _ = bc.motor_echo(PORTS, x, change=edge)
         self.assertGreater(float(source.norm()), 0.)
         x, edge = emission(bc, idle + .2, idle + .2)

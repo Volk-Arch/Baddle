@@ -195,6 +195,23 @@ class BeliefCore(Core):
         if strength > 0:
             self._incident.append((wave, strength, stream, fresh))
 
+    def _eye_contact(self, current, spatial):
+        torch, dev = torch_device()
+        field = torch.as_tensor(current, dtype=self.H.dtype, device=dev).flatten()
+        projector = torch.as_tensor(self.prepare(field.numel(), spatial=spatial), device=dev)
+        return self.medium.wire(self._cue(projector @ field), EYE)
+
+    def _eye_mode(self, z):
+        # Preserve the envelope after neighbouring waves interfere. Only
+        # the whole band has a measured amplitude, not each lattice site.
+        return self._cue(self._lat.gather(z))
+
+    def optical_changes(self, change, spatial):
+        """Changes on the common aperture, in the same basis as the exposure."""
+        for band, delta in enumerate((change, spatial)):
+            if delta is not None and (level := float(np.linalg.norm(delta))):
+                yield level * self._eye_mode(self._eye_contact(delta, bool(band)))
+
     def retina(self, current, t0, t1, *, spatial=False):
         """Магно на контакте глаза. Проектор переносит обе квадратуры
         одной матрицей. Амплитуда остаётся у входа, как у кожи и уха.
@@ -202,12 +219,7 @@ class BeliefCore(Core):
         a = float(np.linalg.norm(current))
         if not a:
             return
-        torch, dev = torch_device()
-        field = torch.as_tensor(current, dtype=self.H.dtype, device=dev).flatten()
-        # Нормируем всё поле один раз. Отдельная нормировка каждого
-        # узла до hop стёрла бы амплитуды интерференции соседних клеток.
-        projector = torch.as_tensor(self.prepare(field.numel(), spatial=spatial), device=dev)
-        z = self.medium.wire(self._cue(projector @ field), EYE)
+        z = self._eye_contact(current, spatial)
         window = grain_edge(t0), grain_edge(t1)
         for k, weight in grain_weights(t0, t1, 1):
             if k >= self._k:

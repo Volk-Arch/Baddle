@@ -19,20 +19,23 @@ from world.room_link import (DT, SUBSTEPS, DUAL_PORTS, DUAL_SENSES, LOAD_SENSES,
                              SENSES, SHAPE, DriveHistory, Observation, Room)
 
 
-def link(data, *, dual=True, effort=True):
+def link(data, *, dual=True, effort=True, muscles=False):
     with patch("world.room_link.installation", return_value=(None, None)):
-        room = Room(dual=dual, effort=effort)
+        room = Room(dual=dual, effort=effort, muscles=muscles)
     room.conn, room.stream = Mock(), BytesIO(data)
     return room
 
 
-def packet(seq, rows, *, version=1, dual=True, effort=True):
+def packet(seq, rows, *, version=1, dual=True, effort=True, muscles=None):
     n = len(DUAL_PORTS if dual else PORTS)
     width = len(DUAL_SENSES if dual else SENSES)
     integral = dict(ticks=len(rows), previous_ticks=2)
     if version is not None:
         integral["loads"] = version
     servo = dict(intent=[0.]*n, speed=[0.]*n, effort=effort, integral=integral)
+    if muscles is not None:
+        integral["muscles"] = muscles
+        servo["muscles"] = dict(version=1, reserve=[1.]*n)
     state = dict(arms=2 if dual else 1, servo=servo, zone="home", region="home", hour=10,
                  pose=[0., 0., 0.], yaw=0., in_car=False, route=0., hits=0, distance=0.)
     audio = 4410 * (len(rows) // SUBSTEPS)
@@ -42,6 +45,34 @@ def packet(seq, rows, *, version=1, dual=True, effort=True):
 
 
 class LoadWireTests(TestCase):
+    def test_muscle_rows_keep_signal_force_power_and_feedback_separate(self):
+        rows = np.arange(SUBSTEPS*70, dtype="<f4").reshape(SUBSTEPS, 70)/512
+        raw = packet(1, rows, muscles=1)
+        room = link(raw + packet(2, rows[::-1], muscles=1), muscles=True)
+        for expected in (rows, rows[::-1]):
+            frame = room.drive()
+            np.testing.assert_array_equal(frame.history.drive, expected[:, :12])
+            np.testing.assert_array_equal(frame.history.loads, expected[:, 27:57])
+            np.testing.assert_array_equal(frame.history.force, expected[:, 57:69])
+            np.testing.assert_array_equal(frame.history.power, expected[:, 69])
+            stats = telemetry(frame, {})
+            self.assertEqual(stats["power"], expected[:, 69].mean())
+            self.assertEqual(stats["force"]["grip"], expected[:, 64].mean())
+            self.assertEqual(stats["reserve"]["grip"], 1.)
+        self.assertEqual(room.stream.read(), b"")
+        first, second = [json.loads(x.args[0]) for x in room.conn.sendall.call_args_list]
+        self.assertIs(first["muscles"], True)
+        self.assertEqual(second, {"intent": None})
+        with self.assertRaises(ValueError):
+            link(raw).drive()
+        for version in (0, True, "1", 2, None):
+            room = link(raw + packet(2, rows, muscles=version), muscles=True)
+            room.drive()
+            with self.assertRaises(ValueError):
+                room.drive()
+        with self.assertRaises(ConnectionError):
+            link(raw[:-4], muscles=True).drive()
+
     def test_two_packets_keep_per_tick_alignment_and_original_encoder_width(self):
         joints = tuple(f"{prefix}{joint}_{axis}" for prefix in ("", "left_")
                        for joint in ("wrist", "elbow", "shoulder") for axis in "xyz")

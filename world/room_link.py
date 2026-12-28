@@ -53,15 +53,18 @@ class Observation:
 class DriveHistory:
     """One row per physics tick since the last exposure, oldest first.
 
-    Each row holds the emitted current (legacy servos give regulated speed)
+    Each row holds the emitted signal (legacy servos give regulated speed)
     and its encoders after the same tick, including contact and impact. The first
     previous_ticks rows still used the prior setpoint. In a negotiated
     two-arm effort stream, loads are the signed reactions of the same ticks.
+    Active muscles also report delivered force and mean supply power per tick.
     """
     drive: np.ndarray
     body: np.ndarray
     previous_ticks: int
     loads: np.ndarray | None = None
+    force: np.ndarray | None = None
+    power: np.ndarray | None = None
 
     @property
     def ticks(self) -> int:
@@ -80,6 +83,12 @@ class DriveHistory:
         if self.loads is not None and (not dual or self.loads.shape != (self.ticks, len(LOAD_SENSES))
                                        or not np.all(np.abs(self.loads) <= 1)):
             raise ValueError("Invalid load history")
+        if self.force is not None or self.power is not None:
+            if (self.loads is None or self.force is None or self.power is None
+                    or self.force.shape != self.drive.shape or self.power.shape != (self.ticks,)
+                    or not np.all(np.abs(self.force) <= 1)
+                    or not np.all((0 <= self.power) & (self.power <= 1))):
+                raise ValueError("Invalid muscle history")
         for name in ("grip", "touch", "left_grip", "left_touch"):
             if name not in senses:
                 continue
@@ -126,10 +135,20 @@ def installation():
     return room, exe
 
 
+def _validate_muscles(state):
+    if (not isinstance(state, dict) or type(state.get("version")) is not int
+            or state["version"] != 1):
+        raise ValueError("Invalid muscle state version")
+    row = state.get("reserve")
+    if (not isinstance(row, list) or len(row) != len(DUAL_PORTS)
+            or any(type(x) not in (int, float) or not 0 <= x <= 1 for x in row)):
+        raise ValueError("Invalid muscle reserve")
+
+
 class Room:
     """One client owns one Godot process. Legacy probes use one arm unless dual=True."""
     def __init__(self, spawn="home", resume=None, network=False, *, visitor=False, continuous=False, dual=False,
-                 velocity=None, effort=None, wall_hz=PHYSICS_HZ):
+                 velocity=None, effort=None, muscles=None, wall_hz=PHYSICS_HZ):
         if spawn not in SITES:
             raise ValueError("Unknown starting site")
         self.startup = dict(spawn=spawn, network=network, continuous=continuous)
@@ -156,6 +175,13 @@ class Room:
                 or (saved_velocity and saved_effort) or (velocity and effort)):
             raise ValueError("Invalid servo units")
         self.velocity, self.effort = bool(velocity), bool(effort)
+        if muscles is None:
+            muscles = self.effort and "muscles" in servo
+        if type(muscles) is not bool or (muscles and not (dual and self.effort)):
+            raise ValueError("Muscles require two arms and effort mode")
+        if muscles and "muscles" in servo:
+            _validate_muscles(servo["muscles"])
+        self.muscles = muscles
         self._load_history = False
         if wall_hz is not None and (type(wall_hz) is not int or not 1 <= wall_hz <= PHYSICS_HZ):
             raise ValueError("Expected 1–60 physics ticks per wall second")
@@ -226,9 +252,9 @@ class Room:
 
     def drive(self, intent: dict[str, float] | None = None, *,
               transmission: dict[str, float] | None = None) -> Sample:
-        """Hold the last command in Godot. The base always takes normalized speeds.
+        """Hold the last command in Godot.
         Low-level probes take equilibria by default, or normalized speeds in velocity mode.
-        In effort mode the ports excite damped joints with a passive equilibrium.
+        Effort excites damped joints and the base. Active muscles draw their own power.
 
         Test rig only: transmission attenuates selected ports after the motor
         copy. None leaves the rig unchanged. An empty mapping restores all ports.
@@ -275,6 +301,8 @@ class Room:
             packet["velocity"] = self.velocity
             if self.dual and self.effort:
                 packet["loads"] = 1
+                if self.muscles:
+                    packet["muscles"] = True
             if self.effort or packet.get("resume", {}).get("servo", {}).get("effort"):
                 packet["effort"] = self.effort
         if gains is not None:
@@ -312,6 +340,7 @@ class Room:
             raise ValueError("Invalid room packet")
         previous_ticks = None
         load_history = False
+        muscle_history = False
         if key == "intent":
             servo = state.get("servo", {})
             if servo.get("velocity", False) is not self.velocity or servo.get("effort", False) is not self.effort:
@@ -336,6 +365,12 @@ class Room:
                 load_history = True
             if self.seq and load_history != self._load_history:
                 raise ValueError("Load history changed during a session")
+            if self.muscles or "muscles" in integral or "muscles" in servo:
+                version = integral.get("muscles")
+                if not (self.muscles and load_history and type(version) is int and version == 1):
+                    raise ValueError("Несовместимая версия мышц. Проверьте Baddle_World.")
+                _validate_muscles(servo.get("muscles"))
+                muscle_history = True
             for field in ("intent", "speed"):
                 row = servo.get(field, [])
                 if len(row) != len(self.ports) or not all(-1 <= x <= 1 for x in row):
@@ -348,10 +383,13 @@ class Room:
         history = None
         if previous_ticks is not None:
             body_end = len(self.ports) + len(self.senses)
-            width = body_end + (len(LOAD_SENSES) if load_history else 0)
+            load_end = body_end + (len(LOAD_SENSES) if load_history else 0)
+            width = load_end + (len(self.ports) + 1 if muscle_history else 0)
             rows = np.frombuffer(self._read(ticks * width * 4), dtype="<f4").reshape(ticks, width)
             history = DriveHistory(rows[:, :len(self.ports)], rows[:, len(self.ports):body_end], previous_ticks,
-                                   rows[:, body_end:] if load_history else None)
+                                   rows[:, body_end:load_end] if load_history else None,
+                                   force=rows[:, load_end:-1] if muscle_history else None,
+                                   power=rows[:, -1] if muscle_history else None)
         self._load_history = load_history
         self.seq = seq
         self._received = time.monotonic()

@@ -3,6 +3,7 @@
 «щенок → взрослая собака», части) + 0-текстовая речь/мышление + 3 ночи Benna–Fusi + моторика MM."""
 from __future__ import annotations
 
+import gc
 import tempfile
 from pathlib import Path
 from unittest import TestCase
@@ -48,6 +49,9 @@ def _morph(u: np.ndarray, v: np.ndarray, steps: int = 7) -> list[np.ndarray]:
 
 class ChildDevelopmentTest(TestCase):
     """Один живой ребёнок (`Runtime`) проходит сквозные этапы развития, сна и перезагрузки."""
+
+    def tearDown(self):
+        gc.collect()
 
     def test_stage1_and_stage2_see_hear_sleep_and_imagine_by_word(self):
         """Ребёнок видит красный мяч и синий кубик, слышит их имена, спит ночь,
@@ -354,3 +358,26 @@ class ChildDevelopmentTest(TestCase):
         # 4) 5-й уровень внимания сам обновился в ходе живого диалога
         stats = rt.substrate.belief_core.attend_stats()
         self.assertGreater(stats["updates"], 0, f"5-й уровень внимания не обновлялся в чате: {stats}")
+
+    def test_stage9_unseen_light_recalls_the_experienced_wiring_after_sleep(self):
+        """Один и тот же сдвиг света должен вернуть разные приводы при смене проводки."""
+        from scripts.infant_transfer import WIRES, summarize, transfer
+
+        for wiring in ((0, 1), (1, 0)):
+            with self.subTest(wiring=wiring):
+                report = transfer(42, free=True, wiring=wiring, textures=1)
+                gc.collect()
+                rows = report["rows"]
+                self.assertEqual(len(rows), 20)  # 4 сдвига × (центр + 2 стороны × 2 фиксации)
+                for row in rows:
+                    self.assertEqual(row["wire"], WIRES[wiring[row["axis"]]])
+                    self.assertTrue(all(np.isfinite(v).all() for v in row["currents"].values()))
+                    self.assertFalse(any(row["currents"]["cold"]))
+
+                # Те же токи, но экзаменатор поменял ожидаемые провода местами.
+                # В обеих оценках за победу конкурируют все 12 приводов.
+                other = summarize([dict(r, wire=WIRES[1 - wiring[r["axis"]]]) for r in rows])
+                for stage in ("trained", "wake"):
+                    for group, score in report["scores"].items():
+                        self.assertGreater(score[stage], other[group][stage],
+                                           (stage, group, score, other[group]))

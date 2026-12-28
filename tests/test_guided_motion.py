@@ -5,10 +5,13 @@ from unittest.mock import patch
 
 import numpy as np
 
+from body.self_motion import Body
+from body.vestibular import Vestibular
 from memory.field import BeliefCore
-from scripts.guided_motion import FREE, GuidedRun, before_motion, free_motion, freeze, readout, schedule
-from world.room import RoomRun, couple_drive
-from world.room_link import DUAL_PORTS, DUAL_SENSES, DriveHistory, SUBSTEPS
+from scripts.guided_motion import (FREE, SNAPSHOTS, GuidedRun, before_motion, free_motion, freeze,
+                                   lagged, probe_currents, readout, schedule)
+from world.room import RoomBody, RoomRun, couple_drive
+from world.room_link import DT, DUAL_PORTS, DUAL_SENSES, DriveHistory, LOAD_SENSES, SUBSTEPS
 
 
 class GuidedMotionTests(TestCase):
@@ -27,6 +30,56 @@ class GuidedMotionTests(TestCase):
         self.assertEqual(readout(basis, signals)["exact"], 2)
         for wrong in (basis * 0, -basis, np.roll(basis, 1, axis=0)):
             self.assertEqual(readout(wrong, signals)["exact"], 0)
+
+    def test_lags_are_fixed_at_the_edge_and_never_bridge_gaps_or_reversals(self):
+        rows, readings = [], {}
+        for seq, sign, level in ((1, 0, 0.), (2, 1, 1.), (3, 1, .5), (4, -1, -.2), (6, -1, -5.)):
+            command = np.zeros(len(DUAL_PORTS))
+            command[1] = sign
+            rows.append(dict(frame=seq, phase="probe", port="turn" if sign else None, sign=sign, applied=command))
+            values = np.zeros((len(SNAPSHOTS), len(DUAL_PORTS)))
+            values[:, 1] = level
+            values[0, 5] = 2.*level   # A stronger response outside the base must still win.
+            readings[seq] = dict(all=values, body=values, optical=0.*values, ear=0.*values)
+        result = lagged(rows, readings)
+        self.assertEqual(result["max_sum_error"], 0.)
+        self.assertEqual(set(result["lags"]), {"0", "1"})
+        start = result["lags"]["0"]["from_start"]["body"]
+        self.assertEqual(start["before"]["groups"]["base"], dict(tested=2, exact=0, direction=2))
+        self.assertEqual(start["wake"]["exact"], 2)
+        next_frame = result["lags"]["1"]
+        self.assertEqual(next_frame["from_start"]["body"]["wake"]["exact"], 1)
+        self.assertEqual(next_frame["per_frame"]["body"]["wake"]["tested"], 1)
+        self.assertEqual(next_frame["per_frame"]["body"]["wake"]["exact"], 0)
+
+    def test_load_projection_matches_measured_grains_with_both_polarities(self):
+        bc = BeliefCore(512, k_bonds=16)
+        rt = SimpleNamespace(substrate=SimpleNamespace(belief_core=bc), body=Body(),
+                             vestibular=Vestibular(bc.seed, bc.n), _clock=0.)
+        body = RoomBody(rt, dual=True, effort=True)
+        rng = np.random.default_rng(5)
+        basis = bc.H.new_tensor(np.exp(1j*rng.uniform(0., 2*np.pi, (len(SNAPSHOTS)*len(DUAL_PORTS), bc.n))))
+        for _ in range(3):  # Every camera-to-grain alignment.
+            loads = np.zeros((SUBSTEPS, len(LOAD_SENSES)))
+            loads[:, -1] = [.2, -.3, .4, -.5, .6, -.7]
+            history = DriveHistory(np.zeros((SUBSTEPS, len(DUAL_PORTS))),
+                                   np.zeros((SUBSTEPS, len(DUAL_SENSES))), 0, loads)
+            body._sense(history.body, DT/SUBSTEPS, loads)
+            bc.retina(np.ones(13)/13., rt._clock, rt._clock + DT)
+            rt._clock += DT
+            bc.live_to(rt._clock)
+            front = bc.sensory_front().clone()
+            light = sum(bc.optical_modes(), bc.H.new_zeros(bc.n))
+            with patch.object(bc, "feel", side_effect=AssertionError("observer wrote a sensation")):
+                projected = probe_currents(bc, basis, light, history, rt._clock, body.strength)
+            self.assertTrue(front.equal(bc.sensory_front()))
+            self.assertIsNone(bc.MM)
+            self.assertGreater(np.linalg.norm(projected["loads"]), 0.)
+            np.testing.assert_allclose(projected["loads"], projected["body"], atol=1.e-6)
+            np.testing.assert_allclose(projected["body_without_loads"], 0., atol=1.e-6)
+            original = (basis @ front).real.cpu().numpy()/bc.n
+            np.testing.assert_allclose(projected["all"].ravel(), original, atol=1.e-6)
+            np.testing.assert_allclose(projected["all"], projected["optical"] + projected["body"], atol=1.e-6)
 
     def test_later_response_is_not_anticipation(self):
         rows = [dict(frame=i, phase="probe", port="drive" if i else None,

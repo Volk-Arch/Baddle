@@ -58,6 +58,60 @@ class OpticalInputTests(TestCase):
         rt.sleep(60.)
         self.assertIsNone(expose(rt.vision, a, right=a)["current"])
 
+    def test_a_camera_gap_breaks_the_motion_pair_but_not_the_new_image(self):
+        v = Vision()
+        def frame(x, elapsed):
+            own = dict(turn=(0., 0.), ahead=0., neck=None, step_s=elapsed)
+            return v.see(image((x, 0)), None, (0., 0.), (0., 0.), False, own,
+                         dict(fov_deg=90., toe=0., exposure_s=.1))
+        frame(-96, .1)
+        self.assertIsNotNone(frame(-92, .1)["current"])
+        gap = frame(-84, .2)
+        self.assertIsNone(gap["current"])
+        self.assertIsNone(gap["current_change"])
+        self.assertTrue(gap["contrast"].any())
+        next_frame = frame(-80, .1)
+        self.assertTrue(next_frame["current"].any())
+        self.assertIsNone(next_frame["current_change"])
+        stop = frame(-80, .1)
+        np.testing.assert_allclose(stop["current_change"], -next_frame["current"], atol=1.e-7)
+
+    def test_missing_motion_is_distinct_from_measured_stop_and_keeps_other_inputs(self):
+        bc = self.bc
+        motion = np.array([.2j, -.3, .1j])
+        colour = np.array([.1, -.2j])
+        skin, _ = bc._motor_port("joint")
+        zero = torch.zeros_like(skin)
+        for delayed in (False, True):
+            for delta in (None, -motion):
+                bc.wake_at(0.)
+                bc.retina(motion, 0., GRAIN_S)
+                bc.live_to(GRAIN_S)
+                old = bc.optical_modes()
+                if delayed:
+                    bc._turn([(skin, .5)], .5)
+                bc.expect_motion(zero, previous_light=old if delayed else None)
+                bc.retina(colour, GRAIN_S, 2*GRAIN_S, spatial=True)
+                bc.live_to(2*GRAIN_S)
+                expected = bc.sensory_front().clone()
+                if delta is not None:
+                    expected -= old[0]
+                sample = bc.settle_motion(None, GRAIN_S, optical_change=(delta, colour))
+                torch.testing.assert_close(sample.optical, expected)
+                if delayed:
+                    expected -= .5 * bc._lat.hop(skin)
+                torch.testing.assert_close(sample.observed, expected)
+
+    def test_interference_preserves_local_envelope_after_projection(self):
+        bc = self.bc
+        x = np.array([1., -.1, .35j, -.6j])
+        bc.retina(x, 0., GRAIN_S)
+        bc.live_to(GRAIN_S)
+        field = bc._lat.gather(bc._front[1])
+        signal = bc.sensory_front()
+        torch.testing.assert_close(signal / signal.norm(), field / field.norm())
+        self.assertAlmostEqual(float(signal.norm()) * bc.x_min, np.linalg.norm(x), places=5)
+
     def test_one_frame_stereo_motion_reaches_the_field_before_the_return(self):
         v = Vision()
         a, b = image((0, 0)), image((7, 0))

@@ -18,7 +18,7 @@ from house.device import torch_device
 from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, cancellation_gain, stein
 from memory import echo, parallel_bonds, timewaves
 from memory.competition import compete
-from memory.crystal import EAR, EYE, SKIN, K_BONDS, N_UNITS  # noqa: F401
+from memory.crystal import EAR, EYE, SKIN, K_BONDS, N_UNITS, ScatteringPort  # noqa: F401
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -65,11 +65,18 @@ def grain_weights(t0: float, t1: float, count: int):
         yield k, np.maximum(0., np.minimum(edges[1:], k + 1) - np.maximum(edges[:-1], k))
 
 
+class MotorCoupling(NamedTuple):
+    channels: tuple
+    winding: Tensor
+    reference_power: Tensor
+
+
 class MotionReturn(NamedTuple):
     """Оба выхода встречи в координатах связей, до проекции к органам."""
     observed: Tensor
     expected: Tensor
     cancelled: Tensor
+    optical: Tensor | None = None
 
     @property
     def residual(self):
@@ -609,6 +616,7 @@ class Core:
 
     def _return_path(self, start, end, limit, area):
         """От цели назад по ME. Вперёд проходят только встречные отклики."""
+        torch, _ = torch_device()
         self._axes()
         Zc = self._zc_buf
         pop = (self.live[:self._m] & (self.area[:self._m] == area)).nonzero().flatten()
@@ -616,6 +624,11 @@ class Core:
         reached = pop == end
         if not origin.any() or not reached.any():
             return []
+
+        def meeting(z, active, power):
+            forward = self._bond_read(self._ME_tot, z)
+            return self._passage(forward, Zc[active]) * power
+
         front = reached.float()
         fronts = []
         while not reached[origin].item():
@@ -626,16 +639,22 @@ class Core:
             fronts.append((active, power))
             source = power.to(self.Z.dtype) @ Zc[active]
             front = self._backward(source, pop).masked_fill(reached, 0)
+            # Встречный ток — произведение амплитуд в обоих направлениях.
+            # Обратное чтение уже нормирует источник. Прямую мощность
+            # усредняем по долям того же фронта. Одностороннее эхо ME†
+            # не расходует первый приход.
+            incoming = front.nonzero().flatten()
+            if incoming.numel():
+                share = power / power.sum()
+                replies = torch.stack([meeting(z, active, share).sum() for z in self.Z[pop[incoming]]])
+                front[incoming] = (front[incoming] * replies).sqrt()
             if not front.any():
                 return []
             reached |= front > 0  # каждый участок излучает только при первом приходе
 
         path = []
         for active, power in reversed(fronts):
-            forward = self._bond_read(self._ME_tot, self.Z[start])
-            both = self._passage(forward, Zc[active]) * power
-            if not both.any():
-                return []
+            both = meeting(self.Z[start], active, power)
             start = int(active[both.argmax()])
             path.append((start, both))
         return path
@@ -722,7 +741,7 @@ class Core:
         times = (np.arange(count-1, -1, -1) - count / 2) * tick
         return area / MOMENT_S * (timewaves.phase(omega, times) @ drive)
 
-    def motor_echo(self, channels, stroke, *, change=None):
+    def motor_source(self, channels, stroke, *, change=None):
         """Разность полюсов переносит ход. Сумма переносит изменение скорости.
         Обе моды одной пары пишутся и читаются на одних и тех же связях MM.
         Установившийся привод возбуждает только разностную моду.
@@ -731,7 +750,11 @@ class Core:
         m = pos.new_tensor(stroke) @ (pos - neg)
         if change is not None:
             m = m + pos.new_tensor(change) @ (pos + neg)
-        m = m / np.sqrt(2.)
+        return m / np.sqrt(2.)
+
+    def motor_echo(self, channels, stroke, *, change=None):
+        """Открытое измерение самой MM. Не сдвигает время и волны в пути."""
+        m = self.motor_source(channels, stroke, change=change)
         prediction = m * 0 if self.MM is None else self._bond_read_back(self._MM_tot, m)
         return m, prediction
 
@@ -739,25 +762,52 @@ class Core:
         """Оптическая часть последнего измерения в базисе связей."""
         return () if self._front is None else tuple(self._front[4][self._optical_range])
 
-    def expect_motion(self, prediction, *, previous_light=None):
-        """Начало экспозиции. У каждого датчика своё последнее измерение.
+    def _motion_front(self, previous_light):
+        """В паузе камеры тело продолжает измерения. Свет прошлого кадра
+        нужен только для сравнения снимков. В MA и ME он не повторяется."""
+        if previous_light is None:
+            return None if self._front is None else (self._front[2], self._front[4], self._optical_range)
+        modes = [] if self._front is None else list(self._front[4])
+        eye = slice(0, 0) if self._front is None else self._optical_range
+        modes[eye] = previous_light
+        return (sum(modes), modes, slice(eye.start, eye.start + len(previous_light))) if modes else None
 
-        В паузе камеры тело продолжает измерения. Только для сравнения
-        двух снимков берём свет прошлого кадра. В MA и ME он не повторяется.
-        """
-        before = None
-        if self._front is not None:
-            before = self._front[2], self._front[4]
-        if previous_light is not None:
-            modes = [] if before is None else list(before[1])
-            modes[self._optical_range] = previous_light
-            before = (sum(modes), modes) if modes else None
+    def motion_forecast(self, motor, start, end, *, previous_light=None):
+        """Прогноз от прежнего фронта без изменения памяти и времени."""
+        before = self._motion_front(previous_light)
+        history = self._outward
+        source = None
+        zero = self.H.new_zeros(self.n)
+        if motor is not None or history is not None:
+            port = ScatteringPort(self._lat, zero if before is None else before[0])
+            # The sampled opening is already weighted when it occupies
+            # only part of the last measured grain. Each completed grain
+            # transmits once, including those after the drive has stopped.
+            grains = grain_of(end) - grain_of(start)
+            total = zero
+            for _ in range(grains):
+                output, history = port.step(zero if motor is None else motor, history)
+                total = total + output
+            if grains:
+                source = total / grains
+        prediction = zero if source is None or self.MM is None else self._bond_read_back(self._MM_tot, source)
+        return prediction, source, history
+
+    def open_motion(self, motor, start, end, *, previous_light=None):
+        """Запись MM и смена истории ждут конца измерения."""
+        prediction, source, history = self.motion_forecast(motor, start, end, previous_light=previous_light)
+        self.expect_motion(prediction, previous_light=previous_light)
+        self._travelling = source, history
+
+    def expect_motion(self, prediction, *, previous_light=None):
+        before = self._motion_front(previous_light)
+        self._travelling = None
         self._efference = before, prediction
         # The next prediction does not end the last measured current.
         # Only a completed comparison can replace that physical sample.
         self._motion_unmet = None
 
-    def settle_motion(self, motor, dt):
+    def settle_motion(self, motor, dt, *, optical_change=None):
         """Встреча на границе экспозиции. Измерение и прогноз одного сдвига
         складываются в базисе hop. Тишина оставляет невыполненный прогноз.
         """
@@ -765,19 +815,37 @@ class Core:
             return None
         before, expected = self._efference
         self._efference = None
+        source = motor
+        if self._travelling is not None:
+            source, self._outward = self._travelling
+            self._travelling = None
         self._motion_current = self._motion_load = None
-        observed = self.sensory_front()
-        if before is not None:
-            observed = observed - before[0]
+        modes = list(self._front[4]) if self._front is not None else []
+        previous = list(before[1]) if before is not None else []
+        optical = None
+        if optical_change is not None:
+            # Only the eye knows which cells had both samples. Replace the
+            # two absolute images by their measured changes exactly once.
+            if self._front is not None:
+                del modes[self._optical_range]
+            if before is not None:
+                del previous[before[2]]
+            changes = list(self.optical_changes(*optical_change))
+            optical = sum(changes, self.H.new_zeros(self.n))
+            modes.extend(changes)
+        modes.extend(-u for u in previous)
+        if optical is None:
+            observed = self.sensory_front()
+            if before is not None:
+                observed = observed - before[0]
+        else:
+            torch, _ = torch_device()
+            observed = torch.stack(modes).sum(0) if modes else optical
         self._matched = None
         result = None
         if expected is not None:
-            modes = list(self._front[4]) if self._front is not None else []
-            if before is not None:
-                # Убывание волны встречает противоположную фазу старого контакта.
-                modes.extend(-u for u in before[1])
             self._matched = self._resonance(expected, modes, observed)
-            result = MotionReturn(observed, expected, self._matched)
+            result = MotionReturn(observed, expected, self._matched, optical)
             self._motion_unmet = result.unmet
         # Обратный ток по тем же рёбрам ДО их записи. Своя только что
         # выписанная связь не может служить свидетельством увиденного.
@@ -796,8 +864,8 @@ class Core:
                 # Без двух измерений нельзя отличить движение от уровня.
                 # Только совпадение с копией импульса нагружает его моду.
                 self._motion_load = self._read_hop(self._MM_tot, result.cancelled) * self.x_min
-        if motor is not None and result is not None:
-            self.motor_return(motor, result.error, dt)
+        if source is not None and result is not None:
+            self.motor_return(source, result.error, dt)
         return result
 
     def return_front(self):
@@ -807,6 +875,8 @@ class Core:
 
     def release_motion(self):
         self._efference = self._matched = self._motion_current = self._motion_unmet = self._motion_load = None
+        self._outward = self._inward = self._travelling = self._held_copy = None
+        self._motor_front = None
         self._strain = self._recoil = None
 
     def _passive_current(self, response, incident):
@@ -826,24 +896,73 @@ class Core:
 
     def motor_current(self, rest, *, elastic=True):
         """Поле и обратный ток MM встречаются на одном сопротивлении."""
-        field = self.H
+        return self._motor_incident(rest, elastic)[0]
+
+    def _motor_recall(self, wave):
+        """MM запомнила фазы hop. Возвращаем амплитуду рецепторной волны."""
+        incoming = self._lat.hop(wave) * (wave.norm() * self.x_min)
+        return self._read_hop(self._MM_tot, incoming) * self.x_min
+
+    @staticmethod
+    def _motor_shunt(wave, load, reference):
+        """Вдоль нагрузки остаётся доля P₀/(P₀+‖L‖²) тока любого знака."""
+        return wave - load * ((load.conj() @ wave).real / (reference + load.norm().square()))
+
+    def _motor_resonance(self, current, expected, reference):
+        """Возврат потерь обмотки через дошедшую моду MM(P−A).
+
+        В единицах привода q = expected / √(P₀ + ‖expected‖²).
+        Приём q† и отдача q взаимны. За оборот вдоль q сохраняется
+        доля ‖q‖² амплитуды прошлого фронта. Поперечные и встречные
+        волны потерь не возмещают. При нулевом суммарном притоке
+        обмотка получает ровно r = q Re⟨q,w⟩₊. При встречном токе
+        интерференция происходит до насыщения.
+        """
+        power = expected.norm().square()
+        mode = expected * (reference + power).rsqrt()
+        share = (mode.conj() @ self._motor_front).real.clamp(0., 1.)
+        # Возвращённая мощность уже в токе. Оставшаяся потеря
+        # P₀(1−‖r‖²) без вычитания близких единиц на сильном резонансе.
+        loss = reference * (reference + (1. - share.square()) * power) / (reference + power)
+        return current + mode * (reference**.5 * share), loss
+
+    def _motor_incident(self, rest, elastic):
+        # Оба пути слышат одну уходящую волну. Вклад i в соседей за зерно
+        # имеет мощность Σⱼ|ω Δt Yⱼᵢ Hᵢ|². Норма столбца равна норме строки
+        # (Y эрмитова). Фаза остаётся на источнике, где её запоминала MM.
+        # При разомкнутых рёбрах напряжение рецептора само не даёт тока.
+        field = self.H * (GRAIN_S * self._lat.local_rate(area=self.medium.area))
         current = field * self.x_min
+        history = self._inward
+        # На свободных полюсах единица — мощность поля. У подключённого
+        # тела это мощность переноса при единичном поле на исходной решётке.
+        binding = self._motor_coupling
+        reference = 1. if binding is None else binding.reference_power
         if self.MM is not None:
-            base = field
-            # Подтверждённое направление шунтирует фон. Дисперсия одной
-            # квадратуры H не даёт бесконечно слабой моде снять всю проекцию.
+            response = self._read_hop(self._MM_tot, self._lat.gather(field)) * self.x_min
+            expected = self.H.new_zeros(self.n) if rest is None else self._motor_recall(rest)
             if self._absorbed is not None:
-                ab = self._absorbed
-                noise = base.norm().square() / (2 * self.n)
-                overlap = (base.conj() @ ab).real.clamp_min(0.)
-                base = base - ab * (overlap / (ab.norm().square() + noise).clamp_min(1e-30))
-            wave = base if rest is None else base + rest
-            current = current + self._read_hop(self._MM_tot, self._lat.gather(wave)) * self.x_min
+                # Ортогональные ощущения могут вести на одну обмотку.
+                # Нагрузку от подтверждения видят оба тока MM на выходе
+                # связей. Новое измерение и механическая отдача независимы.
+                load = self._motor_recall(self._absorbed)
+                response = self._motor_shunt(response, load, reference)
+                expected = self._motor_shunt(expected, load, reference)
             if self._motion_current is not None:
-                current = current + self._motion_current
+                response = response + self._motion_current
             if elastic and self._recoil is not None:
-                current = current + self._recoil
-        return current / (1 + current.norm().square()).sqrt()
+                response = response + self._recoil
+            if binding is not None:
+                # Одинаковый порт и одинаковые задержки. Разделяем слагаемые
+                # до встречи, чтобы фон и отдача не подпитывали сами себя.
+                torch, _ = torch_device()
+                port = ScatteringPort(self._lat, self.sensory_front())
+                received, history = port.step(torch.stack((response, expected)), history, adjoint=True)
+                response, expected = received
+            current = current + response + expected
+            if self._motor_front is not None:
+                current, reference = self._motor_resonance(current, expected, reference)
+        return current / (reference + current.norm().square()).sqrt(), history
 
     def motor_response(self, initial, drive, dt):
         """Точный ход w' = a(d−w) − L⟨L,w⟩/T при постоянном токе и нагрузке.
@@ -868,7 +987,7 @@ class Core:
         self._motor_wave = self.motor_response(self._motor_wave, drive, dt)
 
     @contextmanager
-    def motor_interval(self, start, end):
+    def motor_interval(self, start, end, *, held=None):
         """Couple the physical winding while the house lives this interval.
 
         Split at completed field fronts. At either end a camera boundary
@@ -877,17 +996,29 @@ class Core:
         """
         if self._motor_at is not None or end < start:
             raise ValueError("Overlapping or reversed motor interval")
-        self._motor_at = start
+        self._motor_at, self._held_copy = start, held
         try:
             yield
             self._drive_until(end)
         finally:
-            self._motor_at = None
+            self._motor_at = self._held_copy = None
 
     def _drive_until(self, t):
         dt = t - self._motor_at
         if dt > 0:
-            self.motor_advance(self.motor_current(self.expectation()), dt)
+            drive, history = self._motor_incident(self.expectation(), True)
+            self.motor_advance(drive, dt)
+            if grain_of(t) > grain_of(self._motor_at):
+                # motor_advance заменяет тензор. Чтения и доли того же
+                # зерна не успевают замкнуть ещё один оборот.
+                self._motor_front = self._motor_wave
+                self._inward = history
+                # The old opening still acts until the next command arrives.
+                # Its leading edge was already transmitted.
+                if self._travelling is None and (self._outward is not None or self._held_copy is not None):
+                    port = ScatteringPort(self._lat, self.sensory_front())
+                    held = self._held_copy if self._held_copy is not None else self.H.new_zeros(self.n)
+                    _, self._outward = port.step(held, self._outward)
             self._motor_at = t
 
     def couple_motor(self, channels, hold, slope):
@@ -902,12 +1033,15 @@ class Core:
         # Re <J dq, u> / n. The winding already carries u / sqrt(n),
         # so its conjugate terminal is J / sqrt(n).
         derivative = (poles * hold + (pos + neg) * slope) / np.sqrt(2. * self.n)
-        self._motor_coupling = (tuple(channels), derivative)
+        # Масштаб свободной обмотки определяется при подключении. Ни текущая
+        # сцена, ни накопленная деформация не перенормируют полученный ток.
+        reference = (GRAIN_S * self._lat.local_rate()).square().mean()
+        self._motor_coupling = MotorCoupling(tuple(channels), derivative, reference)
 
     def motor_output(self, channels, wave):
         """Выход привода на полюсах каналов. Инерция и пределы момента живут в теле мира."""
         binding = self._motor_coupling
-        ports = binding[1] if binding is not None and binding[0] == tuple(channels) else self._poles(channels)
+        ports = binding.winding if binding is not None and binding.channels == tuple(channels) else self._poles(channels)
         return (ports.conj() @ wave).real.tanh()
 
     def motor_flow(self, channels, dt=None):
@@ -1999,14 +2133,14 @@ class Core:
             held[r] = z, weight
         sound = [(self.medium.wire(z.sgn(), EAR), a) for z, a, _, _ in self._incident]
         # A camera boundary inside a grain does not introduce another eye.
-        # Integrate receptor and bond currents independently: hop is nonlinear.
+        # Integrate receptor and bond currents independently.
         bands = []
         for entry in self._light:
             if entry.start != self._k:
                 continue
             z, a = entry.wave, entry.level
             if z not in self._light_hops:
-                self._light_hops[z] = self._lat.hop(z)
+                self._light_hops[z] = self._eye_mode(z)
             mode = self._light_hops[z]
             # Coexisting sources remain independent. Only join successive
             # pieces of one channel at their common edge.
@@ -2211,7 +2345,7 @@ class Core:
                 # Погашение относится только к фронту, который сейчас ушёл.
                 self._matched = self._motion_unmet = None
                 if self._motor_at is None:
-                    self._motion_current = self._motion_load = None
+                    self._motion_current = self._motion_load = self._motor_front = None
                 if self._pending is not None:
                     self._dissipate(pressure)
                 if k == k_seg:

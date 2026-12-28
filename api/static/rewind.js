@@ -241,15 +241,21 @@ const rewindPanel = (() => {
       if (point) point.region = sample.region;
     }
     const pct = v => Math.round(100 * v) + '%';
-    const b = sample.body, m = sample.motors || {};
+    const b = sample.body, m = sample.motors || {}, f = sample.force;
+    const reading = key => {
+      const signal = (m[key] || 0).toFixed(f ? 3 : 2);
+      return f ? signal + ' → ' + f[key].toFixed(3) : signal;
+    };
     const hasCommands = Object.keys(m).length > 0;
     const command = hasCommands
-      ? 'Тяга ' + (m.drive || 0).toFixed(2) + '  ·  поворот ' + (m.turn || 0).toFixed(2) +
-        '  ·  взгляд ' + (m.pan || 0).toFixed(2) + ' / ' + (m.tilt || 0).toFixed(2)
+      ? 'Тяга ' + reading('drive') + '  ·  поворот ' + reading('turn') +
+        '  ·  взгляд ' + reading('pan') + ' / ' + reading('tilt')
       : 'Исходное наблюдение';
     const route = sample.pose ? 'Пройдено ' + sample.route.toFixed(1) + ' м  ·  на машине ' +
       sample.distance.toFixed(1) + ' м  ·  столкновений ' + sample.hits + '\n' : '';
-    text.textContent = route + command + '\nХод ' + b.speed.toFixed(2) + ' м/с  ·  удар ' + pct(b.bump);
+    const supply = f ? 'Сигнал → усилие  ·  средняя мощность ' + (100 * sample.power).toFixed(2) +
+      '%  ·  мин. запас ' + pct(Math.min(...Object.values(sample.reserve))) + '\n' : '';
+    text.textContent = route + supply + command + '\nХод ' + b.speed.toFixed(2) + ' м/с  ·  удар ' + pct(b.bump);
     if (sample.exercise) {
       const {phase, port, sign} = sample.exercise;
       const stages = {baseline: 'Сам · до занятия', released: 'Сам · после занятия',
@@ -277,13 +283,14 @@ const rewindPanel = (() => {
     function hand(prefix, label) {
       const card = document.createElement('div'), title = document.createElement('b');
       const touch = b[prefix+'touch'], held = sample[prefix+'held'];
-      const signal = joint => (m[prefix+joint] || 0).toFixed(2);
+      const signal = joint => reading(prefix+joint);
       title.textContent = label + (Number.isInteger(held) && held >= 0 ? ' · держит предмет' : '');
       card.classList.toggle('contact', touch > 0);
       card.append(title, 'Сжатие ' + pct(b[prefix+'grip']) + '  ·  касание ' + pct(touch));
       if (hasCommands) {
-        card.append('\nВбок ' + signal('slide') + '  ·  вверх ' + signal('lift') +
-          '\nВперёд ' + signal('reach') + '  ·  сжать ' + signal('grip'));
+        const gap = f ? '\n' : '  ·  ';
+        card.append('\nВбок ' + signal('slide') + gap + 'Вверх ' + signal('lift') +
+          '\nВперёд ' + signal('reach') + gap + 'Сжать ' + signal('grip'));
       }
       hands.append(card);
     }

@@ -51,7 +51,7 @@ class ExpectationTrace:
         recoil = future - project(bc.motor_current(rest, elastic=False)) if bc._recoil is not None else command * 0.
         rms = float(rest.norm()) * bc.x_min
         # Instantaneous free loss per second, distinct from both confirmation
-        # and the body's integrated squared actuator effort.
+        # and the body's integrated actuator power.
         record = dict(rms=rms, holding_power=2.*rms**2 / TAU_S,
                       holding_loss=float(bc.holding_loss), confirmed_energy=float(bc.confirmed_energy),
                       return_energy=float(bc.return_energy),

@@ -408,15 +408,23 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     def direct(x):
         return receive * cone.step(x * send)
 
-    def arrival(frames):
-        read, write, w, _ = delays
-        signal = frames.flatten(-2).index_select(-1, read)
-        return direct(frames[..., 0, :]).index_add_(-1, write, signal * w)
+    # Обратная волна идёт по тем же рёбрам с теми же положительными
+    # задержками. Меняются только концы ребра, включая дробную часть.
+    read, write, w, _ = delays
+    reverse_read = write + (read // n) * n
+    reverse_write = read % n
 
-    def arrive(history):
+    def arrival(frames, adjoint):
+        src, dst = (reverse_read, reverse_write) if adjoint else (read, write)
+        signal = frames.flatten(-2).index_select(-1, src)
+        current = frames[..., 0, :]
+        back = send * cone.step(current * receive, adjoint=True) if adjoint else direct(current)
+        return back.index_add_(-1, dst, signal * w)
+
+    def arrive(history, adjoint=False):
         """У всех прямых связей задержка один такт. Длинные интервалы имеют свой ход."""
         frames = torch.stack(history, dim=-2)
-        return cached(arrival, frames) if frames.ndim == 2 else arrival(frames)
+        return cached(arrival, frames, adjoint)
 
     def front(wave, adjoint=False):
         """Один слой порядка A или A† на тех же локальных рёбрах и проекциях."""
@@ -462,16 +470,24 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     cf = [complex(jv(0, th))] + [2.0 * ((-1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
     cb = [c.conjugate() for c in cf]
 
-    def _spmv(x, weights=h_val_t):
+    def edge_weights(area):
+        if area is None:
+            return h_val_t
+        # Поперечная проекция единичного направления (1, A). Сам след
+        # остаётся обратимым. При смене направления Y переходит в conj(Y).
+        tilt = area / torch.hypot(area, area.new_ones(()))
+        return h_val_t / (1 - 1j * tilt)
+
+    def _spmv(x, weights):
         return (x[..., h_idx_t] * weights).sum(dim=-1)
 
-    def velocity(x):
+    def velocity(x, *, area=None):
         """Касательная к свободной волне в текущем поле, без шага во времени."""
-        return (-1j * omega) * _spmv(x)
+        return (-1j * omega) * _spmv(x, edge_weights(area))
 
-    def local_rate():
+    def local_rate(*, area=None):
         """Норма начальной скорости единичного импульса в каждом узле."""
-        return abs(omega) * torch.linalg.vector_norm(h_val_t, dim=-1)
+        return abs(omega) * torch.linalg.vector_norm(edge_weights(area), dim=-1)
 
     def propagate(x, backward: bool, weights=h_val_t):
         cs = cb if backward else cf
@@ -510,13 +526,10 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     def step(x, backward: bool = False, *, area=None, blocked=None):
         if area is None and blocked is None:
             return cached(propagate, x, backward)
-        weights = h_val_t
+        weights = edge_weights(area)
         if blocked is not None:
             # В контрольной пробе размыкаем оба конца пути, сохраняя общую решётку.
             weights = weights.masked_fill(blocked[:, None] | blocked[h_idx_t], 0)
-        if area is not None:
-            # A_ji = −A_ij. Сопряжённые фазы сохраняют эрмитовость и модуль рёбер.
-            weights = weights * (1 + 1j * area) * (1 + area.square()).rsqrt()
         return propagate(x, backward, weights)
 
     def order_response(wave, adjoint=False, *, rate=0.0):
@@ -558,6 +571,35 @@ def contact_sites(n, width=1, *, spread=False):
 
 
 EYE, EAR, SKIN = range(3)
+
+
+class ScatteringPort:
+    """Two local waves against a unit reference, at the last measured front.
+
+    The sum and difference are the transmission and reflection amplitudes.
+    Their squared moduli add to one at every site. There is no per-frame
+    decay factor. A reflected wave can leave only through the order edges.
+    """
+
+    def __init__(self, lat, front):
+        self.lat = lat
+        scale = (2 * (1 + front.abs().square())).rsqrt()
+        self.a = (1 + front) * scale
+        self.b = (1 - front) * scale
+
+    def scatter(self, wave, past, *, adjoint=False):
+        a = self.a.conj() if adjoint else self.a
+        return a * wave + self.b.conj() * past, self.b * wave - a.conj() * past
+
+    def step(self, wave, history, *, adjoint=False):
+        """One grain. Both directions need only earlier emissions."""
+        if history is None:
+            past = wave.new_zeros(wave.shape)
+            history = [past] * self.lat.delays[-1]
+        else:
+            past = self.lat.arrive(history, adjoint=adjoint)
+        received, sent = self.scatter(wave, past, adjoint=adjoint)
+        return received, [sent, *history[:-1]]
 
 
 class ContactBasis:
@@ -652,9 +694,17 @@ class Resonator:
         return common / self.basis.root
 
     def record(self, old, h):
+        """Ориентированное изменение на ребре, в единицах одного узла.
+
+        Порядок даёт знак. Средняя энергия двух концов за шаг ограничивает
+        модуль поворота сверху. Обратный переход снимает тот же след.
+        """
         j = self.lat.neighbors
         turn = (bond_current(old, h, j) - bond_current(h, old, j)).real
-        self.area.add_(turn.masked_fill(self.lat.weights == 0, 0), alpha=1 / self.unit**2)
+        power = (old.abs().square() + h.abs().square()) * .5
+        # |turn| ≤ load. Единица задаёт масштаб слабого сигнала на узле.
+        load = power[:, None] + power[j]
+        self.area.add_(self.lat.weights * (turn / (1 + load)))
 
     def step(self, drive=None, *, ports=slice(None), write=True):
         """Такт по прежней геометрии. Поворот поля меняет только следующий такт."""

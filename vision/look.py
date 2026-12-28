@@ -119,6 +119,7 @@ class Vision:
         """Через разрыв наблюдения нет пары ни для движения, ни для сведения."""
         self._sight = None
         self._current = None
+        self._aperture = None
         self._contrast = None
 
     def prepare_stereo(self, shape, fov_deg):
@@ -175,10 +176,16 @@ class Vision:
             prior, was = self._contrast
             delta = (light - prior) * (visible & was)[..., None]
         self._contrast = light, visible
-        current = None if saccade else retinal_current(self._sight, sight)
-        # MM predicts a change between successive receptor fronts. After a
-        # saccade there is no pair in a common retinal frame yet.
-        change = None if current is None or self._current is None else current - self._current
+        # A gap spans more time than one exposure. There is still a new
+        # contrast image, but no adjacent samples for a retinal current.
+        step = own["step_s"]
+        gap = exposure_s is not None and step > exposure_s and not np.isclose(step, exposure_s)
+        current = None if saccade or gap else retinal_current(self._sight, sight)
+        aperture = None if current is None else self._sight.seen & sight.seen
+        change = None
+        if current is not None and self._current is not None:
+            change = (current - self._current) * (aperture & self._aperture)
+        self._aperture = aperture
         self._current = current
         self._sight = sight
         # личность вещи — вид у взгляда в маске волны группировки, парво (вентральный путь) с плотного слоя поля: тот же закон

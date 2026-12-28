@@ -4,10 +4,13 @@
 3. Реакция на внезапную новизну (переключение взгляда с привычного стимула на новый).
 4. Межмодальный поиск взглядом по слову («Где шар? / Где куб?») после сна и перестановки мест.
 5. Зеркальное возбуждение собственной моторики при пассивном наблюдении чужого движения.
+6. Смена направления слежения на прямом и обратном проходах.
+7. Различение встречных движений цели при одинаковом повороте головы.
 """
 from __future__ import annotations
 
 from copy import copy
+import gc
 import os
 from unittest import TestCase
 from unittest.mock import patch
@@ -51,6 +54,11 @@ class BehavioralInfantTests(TestCase):
                             torch.are_deterministic_algorithms_enabled(),
                             warn_only=torch.is_deterministic_algorithms_warn_only_enabled())
         torch.use_deterministic_algorithms(True)
+
+    def tearDown(self):
+        # Каждый Runtime владеет графами глаза. Не держим циклы ссылок
+        # предыдущей пробы до конца серии на одной видеокарте.
+        gc.collect()
 
     def test_01_visual_tracking_of_moving_colored_circle(self):
         """Глаз плавно следит за движущимся цветным кругом по обеим осям (X и Y)."""
@@ -261,3 +269,54 @@ class BehavioralInfantTests(TestCase):
         self.assertLess(pulls["left"], 0.0, f"чужой жест влево не дал отрицательную тягу: {pulls}")
         self.assertGreater(commands["right"], 0.0, commands)
         self.assertLess(commands["left"], 0.0, commands)
+
+    def test_06_gaze_reverses_with_the_target_in_both_directions(self):
+        """На каждом плече зеркального прохода взгляд точнее лучшей неподвижной фиксации."""
+        h, w = SHAPE[:2]
+        sweep = np.linspace(-.34, .34, 16)
+        turn = len(sweep) - 1
+        for direction in (-1, 1):
+            with self.subTest(direction=direction):
+                rt = Runtime(auto_load=False)
+                target = direction * np.r_[sweep, sweep[-2::-1]]
+                gaze = []
+                # gaze.now исполняет тягу прошлого кадра. Последняя экспозиция
+                # считывает ответ на конец прохода без подбора задержки по данным.
+                for angle in np.r_[target, target[-1]]:
+                    cx = round(w / 2 * (1 + np.tan(angle)))
+                    frame = _circle_frame(cx, h // 2, (235, 40, 40))
+                    rt.see(frame, None, {"fov_deg": 90.}, DT)
+                    rt.live(DT)
+                    gaze.append(rt.gaze.eye[0])
+                eye = np.asarray(gaze[1:])
+                for leg in (slice(0, turn + 1), slice(turn, None)):
+                    x, g = target[leg], eye[leg]
+                    # Минимум квадратичной ошибки для постоянного взгляда даёт
+                    # среднее положение цели. Оцениваем весь проход и его конец.
+                    rms = np.sqrt(np.mean((g - x) ** 2))
+                    fixed = x.std()
+                    detail = (f"цель {np.degrees(x[0]):+.1f}° → {np.degrees(x[-1]):+.1f}°, "
+                              f"ошибка {np.degrees(rms):.2f}° против {np.degrees(fixed):.2f}° "
+                              f"при фиксации, взгляд {np.degrees(g).round(1)}°")
+                    self.assertLess(rms, fixed, detail)
+                    self.assertGreater(g[-1] * x[-1], 0., detail)
+                del rt
+                gc.collect()
+
+    def test_07_same_head_turn_opposite_target_motion_in_the_world(self):
+        """Обе цели смещаются влево в камере, хотя в мире они расходятся."""
+        from scripts.infant_probe import TARGETS, follow, pattern, render, score, sweep
+
+        path = sweep()
+        texture = pattern(42)
+        eyes = {}
+        for label, target in TARGETS.items():
+            frames = (render((target - 1.) * angle, texture) for angle in path)
+            eyes[label] = follow(frames, path, np.zeros_like(path))
+            gc.collect()
+        result = score(path, path, eyes)
+        # A just-arrived frame cannot alter the already measured eye pose.
+        self.assertAlmostEqual(result["first_eye_difference_deg"], 0.)
+        # Any common eye drift, including perfect compensation of neck yaw,
+        # cancels in the paired difference. No lag search or chosen frames.
+        self.assertLess(result["contrast_error_deg"], result["no_tracking_error_deg"], result)

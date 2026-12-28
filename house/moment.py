@@ -72,6 +72,7 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False
     result = {"paired": bool(m["paired"]), "pulls": pulls}
     if defer_gaze:
         # В комнате свет и тело получают общую экспозицию до следующей тяги глаза.
+        result["optical_change"] = m.get("current_change"), m.get("contrast_change")
         result["next_gaze"] = next_gaze
     else:
         next_gaze()

@@ -123,6 +123,33 @@ class CounterwaveTests(TestCase):
         self.assertGreater(float(focused[1]), float(focused[4]))
         torch.testing.assert_close(focused.sum(), free.sum())
 
+    def test_one_sided_echo_does_not_exhaust_the_first_arrival(self):
+        """Отклик 3 → 1 есть, но от 1 прямой ток идёт только в 2."""
+        bc = self.bc
+        keys = [f"слово:{i}" for i in range(8)]
+        for i, key in enumerate(keys):
+            bc._alloc(key, self.ph[i])
+        for a, b, w in [(0, 1, 1), (1, 2, 3), (2, 3, 1), (1, 3, 1)]:
+            bc._bond_write(bc._ME_tot, bc.Z[a], w * bc.Z[b])
+
+        # Одна и та же физическая запись различима при чтении с разных
+        # концов по-разному. Проверяем это на самих волнах без имитации ME.
+        bc._axes()
+        zc = bc._zc_buf
+        rows = bc.live[:len(keys)].nonzero().flatten()
+        self.assertGreater(float(bc._backward(zc[3], rows)[1]), 0.)
+        direct = bc._passage(bc._bond_read(bc._ME_tot, bc.Z[1]), zc[rows])
+        self.assertEqual(float(direct[3]), 0.)
+        self.assertGreater(float(direct[2]), 0.)
+
+        # Одностороннее эхо не считается переходом ни в начале цепочки,
+        # ни внутри неё. Настоящий путь по-прежнему требует все три такта.
+        for first in (0, 1):
+            with self.subTest(first=first):
+                self.assertFalse(bc.goal_plan(keys[first], keys[3], 2 - first)["reached"])
+                self.assertEqual(bc.goal_plan(keys[first], keys[3], 3 - first)["path"], keys[first:4])
+        self.assertFalse(bc.goal_plan(keys[3], keys[0])["reached"])
+
     def test_goal_cannot_supply_its_own_evidence(self):
         bc = self.bc
         a = bc._alloc("слово:a", self.ph[0])

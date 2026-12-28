@@ -117,6 +117,29 @@ class RoomClockTests(TestCase):
         with patch.object(type(self.rt.path), "rider", side_effect=AssertionError("road observer")):
             self.learner.respond(Observation(frame, frame, {}, obs.pcm), hist)
 
+    def test_camera_cut_does_not_train_a_stop_into_the_motor_return(self):
+        from scripts.vision_probe import image
+
+        def show(frame):
+            obs, history = self.packet(1)
+            self.learner.respond(Observation(frame, None, {}, obs.pcm), history)
+            return self.learner.motion_sample
+
+        a, b = image((-96, 0)), image((-90, 0))
+        with patch.object(self.rt.gaze, "next"):
+            show(a)
+            show(b)
+            # The image stops moving. The same cells measured both currents.
+            stop = show(b)
+            self.assertGreater(float(stop.optical.norm()), 0.)
+            show(a)
+            show(b)
+            self.rt.vision.interrupt()
+            # Identical final image, but there is no pair across a cut.
+            cut = show(b)
+            self.assertFalse(cut.optical.any())
+            self.assertTrue(self.bc.optical_modes())
+
     def test_one_late_image_and_a_full_interval_of_body_sound_and_inertia(self):
         obs, hist = self.packet(3)
         # Start clear so the first onset is observable inside the packet.
@@ -211,6 +234,33 @@ class RoomClockTests(TestCase):
         self.assertEqual(delay, 0.)
         self.assertFalse(sample.any())
         self.assertFalse(carry.any())
+
+    def test_old_opening_keeps_radiating_until_a_late_command(self):
+        # Same static sensors. At .3 s the held opening reverses. Cutting
+        # the physical record there must not add a second leading edge or
+        # silently drop the intervening grains of a non-zero drive.
+        def run(split):
+            learner, bc = self.fresh_body()
+            snapshots = []
+            original = bc.open_motion
+
+            def capture(*args, **kwargs):
+                snapshots.append(torch.stack(bc._outward) if bc._outward else torch.zeros_like(bc.H)[None])
+                original(*args, **kwargs)
+
+            with patch.object(learner.rt, "see", return_value={"paired": False}), \
+                    patch.object(bc, "open_motion", capture):
+                for windows, switch in [(1, False)] + ([(2, False), (1, True)] if split else [(3, True)]):
+                    obs, history = self.packet(windows)
+                    history.body[:, SENSES.index("tilt")] = -.2
+                    history.drive[:, PORTS.index("lift")] = .35
+                    if switch:
+                        history.drive[-SUBSTEPS:, PORTS.index("lift")] = -.2
+                    learner.respond(obs, history)
+            self.assertGreater(float(snapshots[-1].norm()), 0.)
+            return snapshots[-1], torch.stack(bc._outward)
+
+        torch.testing.assert_close(run(False), run(True))
 
     def test_missing_camera_ticks_cannot_turn_a_steady_view_into_motion(self):
         for at in (0, 6, 9, 11):

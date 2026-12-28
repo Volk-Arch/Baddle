@@ -42,11 +42,12 @@ class ExposureClock:
 
 
 def emission(bc, previous, opening):
-    """First controller output, before transmission. The hold and the initial
-    slope use the same exposure interval. No later tick can reach either.
+    """First controller output, before transmission. The opening is held
+    but its edge occupies one physics tick. Preserve that tick's power
+    integral when using a single signed amplitude over the exposure.
     """
     hold = bc.motor_stroke(np.asarray(opening)[None], DT)
-    return hold, np.subtract(opening, previous) * SUBSTEPS
+    return hold, np.subtract(opening, previous) * math.sqrt(SUBSTEPS)
 
 
 def couple_drive(bc, channels):
@@ -215,7 +216,7 @@ class RoomBody:
         if history is not None and len(rows) % SUBSTEPS:
             raise ValueError("Expected complete physical exposure windows")
         self.motion_sample = None
-        motor = None
+        motor = held = None
         previous, self.last_drive = self.last_drive, None
         if history is not None:
             delay, opening, self.last_drive = sampled_emission(history, rt._clock)
@@ -223,25 +224,29 @@ class RoomBody:
             bc.release_motion()
         else:
             previous_light = bc.optical_modes() if delay else None
+            onset, end = rt._clock + delay, rt._clock + dt
 
             def emit():
                 nonlocal motor
                 stroke, change = emission(bc, previous, opening)
-                source, expected = bc.motor_echo(self.channels, stroke, change=change)
                 if stroke.any() or change.any():
-                    motor = source
-                bc.expect_motion(expected, previous_light=previous_light)
+                    motor = bc.motor_source(self.channels, stroke, change=change)
+                bc.open_motion(motor, onset, end, previous_light=previous_light)
 
             # A tick inside a grain acts on that grain. Take the last
             # completed front before the step, never a later sensation.
             if delay:
+                if previous.any():
+                    hold, _ = emission(bc, previous, previous)
+                    held = bc.motor_source(self.channels, hold)
                 rt.at(grain_of(rt._clock + delay) * GRAIN_S, emit)
             else:
                 emit()
         if self.effort and history is not None:
-            # I² loss in equal normalized windings. Rate changes reach the
-            # heart at emission, including a held joint at zero shaft speed.
-            power = np.square(history.drive, dtype=np.float64).mean(axis=1)
+            # Supply power includes heat at stall. Direct drives historically
+            # reported current only, so keep their I² load for old recordings.
+            power = (history.power.astype(np.float64) if history.power is not None
+                     else np.square(history.drive, dtype=np.float64).mean(axis=1))
             self.load_s += tick * float(power.sum())
             rt.acts.tone = float(power[0])
             for i in np.flatnonzero(np.diff(power)) + 1:
@@ -249,7 +254,7 @@ class RoomBody:
         # The ear and skin cover the complete packet. Only its final 100 ms
         # have a camera exposure. No fictitious frames during the gap.
         loads = history.loads if history is not None else None
-        with bc.motor_interval(rt._clock, rt._clock + dt):
+        with bc.motor_interval(rt._clock, rt._clock + dt, held=held):
             for i in range(0, len(rows), SUBSTEPS):
                 window = slice(i, i + SUBSTEPS)
                 law = self._sense(rows[window], tick, loads[window] if loads is not None else None)
@@ -262,7 +267,7 @@ class RoomBody:
                     rt._fed_at = rt._clock
                 self._sense_eye()
                 rt.live(DT)
-        result = bc.settle_motion(motor, DT)
+        result = bc.settle_motion(motor, DT, optical_change=exposure.get("optical_change"))
         self.motion_sample = result
         if result is not None:
             self.updates += int(motor is not None)
@@ -280,6 +285,11 @@ def telemetry(frame, applied, learner=None):
     history = frame.history if hasattr(frame, "history") else None
     if history is not None and history.loads is not None:
         stats["loads"] = dict(zip(LOAD_SENSES, history.loads.mean(axis=0, dtype=np.float64).tolist(), strict=True))
+        if history.force is not None:
+            ports, _ = anatomy(True)
+            stats["force"] = dict(zip(ports, history.force.mean(axis=0, dtype=np.float64).tolist(), strict=True))
+            stats["power"] = float(history.power.mean(dtype=np.float64))
+            stats["reserve"] = dict(zip(ports, frame.state["servo"]["muscles"]["reserve"], strict=True))
     # External measuring instruments only. Never pass these fields to respond().
     stats.update({k: frame.state[k] for k in ("held", "left_held") if k in frame.state})
     person = frame.state.get("mentor")
@@ -312,7 +322,7 @@ def telemetry(frame, applied, learner=None):
 class RoomRun(_RunBase):
     """New runs have two arms. Resume keeps the saved anatomy and servo mode."""
     def __init__(self, rt, spawn="continue", *, fork=False, continuous=True, dual=None, velocity=None, effort=None,
-                 wall_hz=PHYSICS_HZ):
+                 muscles=None, wall_hz=PHYSICS_HZ):
         self._init_readout(rt)
         saved = rt.world_state if spawn == "continue" else None
         if dual is None:
@@ -326,8 +336,10 @@ class RoomRun(_RunBase):
                      else "realtime" if wall_hz == PHYSICS_HZ else "fixed")
         if effort is None and velocity is None and not saved:
             effort = True
+        if muscles is None and not saved:
+            muscles = bool(dual and effort)
         self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous, dual=dual,
-                         velocity=velocity, effort=effort, wall_hz=wall_hz,
+                         velocity=velocity, effort=effort, muscles=muscles, wall_hz=wall_hz,
                          resume=saved["physics"] if saved else None, network=self.kiosk is not None)
         self.terminal = Terminal(self.room.root, self.kiosk is not None, saved.get("desktop") if saved else None,
                                  feed=os.environ.get("BADDLE_WORLD_FEED")=="1")

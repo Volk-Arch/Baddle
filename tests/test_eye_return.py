@@ -11,13 +11,64 @@ from memory.perirhinal import Familiarity
 from scripts.mentor_life import FovealTrace
 from scripts.vision_probe import expose, image
 from vision.look import Vision
-from world.room import RoomBody
+from world.room import RoomBody, couple_drive, emission
 from world.room_link import DT
 
 
 class EyeReturn(TestCase):
     def setUp(self):
         self.bc = BeliefCore(512, k_bonds=16)
+
+    def test_light_alone_recalls_unlabelled_drive_and_sign_after_sleep(self):
+        # The rig controls two independent translations. Neither its
+        # coordinates nor the assignment of the two wires enter the eye.
+        def frames(axis, sign, seed):
+            shift = [0, 0]
+            shift[axis] = 6 * sign
+            fixed, moved = image((0, 0), seed=seed), image(tuple(shift), seed=seed)
+            v = Vision()
+            expose(v, fixed, right=fixed)
+            return expose(v, fixed, right=fixed), expose(v, moved, right=moved)
+
+        def flash(bc, view, t):
+            bc.retina(view["current"], t, t + DT)
+            bc.retina(view["contrast"], t, t + DT, spatial=True)
+            bc.live_to(t + DT)
+            return t + DT
+
+        trials = [(axis, sign) for axis in (0, 1) for sign in (1, -1)]
+        practice = [frames(*trial, seed=10) for trial in trials]
+        unseen = [frames(*trial, seed=11)[1] for trial in trials]
+        ports = ("a", "b")
+        for wiring in ((0, 1), (1, 0)):
+            bc = BeliefCore(512, k_bonds=16)
+            couple_drive(bc, ports)
+            rng = np.random.default_rng(42)
+            t = 0.
+            for _ in range(3):
+                for j in rng.permutation(len(trials)):
+                    axis, sign = trials[j]
+                    drive = .65 * sign * np.eye(2)[wiring[axis]]
+                    stroke, slope = emission(bc, np.zeros(2), drive)
+                    motor = bc.motor_source(ports, stroke, change=slope)
+                    bc.release_motion()
+                    before, after = practice[j]
+                    t = flash(bc, before, t)
+                    bc.open_motion(motor, t, t + DT)
+                    t = flash(bc, after, t)
+                    bc.settle_motion(motor, DT, optical_change=(after["current_change"], after["contrast_change"]))
+
+            bc.wake_at(t + 7200., slept=7200.)
+            basis = []
+            for drive in np.eye(2):
+                stroke, slope = emission(bc, np.zeros(2), drive)
+                basis.append(bc.motor_echo(ports, stroke, change=slope)[1])
+            readout = torch.stack(basis).conj()
+            for (axis, sign), view in zip(trials, unseen):
+                delta = sum(bc.optical_changes(view["current_change"], view["contrast_change"]))
+                response = (readout @ delta).real
+                self.assertEqual(int(response.abs().argmax()), wiring[axis])
+                self.assertGreater(sign * float(response[wiring[axis]]), 0.)
 
     def test_foveal_comparison_freezes_the_earlier_expectation_and_background(self):
         bc, cortex = self.bc, Familiarity()
