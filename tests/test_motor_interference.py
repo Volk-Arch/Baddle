@@ -120,7 +120,11 @@ class InterferenceTests(TestCase):
         filtered = a.return_front().clone()
         with patch.object(a, "_reflection", wraps=a._reflection) as reflect:
             a.live_to(a.lived_to + GRAIN_S)
-            torch.testing.assert_close(reflect.call_args.args[0], filtered)
+            # The final 10 ms of light also meet the next grain and can
+            # cause a second read of ME, after propagation of the old front.
+            sources = [call.args[0] for call in reflect.call_args_list]
+            torch.testing.assert_close(sources[0], filtered)
+            self.assertEqual(sum(torch.allclose(u, filtered) for u in sources), 1)
         self.assertIsNone(a._matched)
 
     def test_sleep_discards_in_flight_and_confirmed_waves(self):

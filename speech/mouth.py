@@ -95,12 +95,21 @@ def wav_bytes(sr, wave, level=.88):
     return buf.getvalue()
 
 
-def render(rt, mode, text="", *, target=None):
+def render(rt, mode, text="", *, target=None, spectrum=None):
     """Один акт рта. Отсчёты, определившие его длительность, уходят слушателю."""
     from base64 import b64encode
     ipa = ""
+    level = .85 if mode == "llm" else .88
     if mode == "phonemes":
         ipa, sr, wave = rt.speak_wave_phonemes(target=target)
+    elif mode == "wave" and spectrum is not None:
+        from hearing.cortex import SR, logspec_to_wav
+        sr, wave = SR, logspec_to_wav(spectrum, n_iter=20)
+        # Only limit peaks in the acoustic feedback path. Normalising every
+        # trace to a fixed loudness would make the ear amplify its own noise.
+        level = min(1., float(np.max(np.abs(wave), initial=0.)))
+        if level * 32767 < 1.:
+            return "", 0., ""
     elif mode == "wave":
         sr, wave = rt.hear_wave_thought(n_iter=20)
     elif text.strip() and available():
@@ -109,7 +118,7 @@ def render(rt, mode, text="", *, target=None):
         return "", 0., ""
     if not wave.size:
         return ipa, 0., ""
-    data = wav_bytes(sr, wave, .85 if mode == "llm" else .88)
+    data = wav_bytes(sr, wave, level)
     return ipa, wave.size / float(sr), b64encode(data).decode("ascii")
 
 

@@ -112,7 +112,6 @@ class Vision:
 
     def __init__(self):
         self.interrupt()
-        self._retina_io = None
         from vision.standing_field import InnerEye
         self._inner = InnerEye()         # стоячее поле
 
@@ -121,52 +120,20 @@ class Vision:
         self._sight = None
         self._current = None
         self._contrast = None
-        self._field_seen = None
-        self._travel = None
 
-    @property
-    def between_views(self):
-        return self._travel is not None
-
-    def prepare_stereo(self, shape, fov_deg, path):
-        """Записать оба графа на пустых буферах без взгляда, переноса и входа в память."""
-        from body.path import reader
-        from vision.eye import default_eye, parvo_eye, source_of
+    def prepare_stereo(self, shape, fov_deg):
+        """Записать граф глаза и поля на пустых буферах без взгляда, переноса и входа в память."""
+        from vision.eye import default_eye, parvo_eye
         from vision.optics import stereo_buffers
         fr = stereo_buffers(shape, fov_deg)
         if fr is None:
             return
         eye = default_eye()
         spec = eye.look_spec(fr, fine=parvo_eye())
-        args = path.cells_args(source_of(fr), True, 0., 0., 0., {}, np.zeros((eye.rings, eye.spokes)))
-        self._inner.prepare(fr.geo, spec, reader, args, None)
-        self._retina_graph(spec)
-
-    def _retina_graph(self, spec):
-        from house.device import capture, torch_device
-        torch, dev = torch_device()
-        io = self._retina_io
-        if io is None or io.key != spec.key:
-            io = self._retina_io = SimpleNamespace(
-                key=spec.key, hold=spec.hold, graph=None,
-                inp=torch.zeros(3, dtype=torch.float64, device=dev),
-                host=torch.zeros(3, dtype=torch.float64, pin_memory=True))
-            capture(io, lambda buf: spec.fn(buf.inp))
-        return io
-
-    def _read_light(self, spec, gaze, verge):
-        """Обе сетчатки между шагами стоячего поля. Тот же Eye.look_spec, без записи поля."""
-        from house.device import replay, torch_device
-        if spec.key is None:
-            torch, dev = torch_device()
-            return spec.fn(torch.as_tensor((*gaze, verge), dtype=torch.float64, device=dev))
-        io = self._retina_graph(spec)
-        io.host.numpy()[:] = (*gaze, verge)
-        io.inp.copy_(io.host, non_blocking=True)
-        return replay(io)
+        self._inner.prepare(fr.geo, spec, None, None, None)
 
     # ── что видит миг ──
-    def see(self, frame, frame_right, gaze, eye, saccade: bool, own, law, rider, *, retinal_only=False) -> dict:
+    def see(self, frame, frame_right, gaze, eye, saccade: bool, own, law, rider=None) -> dict:
         """Один взгляд в `gaze` (рад, система головы), ШАГОМ ПОЛЯ: глаз читает кадр, поле шагает прочитанным, путь едет
         седоком (`rider`: источник, есть ли пара, шаг → его читатель или (None, None)) — одной записью на устройстве. Сведение —
         диспаритет прошлого взгляда там, куда глаз пришёл (у зверя вергенция идёт с саккадой; остаток меряет фовея); новый
@@ -188,33 +155,21 @@ class Vision:
                 and self._sight.paired == (fr.right is not None))
         saccade = bool(saccade) or not same                       # новая камера — новый вид, как скачок
         verge = self._sight.verge_for(g) if same else 0.0
-        # Ток сравнивает соседние экспозиции. Перенос поля сравнивает два
-        # шага поля и учитывает ВСЕ промежуточные повороты головы и глаз.
-        if not same:
-            self._field_seen = self._travel = None
-        turn, span, jumped = own["turn"], own["step_s"], saccade
-        if self._travel is not None:
-            head0, eye0, elapsed, jump0 = self._travel
-            turn, eye = np.add(head0, turn), np.add(eye0, eye)
-            span += elapsed
-            jumped |= jump0
+        pitch = float(law.get("neck_pitch", 0.0))
+        forward = None
+        if lives(law):
+            # Горизонтальный ход тела в наклонённой камере: фокус расширения лежит на её горизонте.
+            ahead = float(own["ahead"])
+            forward = (float(np.arctan2(np.sin(ahead), np.cos(ahead) * np.cos(pitch))), -pitch)
+        reader, rargs = rider(src, fr.right is not None, own["step_s"]) if rider else (None, None)
+        fld = self._inner
         spec = default_eye().look_spec(fr, fine=parvo_eye())
-        if retinal_only:
-            self._travel = turn, eye, span, jumped
-            out = self._read_light(spec, g, verge)
-        else:
-            pitch = float(law.get("neck_pitch", 0.0))
-            forward = None
-            if lives(law):
-                ahead = float(own["ahead"])
-                forward = (float(np.arctan2(np.sin(ahead), np.cos(ahead) * np.cos(pitch))), -pitch)
-            reader, rargs = rider(src, fr.right is not None, span)
-            fld = self._inner
-            surprise, cells = fld.step(fr.geo, spec, g, verge, turn, eye, jumped,
-                                       forward, reader, rargs, self._field_seen, span, pitch=pitch)
-            out = fld.look_out
-        sight = default_eye().sight_of(SimpleNamespace(out=out, fr=fr, g=g, v=verge, source=src))
-        light, visible = head_contrast(out, g)
+        exposure_s = law.get("exposure_s")
+        surprise, cells = fld.step(fr.geo, spec, g, verge, own["turn"], eye, saccade,
+                                   forward, reader, rargs, self._sight.seen if same else None, own["step_s"],
+                                   pitch=pitch, exposure_s=exposure_s)
+        sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, source=src))
+        light, visible = head_contrast(fld.look_out, g)
         delta = None
         if same and self._contrast is not None:
             prior, was = self._contrast
@@ -226,25 +181,24 @@ class Vision:
         change = None if current is None or self._current is None else current - self._current
         self._current = current
         self._sight = sight
-        measured = dict(sight=sight, contrast=light, contrast_change=delta, current=current,
-                        current_change=change, paired=bool(sight.paired))
-        if retinal_only:
-            return measured
-        self._field_seen = sight.seen
-        self._travel = None
         # личность вещи — вид у взгляда в маске волны группировки, парво (вентральный путь) с плотного слоя поля: тот же закон
         #   и то же чтение, что у кандидатов шаблона
         mask = fld.grouping()
         head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())   # громкость мод ⊕ цвет
         # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
-        return {**measured, "step_s": span, "turn": turn,
+        return {"sight": sight,
+                "exposure_s": exposure_s,
+                "contrast": light, "contrast_change": delta,
+                "current_change": change,
+                "current": current,                # локальное биение до переноса и узнавания
                 "field": fld,                     # стоячее поле, как его оставил шаг: его чтения — взгляду, акту, пути
                 "surprise": surprise,             # неожиданность шага, доля энергии вида в мере магно (от `TORN` — разрыв)
-                "saccade": jumped,                # копия скачка глаза (и первый шаг источника)
+                "saccade": saccade,               # копия скачка глаза (и первый шаг источника)
                 "cells": cells,                   # клетки пути, записанные шагом (`Cone.read`)
                 "view": view_at(sight, [sight.gaze], mask, fld, VIEW_PARTS)[0],
                 "view_mask": mask,
                 # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда)
                 "at": (float(sight.gaze[0]), float(sight.gaze[1])),
                 "head": head,                     # карта головы: ожидание места — взгляду
-                "layout": layout(head)}
+                "layout": layout(head),           # раскладка — месту
+                "paired": bool(sight.paired)}

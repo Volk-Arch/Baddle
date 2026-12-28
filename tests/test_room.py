@@ -95,12 +95,13 @@ class RoomTests(TestCase):
             self.assertAlmostEqual(rt.body.yaw_sum, .2 * 1.6 * .2)
             tick[:, 0] = .75
             with patch.object(bc, "motor_return", wraps=bc.motor_return) as correction, \
+                    patch.object(bc, "motor_advance", wraps=bc.motor_advance) as advance, \
                     patch.object(bc, "motor_flow", wraps=bc.motor_flow) as flow:
                 learner.respond(obs, history)
-                # Two physical windows gave one image. The cortical state is
-                # only exposed to its new drive for the observed interval.
+                # Two windows of physical integration, one visual comparison.
                 self.assertEqual(correction.call_args.args[-1], .1)
-                self.assertEqual(flow.call_args.args[-1], .1)
+                self.assertAlmostEqual(sum(call.args[1] for call in advance.call_args_list), .2)
+                flow.assert_called_once_with(learner.channels)
             self.assertEqual(learner.updates, 1)
             self.assertGreater(learner.comparison["observed"], 0.)
             self.assertGreater(float(bc.MM.norm()), 0.)
@@ -191,7 +192,7 @@ class PhysicsTests(TestCase):
                     self.assertEqual(sample["wall_hz"], 60)
                 overloaded |= sample["overloaded"]
                 self.assertEqual(sample["ticks"], SUBSTEPS)
-                self.assertEqual(sample["recognitions"], (seq + 1) // 2)
+                self.assertEqual(sample["recognitions"], seq)
                 self.assertAlmostEqual(sample["body_s"], seq * DT)
                 self.assertAlmostEqual(sample["substrate_s"], seq * DT)
             self.assertEqual(first["motors"], dict.fromkeys(DUAL_PORTS, 0.))

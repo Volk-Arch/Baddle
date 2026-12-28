@@ -6,12 +6,13 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
+from house.laws import MOMENT_S
 from house.runtime import Runtime
 from house.substrate import Substrate
-from memory.field import BeliefCore
+from memory.field import BeliefCore, TAU_S
 from memory.hippocampus import Hippocampus
 from vision.colliculus import Gaze, IOR_TAU_S
-from vision.eye import cell_dirs, cell_of, parvo_eye
+from vision.eye import cell_dirs, cell_of, default_eye, parvo_eye
 from vision.look import Vision
 from vision.standing_field import InnerEye, _carried
 from world.room import RoomBody
@@ -94,39 +95,90 @@ class GazeTransportTests(TestCase):
         gaze._inhibition(field, SimpleNamespace(gaze=(0., 0.)), DT)
         self.assertAlmostEqual(gaze.ior[target], np.exp(-DT / IOR_TAU_S))
 
-    def test_retina_and_motor_run_between_field_updates_without_double_turn(self):
+    def test_missing_light_discharge_precedes_the_next_exposure(self):
+        eye = default_eye()
+        light = np.ones((eye.rings, eye.spokes))
+        sight = SimpleNamespace(gaze=(0., 0.), seen=light > 0., ecc=eye.ecc_of(), alpha=eye.alpha)
+        gap = 2 * DT
+        field = SimpleNamespace(unexplained=light * 0., source_at=lambda xy: xy)
+        gaze = Gaze()
+        gaze._inhibition(field, sight, gap + DT, exposure_s=DT)
+        self.assertAlmostEqual(gaze.ior[0, 0], -.5 * np.expm1(-2 * DT / IOR_TAU_S))
+
+        def charge(initial, times):
+            g = Gaze()
+            g.u = np.full_like(light, initial)
+            with patch.object(g, "_inhibition", return_value=light * 0.), \
+                    patch("vision.colliculus.saccade_field", return_value=(light, light * 0.)):
+                for elapsed, exposed in times:
+                    m = dict(sight=sight, field=field, exposure_s=exposed)
+                    own = dict(step_s=elapsed, neck=None, ahead=0.)
+                    g.next(m, None, None, None, None, None, None, own, elapsed)
+            return g.u
+
+        # Без надпороговых клеток нет взаимного торможения. Тот же свет
+        # за две половины даёт ровно тот же заряд при том же начальном поле.
+        start = -.25
+        rested = -1 + (start + 1) * np.exp(-gap / MOMENT_S)
+        full = charge(start, [(gap + DT, DT)])
+        halves = charge(rested, [(DT / 2, DT / 2)] * 2)
+        np.testing.assert_allclose(full, halves, atol=1e-12)
+
+    def test_standing_field_absorbs_one_image_but_motion_fades_throughout_gap(self):
+        frame = np.random.default_rng(14).integers(0, 256, (96, 128, 3), dtype=np.uint8)
+
+        def expose(interval):
+            v = Vision()
+            for step in (DT, interval):
+                m = v.see(frame, None, (0., 0.), (0., 0.), False,
+                          dict(turn=(0., 0.), step_s=step), dict(fov_deg=90., exposure_s=DT))
+                if m["saccade"]:
+                    m["field"].alive.fill_(1.)
+            self.assertEqual(m["exposure_s"], DT)
+            field = m["field"]
+            self.assertAlmostEqual(float(np.median(field.moving_trace())), np.exp(-interval / TAU_S), places=5)
+            return field.tex
+
+        normal = expose(DT)
+        self.assertGreater(float(normal.norm()), 0.)
+        torch.testing.assert_close(expose(3 * DT), normal)
+
+    def test_each_exposure_transports_fixation_once_and_reaches_the_motors(self):
         bc = BeliefCore(512, k_bonds=16)
         with patch.object(Substrate, "fresh", return_value=Substrate(Hippocampus(), bc)):
             rt = Runtime(auto_load=False)
         learner = RoomBody(rt)
         frame = np.full(SHAPE, 128, np.uint8)
 
-        def packet(pan, tilt, fast=False):
+        def packet(pan, tilt):
             skin = np.zeros((SUBSTEPS, len(SENSES)))
             skin[:, SENSES.index("pan")] = pan / 1.4
             skin[:, SENSES.index("tilt")] = tilt / 1.32
             history = DriveHistory(np.zeros((SUBSTEPS, len(PORTS))), skin, SUBSTEPS)
-            learner.respond(Observation(frame, frame, {}, np.zeros(2205, np.float32)), history, retinal_only=fast)
+            learner.respond(Observation(frame, frame, {}, np.zeros(2205, np.float32)), history)
 
         packet(0., -.59)
         initial = rt.gaze.held = rt.gaze.eye
+        previous = initial
+        field = rt.vision._inner
         with patch.object(bc, "motor_flow", wraps=bc.motor_flow) as motor, \
                 patch.object(bc, "retina", wraps=bc.retina) as retina, \
+                patch.object(type(field), "step", autospec=True, side_effect=type(field).step) as step, \
                 patch.object(rt.gaze, "next", wraps=rt.gaze.next) as attention:
-            packet(.06, -.55, fast=True)
-            np.testing.assert_allclose(rt.gaze.eye, stationary(initial, pose(0., -.59), pose(.06, -.55))[0], atol=1e-12)
-            self.assertTrue(retina.called)
-            self.assertFalse(attention.called)
-            self.assertEqual(motor.call_count, 1)
-            packet(.12, -.48)
-            self.assertEqual(motor.call_count, 2)
-            self.assertEqual(attention.call_count, 1)
-            self.assertAlmostEqual(attention.call_args.args[-1], 2 * DT)
-        expected = stationary(initial, pose(0., -.59), pose(.12, -.48))[0]
-        np.testing.assert_allclose(rt.gaze.held, expected, atol=1e-12)
-        np.testing.assert_allclose(rt.vision._inner.source_at([expected])[0], initial, atol=1e-12)
-        self.assertAlmostEqual(rt._frame_dt, DT)
-        self.assertAlmostEqual(rt._clock, 3 * DT)
+            for i, (pan, tilt) in enumerate(((.06, -.55), (.12, -.48)), start=1):
+                packet(pan, tilt)
+                expected = stationary(initial, pose(0., -.59), pose(pan, tilt))[0]
+                np.testing.assert_allclose(rt.gaze.eye, expected, atol=1e-12)
+                np.testing.assert_allclose(rt.gaze.held, expected, atol=1e-12)
+                np.testing.assert_allclose(field.source_at([expected])[0], previous, atol=1e-12)
+                previous = expected
+                self.assertEqual(step.call_count, i)
+                self.assertEqual(retina.call_count, 2 * i)  # движение и контраст
+                self.assertEqual(attention.call_count, i)
+                self.assertEqual(motor.call_count, i)
+                self.assertAlmostEqual(attention.call_args.args[-1], DT)
+                self.assertAlmostEqual(rt._frame_dt, DT)
+                self.assertAlmostEqual(rt._clock, (i + 1) * DT)
 
     def test_delayed_packet_keeps_fixation_and_separates_time_from_exposure(self):
         bc = BeliefCore(512, k_bonds=16)

@@ -191,8 +191,10 @@ class BehavioralInfantTests(TestCase):
                     rt.see(scene, None, law, DT, defer_gaze=True)
                     rt.live(DT)
                 bc.wake_at(rt._clock)
-                rt.hear(word, source="parent")
-                rt.hear_out()
+                heard = rt.hear(word, source="parent")
+                # Сравниваем первые взгляды в момент окончания слова родителя.
+                # Своя параллельная реплика может длиться дольше сигнала.
+                rt.hear_out(until=heard["end"])
                 self.assertIsNotNone(bc.expectation(), f"слово {word} не зарядило ожидание")
                 first_look = 0.0
                 for _ in range(4):

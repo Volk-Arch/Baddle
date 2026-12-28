@@ -32,35 +32,31 @@ def motor_moment(rt, law, dt: float) -> dict:
     return rt.acts.motor(law, dt, reading, hor, rt.gaze.eye, rt.gaze.held, rt.body.flow)
 
 
-def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False, retinal_only=False) -> dict:
+def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False, path=None) -> dict:
     """Миг глаза по кадру пары → след {paired, pulls}. `law` — закон источника этого кадра: часы, шея, тело в мире (кузов,
     оптика, отолиты), толчки и тяги; поза тела — на времени этого кадра (`Body.pose_at`)."""
+    with rt._core:
+        want = rt.place.next_layout()                                  # что ждёт место — до шага мира
     took = rt.body.take(law)                                           # одно чтение интегралов тела на шаг
     own = rt.head.feel(took, law, rt.body.flow)                        # своё движение головы — прежде, чем глаз двинется
-    rt.path.face(own)                                                  # пространство тела поворачивается с головой
-    continuing = rt.vision.between_views
-    gaze, eye, saccade = rt.gaze.now(own["turn"], own["flip"], dt, pitch=law.get("neck_pitch", 0.),
-                                     continuing=continuing)
-    if retinal_only:
-        m = rt.vision.see(frame, frame_right, gaze, eye, saccade, own, law, None, retinal_only=True)
-        with rt._core:
-            receptors(rt, m)
-        rt.gaze.retinal_overlap = rt.gaze.spatial_overlap = None
-        return {"paired": m["paired"], "pulls": {}}
-    with rt._core:
-        want = rt.place.next_layout()
-    arc = rt.acts.arc(rt.body.arc(MOMENT_S))                           # дуга, по которой тело идёт
-    odo = rt.body.pose_at(own["when"])                                 # поза тела на времени кадра
-    m = rt.vision.see(frame, frame_right, gaze, eye, saccade, own, law, rt.path.rider(rt.body.flow, arc, law, odo, gaze, own))
-    if continuing:
-        dt += m["step_s"] - own["step_s"]
-        own = dict(own, step_s=m["step_s"], turn=m["turn"])
-    rt.path.read(m, own, odo, law)                                     # что записал шаг: свидетели, горизонт, что стоит
+    gaze, eye, saccade = rt.gaze.now(own["turn"], own["flip"], dt, pitch=law.get("neck_pitch", 0.))
+    # Стенд автомобиля и чтение его записей могут подключить наблюдатель дороги.
+    rider = route = going = None
+    if path is not None:
+        path.face(own)
+        arc = rt.acts.arc(rt.body.arc(MOMENT_S))
+        odo = rt.body.pose_at(own["when"])
+        rider = path.rider(rt.body.flow, arc, law, odo, gaze, own)
+    m = rt.vision.see(frame, frame_right, gaze, eye, saccade, own, law, rider)
     rt.body.see_pace(m["field"].travel, own["step_s"], law)            # свой ход поля держит уровень хода тела
-    going = rt.acts.going(law, rt.body.flow)                           # темп своего акта; без отолитов тела нет — None
-    rt.path.lie(arc, going, odo, law)                                  # путь по дуге, по которой тело идёт, ждёт исхода
-    memory(rt, m, frame=frame, law=law)
-    pulls = rt.acts.moment(m, law, own["when"], float(dt), gaze)
+    if path is not None:
+        path.read(m, own, odo, law)
+        going = rt.acts.going(law, rt.body.flow)
+        path.lie(arc, going, odo, law)
+        if "steer" in law:
+            route = path.reading
+    memory(rt, m, frame=frame, law=law)                                # вид под глазом — вещам, раскладка — местам, V1 — образам
+    pulls = rt.acts.moment(m, law, own["when"], float(dt), gaze)       # что сделал акт → тяги звеньев, что назвал закон
 
     def next_gaze():
         with rt._core:
@@ -70,9 +66,6 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False
                 m.get("current_change"), m.get("contrast_change"))
             if template is not None and m.get("contrast") is not None:
                 m["spatial_power"] = bc.spatial_response(m["contrast"].shape)
-        # Only the separate steering controller has a road to follow.
-        # A body with independent actuators receives no preferred route.
-        route = rt.path.reading if "steer" in law else None
         rt.gaze.next(m, rt.place.mismatch(m["head"], want), template, route, going,
                      rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)
 
@@ -85,15 +78,6 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False
     return result
 
 
-def receptors(rt, m):
-    """Light and motion reach the field even between view recognitions."""
-    bc = rt.substrate.belief_core
-    if m.get("current") is not None:
-        bc.retina(m["current"], rt._clock, rt._clock + rt._frame_dt)
-    if m.get("contrast") is not None:
-        bc.retina(m["contrast"], rt._clock, rt._clock + rt._frame_dt, spatial=True)
-
-
 def memory(rt, m: dict, frame=None, law=None) -> None:
     """Память мига `m` под замком ядра: вид под глазом звучит вещам (`ThingFloor.moment`; держимые вещи едут
     с миром ходом стоячего поля, саккада мига начинает новый вход), потом раскладка — местам на своих часах
@@ -103,7 +87,10 @@ def memory(rt, m: dict, frame=None, law=None) -> None:
     rt.place.prepare(m["layout"])
     with rt._core:
         bc = rt.substrate.belief_core
-        receptors(rt, m)
+        if m.get("current") is not None:
+            bc.retina(m["current"], rt._clock, rt._clock + rt._frame_dt)
+        if m.get("contrast") is not None:
+            bc.retina(m["contrast"], rt._clock, rt._clock + rt._frame_dt, spatial=True)
         k_th = rt.thing.moment(m["view"], m["at"], m["saccade"], m["field"].shift_at)
         k_pl = rt.place.moment(m["layout"], rt.body.walked, m["surprise"])
         if frame is not None:

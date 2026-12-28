@@ -9,40 +9,29 @@ from itertools import chain
 
 import numpy as np
 
-from house.laws import MOMENT_S
 from memory.core import GRAIN_S, grain_of, grain_weights
 from world.rewind import Rewind
 from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
 from world.room_link import DT, PHYSICS_HZ, SHAPE, SUBSTEPS, SENSES, LOAD_SENSES, DriveHistory, Observation, Room, anatomy
 from world.sources import _RunBase
-from world import mentor_voice
 from world.vocal_feedback import VocalFeedback
 from vision.eye import EYE_ORBIT_DEG, EYE_REST_DEG
 
 
 class ExposureClock:
-    """The eye samples each exposure. Recognition follows the house clock.
-
-    With a full moment of unread light, allow the renderer to yield wall
-    time. Never change the duration of a physics step or skip a sample.
-    """
+    """Wall-clock backpressure only. Knows neither images nor crystal time."""
     def __init__(self):
-        self.period = round(MOMENT_S / DT)
-        # Measure throughput over one simulated second, including both
-        # kinds of work. A single expensive image must not set the pace.
+        # Measure throughput over one simulated second.
         self.costs = deque(maxlen=round(1 / DT))
         self.overloaded = False
-
-    def recognize(self, seq):
-        return (seq - 1) % self.period == 0
 
     def budget(self, cost, pending, hz):
         self.costs.append(cost)
         mean = sum(self.costs) / len(self.costs)
         if hz is not None:
             limit = SUBSTEPS / hz
-            if pending >= self.period:
+            if pending > 1:
                 self.overloaded = True
             elif mean <= limit:
                 self.overloaded = False
@@ -113,7 +102,6 @@ class RoomBody:
         self.prev = None
         self.steps = self.touches = self.updates = 0
         self.motion_sample = None
-        self.comparison = None
         self.channels = ["room." + p for p in self.ports]
         couple_drive(bc, self.channels)
         self.last_drive = None
@@ -121,6 +109,17 @@ class RoomBody:
         self.effort = effort
         self.load_s = 0.
         self.started = rt._clock
+
+    @property
+    def comparison(self):
+        """One device read for the observer, after the command has left."""
+        if self.motion_sample is None:
+            return None
+        import torch
+        names = ("observed", "expected", "error", "cancelled", "residual", "unmet")
+        values = torch.stack([getattr(self.motion_sample, k).norm() for k in names]).tolist()
+        scale = self.rt.substrate.belief_core.x_min
+        return {k: v * scale for k, v in zip(names, values, strict=True)}
 
     def watch(self, rgb, dt=DT):
         """Внешняя камера даёт только свет. Нет ни проприоцепции, ни копии команды."""
@@ -133,7 +132,6 @@ class RoomBody:
         self.elapsed += dt
         self.prev = None
         self.last_drive = None
-        self.comparison = None
         self.motion_sample = None
         if self.effort:
             self.rt.acts.tone = 0.
@@ -204,7 +202,7 @@ class RoomBody:
                 bc.feel(f"тело:room.{axis}.{sign}", self.orbit[axis, sign],
                         k * GRAIN_S, (k + 1) * GRAIN_S, level * float(weights[0]), elastic=True)
 
-    def respond(self, obs: Observation, history: DriveHistory | None = None, *, retinal_only=False):
+    def respond(self, obs: Observation, history: DriveHistory | None = None):
         rt = self.rt
         bc = rt.substrate.belief_core
         if history is not None and history.drive.shape[1] != len(self.ports):
@@ -216,14 +214,8 @@ class RoomBody:
         dt = len(rows) * tick
         if history is not None and len(rows) % SUBSTEPS:
             raise ValueError("Expected complete physical exposure windows")
-        self.comparison = None
         self.motion_sample = None
         motor = None
-        if dt > DT:
-            # Inertia continues under the last available excitation. Never
-            # extend a command computed from the new image into its past.
-            current, direct = bc.motor_sources(bc.expectation())
-            bc.motor_advance(current, dt - DT, direct=direct)
         previous, self.last_drive = self.last_drive, None
         if history is not None:
             delay, opening, self.last_drive = sampled_emission(history, rt._clock)
@@ -257,32 +249,28 @@ class RoomBody:
         # The ear and skin cover the complete packet. Only its final 100 ms
         # have a camera exposure. No fictitious frames during the gap.
         loads = history.loads if history is not None else None
-        for i in range(0, len(rows), SUBSTEPS):
-            window = slice(i, i + SUBSTEPS)
-            law = self._sense(rows[window], tick, loads[window] if loads is not None else None)
-            if i == 0:
-                rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False, exposure=dt)
-            if i + SUBSTEPS < len(rows):
-                # The eye position remains measurable between camera frames.
+        with bc.motor_interval(rt._clock, rt._clock + dt):
+            for i in range(0, len(rows), SUBSTEPS):
+                window = slice(i, i + SUBSTEPS)
+                law = self._sense(rows[window], tick, loads[window] if loads is not None else None)
+                if i == 0:
+                    rt.hear_stream(self.ear, obs.pcm, source="room", live_out=False, exposure=dt)
+                if i + SUBSTEPS >= len(rows):
+                    law["exposure_s"] = DT
+                    exposure = rt.see(obs.left, obs.right, law, dt, defer_gaze=True, road=False)
+                else:
+                    rt._fed_at = rt._clock
                 self._sense_eye()
-                rt._fed_at = rt._clock
                 rt.live(DT)
-        law["exposure_s"] = DT
-        opts = {"retinal_only": True} if retinal_only else {}
-        exposure = rt.see(obs.left, obs.right, law, dt, defer_gaze=True, **opts)
-        self._sense_eye()
-        rt.live(DT)
         result = bc.settle_motion(motor, DT)
         self.motion_sample = result
         if result is not None:
             self.updates += int(motor is not None)
-            self.comparison = {name: float(getattr(result, name).norm()) * bc.x_min
-                               for name in ("observed", "expected", "error", "cancelled", "residual", "unmet")}
         if "next_gaze" in exposure:
             exposure["next_gaze"]()
         self.steps += 1
         # The incoming image was not available during the previous setpoint.
-        return dict(zip(self.ports, bc.motor_flow(self.channels, DT), strict=True)), bool(exposure["paired"])
+        return dict(zip(self.ports, bc.motor_flow(self.channels), strict=True)), bool(exposure["paired"])
 
 
 def telemetry(frame, applied, learner=None):
@@ -344,11 +332,13 @@ class RoomRun(_RunBase):
         self.terminal = Terminal(self.room.root, self.kiosk is not None, saved.get("desktop") if saved else None,
                                  feed=os.environ.get("BADDLE_WORLD_FEED")=="1")
         self.rewind = Rewind()
-        site = saved["physics"].get("spawn") if saved else spawn
-        tail = saved.get("vocal_tail", "") if saved else ""
-        self.speaker = VocalFeedback(tail) if site in mentor_voice.SITES else None
+        self.speaker = VocalFeedback(saved.get("vocal_tail", "") if saved else "")
         self.learner = RoomBody(rt, dual=dual, effort=self.room.effort)
         self.stats = {}
+
+    def _actuate(self, frame, action, *, elapsed):
+        """External rigs may intervene at the cable, after the organism has responded."""
+        return self.room.actuate(action, elapsed=elapsed)
 
     def _loop(self):
         try:
@@ -363,15 +353,16 @@ class RoomRun(_RunBase):
                 bc.prepare(2 * RINGS * SPOKES, spatial=True)
                 parallel_bonds.prepare(bc.H.device)
                 if bc.H.is_cuda:
-                    self.rt.vision.prepare_stereo(SHAPE, 90., self.rt.path)
+                    self.rt.vision.prepare_stereo(SHAPE, 90.)
                 if self.stop_event.is_set():
                     return
-            if self.speaker:
-                self.rt.subscribe(self.speaker)
+            self.rt.subscribe(self.speaker)
             with self.room as room:
                 bc = self.rt.substrate.belief_core
                 hour = None
                 nights = 0
+                thought = self.rt.thought
+                ignitions, episodes = thought.ignitions, thought.episodes
                 with self.rt._core:
                     bc._EM = None
                     if self.saved:
@@ -386,14 +377,13 @@ class RoomRun(_RunBase):
                 voices = {}
                 clock = ExposureClock()
                 overhead = 0.
-                recognitions = 0
                 if self.continuous:
                     room.start_stream()
                 while not self.stop_event.is_set():
                     if self.continuous:
                         frame = room.exposure()
                     else:
-                        clips = self.speaker.begin() if self.speaker else ()
+                        clips = self.speaker.begin()
                         frame = room.drive(action or None)
                     started = time.monotonic()
                     if self.stop_event.is_set():
@@ -405,21 +395,19 @@ class RoomRun(_RunBase):
                     # samples cannot hear speech generated after their capture.
                     if self.continuous:
                         clips = voices.pop(frame.state["servo"]["command_id"], ())
-                    heard = self.speaker.mix(frame, clips) if self.speaker else frame.senses
+                    heard = self.speaker.mix(frame, clips)
                     applied = dict(zip(room.ports, frame.history.drive.mean(0, dtype=np.float64).tolist(), strict=True))
                     room.display = self.terminal.tick(key_contacts(frame.query))
                     with self.rt._core:
                         if bc is not self.rt.substrate.belief_core:
                             raise RuntimeError("Память сменилась во время сеанса. Перезапустите мир.")
-                        retinal_only = self.continuous and not clock.recognize(frame.seq)
-                        action, self.paired = self.learner.respond(heard, frame.history, retinal_only=retinal_only)
-                        recognitions += int(not retinal_only)
+                        action, self.paired = self.learner.respond(heard, frame.history)
                         if self.continuous:
                             processed = time.monotonic()
                             budget = clock.budget(processed - started + overhead, room.pending, room.wall_hz)
                             if not self.stop_event.is_set():
-                                clips = self.speaker.begin() if self.speaker else ()
-                                serial = room.actuate(action, elapsed=budget)
+                                clips = self.speaker.begin()
+                                serial = self._actuate(frame, action, elapsed=budget)
                                 if clips:
                                     voices.setdefault(serial, []).extend(clips)
                         # Schedule the house's existing consolidation once per simulated night.
@@ -430,19 +418,21 @@ class RoomRun(_RunBase):
                         hour = current
                         self.rt.world_state = dict(physics=frame.state, nights=nights, desktop=self.terminal.save(),
                                                    rng=bc._motor_rng.bit_generator.state)
-                        if self.speaker and self.speaker.tail.size:
+                        if self.speaker.tail.size:
                             self.rt.world_state["vocal_tail"] = self.speaker.snapshot()
                     if self.kiosk and frame.query and not frame.query.startswith("@"):
                         room.answer = self.kiosk.lookup(frame.query)
-                    self.stats = dict(telemetry(frame, applied, self.learner), nights=nights)
+                    self.stats = dict(telemetry(frame, applied, self.learner), nights=nights,
+                                      ignitions=thought.ignitions - ignitions, active=thought.active,
+                                      episodes=thought.episodes - episodes)
                     interval = ticks / PHYSICS_HZ
                     self.stats.update(ticks=ticks, interval_s=interval, intent=frame.state["servo"]["intent"],
                                       previous_ticks=frame.history.previous_ticks)
                     if self.continuous:
                         self.stats["wall_hz"] = frame.state["wall_hz"]
-                        self.stats.update(pending=room.pending, commands=room.sent, recognitions=recognitions,
+                        self.stats.update(pending=room.pending, commands=room.sent, recognitions=self.learner.steps,
                                           target_hz=room.wall_hz, overloaded=clock.overloaded,
-                                          recognized=not retinal_only, command_id=frame.state["servo"]["command_id"])
+                                          recognized=True, command_id=frame.state["servo"]["command_id"])
                     self.rewind.push(frame.seq, frame.views, self.stats, pcm=heard.pcm)
                     self._tick_done(frame.senses.left, interval)
                     if self.continuous:
@@ -450,8 +440,7 @@ class RoomRun(_RunBase):
         except Exception as exc:
             self._fail(exc, "Baddle World: ")
         finally:
-            if self.speaker:
-                self.rt.unsubscribe(self.speaker)
+            self.rt.unsubscribe(self.speaker)
             self.terminal.close()
             # A later source's reward must not reinforce this body's last move.
             with self.rt._core:

@@ -30,12 +30,8 @@ N_AUD = 1024
 def wav_to_logspec(wav: np.ndarray, frames: int = SPEC_FRAMES) -> np.ndarray:
     """Акустическая волна (SR=22050) → лог-магнитудная спектрограмма (257, SPEC_FRAMES)."""
     x = np.asarray(wav, dtype=np.float32).reshape(-1)
-    pk = float(np.max(np.abs(x))) if x.size else 1.0
-    if pk > 1e-6:
-        x = x / pk
-    on = np.flatnonzero(np.abs(x) > 0.025)
-    if on.size:
-        x = x[max(0, on[0] - 400): min(x.size, on[-1] + 800)]
+    # Keep measured amplitude and onset. A quiet segment remains quiet
+    # when recalled through the same physical ear and mouth.
     if x.size < N_FFT:
         x = np.pad(x, (0, N_FFT - x.size))
     _, _, Zxx = stft(x, fs=SR, nperseg=N_FFT, noverlap=N_FFT - HOP_LEN)

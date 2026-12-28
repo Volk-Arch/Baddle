@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -41,6 +42,12 @@ WORD, THING, CHUNK, BODY, PLACE, MOTOR, OTHER = range(7)
 def grain_of(t: float) -> int:
     """Час мира `t` → зерно, в котором он лежит."""
     return int(np.floor(float(t) / GRAIN_S + _GRAIN_EPS))
+
+
+def grain_edge(t: float) -> float:
+    """Continuous grain coordinate with the same boundary tolerance as grain_of."""
+    k = float(t) / GRAIN_S
+    return round(k) if abs(k - round(k)) < _GRAIN_EPS else k
 
 
 def grain_weights(t0: float, t1: float, count: int):
@@ -746,7 +753,9 @@ class Core:
             modes[self._optical_range] = previous_light
             before = (sum(modes), modes) if modes else None
         self._efference = before, prediction
-        self._motion_unmet = self._motion_current = self._motion_load = None
+        # The next prediction does not end the last measured current.
+        # Only a completed comparison can replace that physical sample.
+        self._motion_unmet = None
 
     def settle_motion(self, motor, dt):
         """Встреча на границе экспозиции. Измерение и прогноз одного сдвига
@@ -756,6 +765,7 @@ class Core:
             return None
         before, expected = self._efference
         self._efference = None
+        self._motion_current = self._motion_load = None
         observed = self.sensory_front()
         if before is not None:
             observed = observed - before[0]
@@ -779,12 +789,7 @@ class Core:
                 # остаётся нагрузка, независимая волна может возбудить привод.
                 load = 0. if motor is None else self._cancelled(flow, motor)
                 free = flow - load
-                # У изменения входа ещё не известна причина. В моторный
-                # порт входит доля мощности свободного отклика в паре.
-                power = free.norm().square()
-                incident = residual.norm().square()
-                share = cancellation_gain(power, power + incident)
-                self._motion_current = self._passive_current(free * share.sqrt(), incident)
+                self._motion_current = self._passive_current(free, residual.norm().square())
                 if motor is not None:
                     self._motion_load = load * self.x_min
             elif result is not None:
@@ -808,9 +813,9 @@ class Core:
         """Мощность поля на узел, у привода на принятую моду. Ограничение
         обоими источниками 1/P = 1/P_отклика + 1/P_входа."""
         power = response.norm().square()
-        available = incident / self.n
-        transfer = cancellation_gain(available, available + power)
-        return response * transfer.sqrt()
+        # Compare both powers in site units, then convert to a mode once.
+        transfer = cancellation_gain(incident, incident + power)
+        return response * (transfer / self.n).sqrt()
 
     def motor_return(self, m, error, dt):
         """Ошибка Δu − MM†m действует на те же рёбра. Подвижность ограничена
@@ -820,19 +825,9 @@ class Core:
         self._motor_deposit(timewaves.bond_current(error / (TAU_S / dt + load), m, nbr))
 
     def motor_current(self, rest, *, elastic=True):
-        """Ток до инерции привода. Можно измерить без разряда и без записи."""
-        return self.motor_sources(rest, elastic=elastic)[0]
-
-    def motor_sources(self, rest, *, elastic=True):
-        """Полный ток и его прямая составляющая при общем сопротивлении.
-
-        Единый закон проводимости: пока MM молчит (нет выученного ответа), живое поле H
-        свободно исследует мир в полную силу; как только MM даёт согласованный ответ
-        (от непогашенного ожидания `rest` или расхождения с миром), спонтанная флуктуация
-        H плавно уступает выученному току до меры одной связи `1/√k`.
-        """
+        """Поле и обратный ток MM встречаются на одном сопротивлении."""
         field = self.H
-        learned = None
+        current = field * self.x_min
         if self.MM is not None:
             base = field
             # Подтверждённое направление шунтирует фон. Дисперсия одной
@@ -842,26 +837,13 @@ class Core:
                 noise = base.norm().square() / (2 * self.n)
                 overlap = (base.conj() @ ab).real.clamp_min(0.)
                 base = base - ab * (overlap / (ab.norm().square() + noise).clamp_min(1e-30))
-            spont_mm = 1.0 / float(np.sqrt(self._lat.k))
-            wave = base * spont_mm if rest is None else base * spont_mm + rest
-            learned = self._read_hop(self._MM_tot, self._lat.gather(wave))
+            wave = base if rest is None else base + rest
+            current = current + self._read_hop(self._MM_tot, self._lat.gather(wave)) * self.x_min
             if self._motion_current is not None:
-                learned = learned + self._motion_current
+                current = current + self._motion_current
             if elastic and self._recoil is not None:
-                learned = learned + self._recoil
-        # Плавная прецессия спонтанного фона H по собственным часам среды (период 2π·TAU_S ≈ 9.4 с):
-        # в статичной сцене поза не залипает в тупике, а мягко и без спазмов обходит все направления;
-        # выученный ток MM не вращается и при появлении опыта плавно вытесняет спонтанный фон.
-        phase = complex(np.exp(1j * (self.lived_to / TAU_S)))
-        if learned is None:
-            direct = current = field * phase
-        else:
-            p_mm = learned.norm().square()
-            spont = (1.0 + (self._lat.k - 1.0) * p_mm / (p_mm + self.n)).rsqrt()
-            direct = field * (spont * phase)
-            current = direct + learned
-        impedance = (self.n + current.norm().square()).sqrt()
-        return current / impedance, direct / impedance
+                current = current + self._recoil
+        return current / (1 + current.norm().square()).sqrt()
 
     def motor_response(self, initial, drive, dt):
         """Точный ход w' = a(d−w) − L⟨L,w⟩/T при постоянном токе и нагрузке.
@@ -870,7 +852,8 @@ class Core:
         Вклад нагрузки в d‖w‖²/dt
         равен −2|⟨L,w⟩|²/T. Поперечные моды сохраняют свободный ход.
         """
-        a = 1 / MOMENT_S - 1j * self._lat.omega
+        # Passive winding. The driving field itself supplies all rotation.
+        a = 1 / MOMENT_S
         free = drive + (initial - drive) * np.exp(-a * dt)
         load = self._motion_load
         if load is None:
@@ -881,10 +864,31 @@ class Core:
         damped = equilibrium + (initial - equilibrium) * (-rate * dt).exp()
         return free + load * ((load.conj() @ (damped - free)) / power.clamp_min(1e-30))
 
-    def motor_advance(self, drive, dt, *, direct=None):
+    def motor_advance(self, drive, dt):
         self._motor_wave = self.motor_response(self._motor_wave, drive, dt)
-        if direct is not None and self._motor_coupling is not None:
-            self._direct_wave = self.motor_response(self._direct_wave, direct, dt)
+
+    @contextmanager
+    def motor_interval(self, start, end):
+        """Couple the physical winding while the house lives this interval.
+
+        Split at completed field fronts. At either end a camera boundary
+        may bisect a grain. The old field drives up to the change, never
+        the field that will only become available after that change.
+        """
+        if self._motor_at is not None or end < start:
+            raise ValueError("Overlapping or reversed motor interval")
+        self._motor_at = start
+        try:
+            yield
+            self._drive_until(end)
+        finally:
+            self._motor_at = None
+
+    def _drive_until(self, t):
+        dt = t - self._motor_at
+        if dt > 0:
+            self.motor_advance(self.motor_current(self.expectation()), dt)
+            self._motor_at = t
 
     def couple_motor(self, channels, hold, slope):
         """Сопряжение текущего открытия с копией на том же интервале.
@@ -893,32 +897,24 @@ class Core:
         Геометрия обмоток принадлежит подключённому телу, не снимку памяти.
         """
         pos, neg = self._pairs(channels)
-        edge = (pos + neg) * (slope / np.sqrt(2.))
-        derivative = (pos - neg) * (hold / np.sqrt(2.)) + edge
-        self._motor_coupling = (tuple(channels), derivative, edge)
-        self._opening = self._opening_before = 0.
-        self._direct_wave = self._motor_wave
+        poles = pos - neg
+        # J maps a change of opening to a copy on n sites. Work is
+        # Re <J dq, u> / n. The winding already carries u / sqrt(n),
+        # so its conjugate terminal is J / sqrt(n).
+        derivative = (poles * hold + (pos + neg) * slope) / np.sqrt(2. * self.n)
+        self._motor_coupling = (tuple(channels), derivative)
 
-    def motor_output(self, channels, wave, direct, *, previous=0.):
+    def motor_output(self, channels, wave):
         """Выход привода на полюсах каналов. Инерция и пределы момента живут в теле мира."""
-        del previous
-        poles = self._poles(channels)
         binding = self._motor_coupling
-        if binding is None or binding[0] != tuple(channels):
-            return (poles.conj() @ wave).real.tanh()
-        return (poles.conj() @ direct + binding[1].conj() @ (wave - direct)).real.tanh()
+        ports = binding[1] if binding is not None and binding[0] == tuple(channels) else self._poles(channels)
+        return (ports.conj() @ wave).real.tanh()
 
-    def motor_flow(self, channels, dt):
-        """На тех же полюсах слышны флуктуации H и согласованный ответ MM.
-        Несовпадение продолжающегося поля с входом остаётся источником тяги."""
-        current, direct = self.motor_sources(self.expectation())
-        self.motor_advance(current, dt, direct=direct)
-        if self._motor_coupling is None or self._motor_coupling[0] != tuple(channels):
-            return self.motor_output(channels, self._motor_wave, self._direct_wave).tolist()
-        self._opening_before = self._opening
-        self._opening = self.motor_output(channels, self._motor_wave, self._direct_wave,
-                                          previous=self._opening_before)
-        return self._opening.tolist()
+    def motor_flow(self, channels, dt=None):
+        """Read the output. Only isolated probes hold the field fixed for dt."""
+        if dt is not None:
+            self.motor_advance(self.motor_current(self.expectation()), dt)
+        return self.motor_output(channels, self._motor_wave).tolist()
 
     def _motor_deposit(self, current):
         if self.MM is None:
@@ -1554,15 +1550,14 @@ class Core:
 
     def orient(self, cues, drive=None, *, spatial_power=None) -> np.ndarray:
         """Перераспределение тока видимых клеток. Для пробы входы единичны."""
-        gain = self.tuned(THING, cues)
+        torch, _ = torch_device()
+        z = self._probe_waves(cues)
+        gain = self._tuned(THING, z)
         drive = np.ones(len(cues)) if drive is None else np.asarray(drive)
         rest = self.expectation()
         motion = self._motion_unmet if self._efference is None else self._efference[1]
         if not len(cues) or (rest is None and self._matched is None and motion is None):
             return drive * gain
-        torch, _ = torch_device()
-        ph = torch.as_tensor(cues, device=self.H.device, dtype=torch.float32)
-        z = torch.polar(torch.ones_like(ph), ph)
         # Пробные виды глаза имеют единичную амплитуду. Снимаем мощность
         # только в совпавшей моде, не перенормируя её на самое сильное пятно.
         if self._matched is not None:
@@ -1597,23 +1592,27 @@ class Core:
         return drive * gain
 
     def tuned(self, area: int, cues) -> np.ndarray:
+        return self._tuned(area, self._probe_waves(cues))
+
+    def _probe_waves(self, cues):
         torch, _dev = torch_device()
-        if self._forecast is not None and len(cues):
+        phases = torch.as_tensor(cues, device=self.H.device, dtype=torch.float32)
+        return torch.polar(torch.ones_like(phases), phases)
+
+    def _tuned(self, area, z):
+        torch, _dev = torch_device()
+        if self._forecast is not None and len(z):
             # Направления даёт сам глаз. Для проекции прогноза зрительные строки не нужны.
-            phases = torch.as_tensor(cues, device=self.H.device, dtype=torch.float32)
-            z = torch.polar(torch.ones_like(phases), phases)
             a = self._projection(self._forecast, z)
             return (1. - (a.max() - a).clamp_max(1.)).cpu().numpy()
         weights = self._inside(area)
         rows = weights.nonzero().flatten()
-        if rows.numel() == 0 or not len(cues):
-            return np.ones(len(cues))
+        if rows.numel() == 0 or not len(z):
+            return np.ones(len(z))
         # Тот же фон области и уровня, что и при возбуждении сборок.
         background = self._axes()[rows]
         T = weights[rows].to(self.Z.dtype) @ (self.Z[rows] - background)
-        phases = torch.as_tensor(cues, device=self.Z.device, dtype=torch.float32)
-        C = torch.polar(torch.ones_like(phases), phases)
-        g = (C.conj() @ T).real / (torch.linalg.vector_norm(C, dim=1) * torch.linalg.vector_norm(T)).clamp_min(1e-12)
+        g = (z.conj() @ T).real / (torch.linalg.vector_norm(z, dim=1) * torch.linalg.vector_norm(T)).clamp_min(1e-12)
         s = 1.0 - torch.prod(1.0 - weights[rows].clamp(0.0, 1.0))
         return (1.0 - s * (1.0 - g.clamp(0.0, 1.0))).cpu().numpy().astype(float)
 
@@ -1683,7 +1682,6 @@ class Core:
         keep = _KEEP
         room = self.n * (1.0 - keep * keep)
         J0 = self.x_min * (1.0 - keep) / GRAIN_S
-        rec = _RECOVER
         moments = GRAIN_S / MOMENT_S
         geo = self._geo
 
@@ -1697,7 +1695,9 @@ class Core:
         gate = free[:m] * (1.0 - x0) * (1.0 - self.dep[:m]) * homeo * awake / (1.0 + float(pressure))
         o = (self.Z[:m] @ self.H.conj()).real / self.n
         feed_all = self._wave_feed(out, m)
-        feed_ign = self._wave_feed(out * self.ign[:m], m) if ci.numel() == 0 else torch.zeros(m, device=dev)
+        # External inputs may coexist with a still emitting assembly.
+        autonomous = (free[:m] > 0.) & (aff[:m] == 0.)
+        feed_ign = self._wave_feed(out * self.ign[:m] * autonomous, m)
         if self.H_play is not None:
             feed_all = feed_all + echo.play(self, free, keep)
         J = (feed_all + J0 * (aff[:m] - o.clamp(min=0.0) / self.x_min).clamp(min=0.0)) * gate
@@ -1721,10 +1721,10 @@ class Core:
         if Zs.numel() > 0:
             H_new = self._clamp_wave(H_new, Zs, 1.0)
         self.H.copy_(H_new)
-        return self._after_grain(m, x0, ci, free, new_alpha, moments, rec, route)
+        return self._after_grain(m, x0, ci, free, new_alpha, moments, route, autonomous)
 
 
-    def _after_grain(self, m: int, x0, ci, free, new_alpha, moments: float, rec: float, route):
+    def _after_grain(self, m: int, x0, ci, free, new_alpha, moments: float, route, autonomous):
         """L2 присутствие, L6 ресурс, L7 следы, L8 запись в кристалл ME/MA/MK, L10 зажигание."""
         torch, dev = torch_device()
         geo = self._geo
@@ -1800,29 +1800,42 @@ class Core:
             t1 = t1 * (t1 >= self.x_min)
             tr[:m].copy_(torch.maximum(t1 + ev * (1.0 - t1), sounding))
 
-        # Зажигание целого возвращает волну из MC в живую речь.
-        lit = (x0 <= 0.0) & (x > 0.0) & (free[:m] > 0.0) & (self.ign[:m] < self.x_min)
+        # An ignition lasts exactly while its free assembly is emitting.
+        # Its strength is already in x. Do not impose a second refractory
+        # clock on top of membrane competition, depression and fatigue.
+        active = (x > 0.) & autonomous
+        lit = active & (x0 <= 0.)
+        sustained = active & (self.ign[:m] > 0.)
         if self._spectral:
             for row in (lit & (self.area[:m] == CHUNK)).nonzero().flatten().tolist():
                 echo.start(self, row)
-        self.ign[:m].copy_(torch.where(lit, torch.ones(m, device=dev), self.ign[:m] * rec))
-        return lit.to(torch.int8) * (1 + route)
+        self.ign[:m].copy_(lit | sustained)
+        return torch.where(lit, 1 + route, -sustained.to(torch.int8))
 
     # ── L9 сумма ──
     def _instar(self, on) -> None:
         torch, _dev = torch_device()
         ended = False
-        word_waves = [self.Z[r] for r, _k0, _k1, _z, dream, _s, _ in on
-                      if not dream and int(self.area[r]) == WORD]
-        for r, _k0, k1, zin, dream, _stream, _ in on:
-            ended |= self._k >= k1
+        word_waves = [self.Z[e.row] for e in on if not e.dream and self._key_at[e.row].startswith(_AREAS[WORD])]
+        for e in on:
+            r, zin = e.row, e.wave
+            ended |= self._k >= e.end and not any(
+                other.row == r and other.continued and other.end > self._k for other in on)
             if zin is None:
                 continue
             w = self.x[r] * (GRAIN_S / TAU_S)
-            if int(self.area[r]) == THING and not dream:
+            if self._key_at[r].startswith(_AREAS[THING]) and not e.dream:
                 # Постоянная мода экспозиции и вычитаемый из неё взгляд имеют одну меру времени.
-                w = GRAIN_S / TAU_S
-                link = self._view_link[r] if r in self._view_link else None
+                dt = e.fraction(self._k - 1) * GRAIN_S
+                w = dt / TAU_S
+                if not e.continued and e.start == self._k - 1:
+                    # A new fixation can start on the same row in the same
+                    # grain. Fold the previous tail before replacing its anchor.
+                    if r in self._views:
+                        self._fold_views([r])
+                    confirmed = [self.Z[self._r(k)] for k, _, same in self.now().names_for(zin) if same and k in self]
+                    self._view_link[r] = [zin, self._cue(sum(confirmed)) if confirmed else None, zin]
+                link = self._view_link.get(r)
                 if link is None:
                     link = [zin.clone(), None, zin.clone()]
                     self._view_link[r] = link
@@ -1839,17 +1852,14 @@ class Core:
                 # Многосегментная эволюция в одной длинной фиксации: как только прошлый кадр
                 # `link[0]` стал ортогонален началу сегмента `link[2]`, а новый `zin` непрерывен
                 # с `link[0]` — сворачиваем полную завершённую дугу в MK+ME и начинаем следующую.
-                cur_trace = self._views[r] if r in self._views else None
-                if cur_trace is not None and cur_trace[0] >= 6 * GRAIN_S:
+                if r in self._views:
                     at_end = float((link[2].conj() @ link[0]).real / self.n) <= float(self._floor(link[2]))
                     if at_end and float((link[0].conj() @ zin).real / self.n) > HALF_SATURATED:
-                        prev_z = link[0].clone()
+                        prev_z = link[0]
                         self._fold_views([r])
                         link[2] = prev_z
-                        self._views[r] = timewaves.observe(None, prev_z, self._lat.omega, GRAIN_S)
-                self._views[r] = timewaves.observe(self._views[r] if r in self._views else None,
-                                                   zin, self._lat.omega, GRAIN_S)
-                link[0] = zin.clone()
+                self._views[r] = timewaves.observe(self._views.get(r), zin, self._lat.omega, dt)
+                link[0] = zin
             self._changed.add(r)
             self.lex[r] += w * zin
             self.wt[r] += w
@@ -1975,15 +1985,45 @@ class Core:
 
     def _together(self, on, body, elastic=()):
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
-        held = {r: self.Z[r] if z is None else z for r, _, _, z, dream, _, _ in on
-                if not dream and not self._key_at[r].startswith(_AREAS[CHUNK])}
+        held = {}
+        for e in on:
+            r = e.row
+            if e.dream or self._key_at[r].startswith(_AREAS[CHUNK]):
+                continue
+            z = self.Z[r] if e.wave is None else e.wave
+            weight = e.fraction(self._k)
+            if r in held and e.window is not None:
+                # The two sides of the same fixation are one contact in MA.
+                prev, part = held[r]
+                z, weight = (prev * part + z * weight) / (part + weight), part + weight
+            held[r] = z, weight
         sound = [(self.medium.wire(z.sgn(), EAR), a) for z, a, _, _ in self._incident]
-        light = [(z, a) for z, k, _, a in self._light if k == self._k]
-        waves = sound + light + [(z, 1.0) for z in held.values()]
+        # A camera boundary inside a grain does not introduce another eye.
+        # Integrate receptor and bond currents independently: hop is nonlinear.
+        bands = []
+        for entry in self._light:
+            if entry.start != self._k:
+                continue
+            z, a = entry.wave, entry.level
+            if z not in self._light_hops:
+                self._light_hops[z] = self._lat.hop(z)
+            mode = self._light_hops[z]
+            # Coexisting sources remain independent. Only join successive
+            # pieces of one channel at their common edge.
+            for i, (last, prev, projected, part) in enumerate(bands):
+                if last.spatial != entry.spatial or abs(last.window[1] - entry.window[0]) > _GRAIN_EPS:
+                    continue
+                share = a / (part + a)
+                bands[i] = entry, prev.lerp(z, share), projected.lerp(mode, share), part + a
+                break
+            else:
+                bands.append((entry, z, mode, a))
+        light = [(z, a) for _, z, _, a in bands]
+        waves = sound + light + list(held.values())
         # Если вещь удерживает узнанную идентичность и внешнее слово сейчас не звучит,
         # её волна-идентичность участвует в том же общем законе со-удержания MA.
         if not any(self._key_at[r].startswith(_AREAS[WORD]) for r in held):
-            waves.extend((self._view_link[r][1], 1.0) for r in held
+            waves.extend((self._view_link[r][1], held[r][1]) for r in held
                          if self._key_at[r].startswith(_AREAS[THING]) and r in self._view_link and self._view_link[r][1] is not None)
         if self.H_goal is not None and any(self._same_phase((z @ self.H_goal.conj()).real / self.n)
                                            for z, _ in waves):
@@ -1993,12 +2033,7 @@ class Core:
         eye_start = len(sound)
         held_start = eye_start + len(light)
         sources = [self._lat.hop(z) for z, _ in sound]
-        # Each exposure has its own phase tensor, shared by its grains.
-        # Only the projection is constant. Amplitude and MA are read anew.
-        for z, _ in light:
-            if z not in self._light_hops:
-                self._light_hops[z] = self._lat.hop(z)
-            sources.append(self._light_hops[z])
+        sources.extend(mode for _, _, mode, _ in bands)
         sources.extend(self._lat.hop(z) for z, _ in waves[held_start:])
         felt = []
         self._strain = None
@@ -2011,6 +2046,12 @@ class Core:
                 if r in elastic:
                     extension = sources[-1] * felt[-1][1]
                     self._strain = extension if self._strain is None else self._strain + extension
+        # Упругая отдача меняется на том же фронте, что и растяжение.
+        # При U = ‖s‖²/2n и δs = MM†δm возвращающая сила идёт по −MM s.
+        self._recoil = None
+        if self._strain is not None and self.MM is not None:
+            force = -self._read_hop(self._MM_tot, self._strain)
+            self._recoil = self._passive_current(force, self._strain.norm().square())
         waves.extend(felt)
         if not waves:
             self._front = None
@@ -2091,8 +2132,10 @@ class Core:
         return forecast, receptors
 
     # ── жизнь зёрнами ──
-    def live_to(self, t: float, pressure: float = 0.0) -> list:
-        """Среда живёт до `t` зёрнами на чистой волне 10D кристалла Z[τ]¹⁰."""
+    def live_to(self, t: float, pressure: float = 0.0, *, with_activity=False) -> list:
+        """Зажигания по зёрнам. С with_activity возвращаем и поле этого зерна,
+        код −1 отмечает продолжающееся звучание.
+        """
         torch, dev = torch_device()
         k_to = grain_of(t)
         if k_to <= self._k:
@@ -2108,14 +2151,16 @@ class Core:
             on = [s for s in self._src if s[1] <= self._k < s[2]]
             if self._views:
                 # Только следующий фронт отличает смену взгляда от продолжения.
-                ongoing = {r for r, start, _, z, dream, _, _ in on if start < self._k and z is not None and not dream}
+                ongoing = {e.row for e in on if (e.continued or e.start < self._k)
+                           and e.wave is not None and not e.dream}
                 self._fold_views(self._views.keys() - ongoing)
             # Все входы меняют общие связи за одно зерно. Пакетируем только тишину.
             if on or self._incident or any(s[1] <= self._k < s[2] for s in self._aff):
                 k_next = self._k + 1
             free = self.live.float()
             inputs = set()
-            for r, start, _, phase, _, stream, _ in on:
+            for e in on:
+                r, start, phase, stream = e.row, e.start, e.wave, e.stream
                 # Адрес без входной фазы только разворачивает MC. Подмешивание
                 # фазы целого в H второй раз возбуждало начало той же фразы.
                 if phase is None and r in self._spectral:
@@ -2137,7 +2182,7 @@ class Core:
             local = {e.row for e in on if e.derived or
                      (not e.dream and self._key_at[e.row].startswith(_AREAS[THING]))}
             forced = Zs[[r not in local for r in ordered]] if local else Zs
-            starts = {s[0] for s in self._src if s[1] == self._k}
+            starts = {e.row for e in on if e.start == self._k and not e.continued}
             if ci.numel() > 0:
                 new = torch.as_tensor([r in starts for r in ordered],
                                       dtype=torch.float32, device=dev) * self._heft(ci)
@@ -2154,15 +2199,19 @@ class Core:
             if body:
                 skin_rows = torch.as_tensor(list(body), dtype=torch.long, device=dev)
                 aff[skin_rows] = torch.as_tensor(list(body.values()), dtype=aff.dtype, device=dev)
-            k_seg, lit = self._k, []
+            k_seg, lit, fronts = self._k, [], []
             for s_ev in self._src:
                 if s_ev[2] == k_seg:
                     holds[s_ev[0]] = True
             for k in range(k_seg, k_next):
+                if self._motor_at is not None:
+                    self._drive_until((k + 1) * GRAIN_S)
                 old = self.H
                 self.medium.field = self._propagate()
                 # Погашение относится только к фронту, который сейчас ушёл.
-                self._matched = self._motion_current = self._motion_unmet = self._motion_load = None
+                self._matched = self._motion_unmet = None
+                if self._motor_at is None:
+                    self._motion_current = self._motion_load = None
                 if self._pending is not None:
                     self._dissipate(pressure)
                 if k == k_seg:
@@ -2174,14 +2223,22 @@ class Core:
                 else:
                     lit.append(torch.zeros(0, dtype=torch.int8, device=dev))
                 self.medium.record(old, self.H)
+                if with_activity:
+                    # _propagate allocates the next field. Hold this one only
+                    # until the reader has seen the end of this packet.
+                    fronts.append(self.H)
             self._k = k_next
             if m > 0:
                 if self._forecast is not None and ci.numel():
                     self._forecast = self._clamp_wave(self._forecast, Zs, 0.0)
                 self._instar(on)
                 codes = torch.stack(lit).cpu().numpy()
-                out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
-                        for i, row in enumerate(codes)]
+                for i, row in enumerate(codes):
+                    indices = np.flatnonzero(row if with_activity else row > 0)
+                    event = (k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in indices]
+                    out.append((*event, fronts[i]) if with_activity else event)
+            elif with_activity:
+                out.extend(((k + 1) * GRAIN_S, [], field) for k, field in enumerate(fronts, k_seg))
             echo.observe(self, on, receptors, skin_rows, free)
             self._incident.clear()
             h = holds.cpu().numpy()
@@ -2189,20 +2246,12 @@ class Core:
             self._aff = [s for s in self._aff if s[2] > self._k]
             self._light = [s for s in self._light if s[2] > self._k]
             if self._light_hops:
-                self._light_hops = {z: self._light_hops[z] for z, k, _, _ in self._light
-                                    if k == self._k and z in self._light_hops}
+                self._light_hops = {e.wave: self._light_hops[e.wave] for e in self._light
+                                    if e.start == self._k and e.wave in self._light_hops}
             if self._k % AGE_GRAINS == 0:
                 self._sweep()
                 self._age(AGE_GRAINS * GRAIN_S)
             self._flow()
-        # Читаем до записи MM в settle_motion. При U = ‖s‖²/2n и
-        # δs = MM†δm возвращающая сила идёт по −MM s. Нулевая связь
-        # не задаёт приводу направления даже при сильном растяжении.
-        self._recoil = None
-        if self._strain is not None and self.MM is not None:
-            # Растяжение измерено непосредственно на упругом рецепторе.
-            force = -self._read_hop(self._MM_tot, self._strain)
-            self._recoil = self._passive_current(force, self._strain.norm().square())
         return out
 
     # ── L11 лестница сосудов прямо на связях 10D кристалла (0 матриц M×M!) ──

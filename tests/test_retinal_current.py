@@ -58,30 +58,25 @@ class OpticalInputTests(TestCase):
         rt.sleep(60.)
         self.assertIsNone(expose(rt.vision, a, right=a)["current"])
 
-    def test_between_recognitions_both_eyes_still_supply_the_same_light_and_motion(self):
-        reference, streamed = Vision(), Vision()
-        own = dict(turn=(0., 0.), step_s=.1)
-        for i, x in enumerate((-96, -89, -96)):
-            left, right = image((x, 0)), image((x - 3, 0))
-            expected = expose(reference, left, right=right)
-            actual = streamed.see(left, right, (0., 0.), (0., 0.), False, own,
-                                  dict(fov_deg=90., toe=0.), lambda *_: (None, None), retinal_only=i == 1)
-            self.assertTrue(actual["paired"])
-            for k in ("current", "contrast", "current_change", "contrast_change"):
-                if expected[k] is None:
-                    self.assertIsNone(actual[k])
-                else:
-                    np.testing.assert_allclose(actual[k], expected[k], atol=1e-7)
-            if i == 1:
-                self.assertNotIn("view", actual)
-                self.assertGreater(np.linalg.norm(actual["current"]), 0.)
-        # The first and last images were identical. Without the middle one
-        # the receptors would see neither the departure nor the return.
-        self.assertGreater(np.linalg.norm(actual["current"]), 0.)
-        self.assertAlmostEqual(actual["step_s"], .2)
-        streamed.interrupt()
-        self.assertFalse(streamed.between_views)
-        self.assertIsNone(expose(streamed, left, right=right)["current"])
+    def test_one_frame_stereo_motion_reaches_the_field_before_the_return(self):
+        v = Vision()
+        a, b = image((0, 0)), image((7, 0))
+        first = expose(v, a, right=a)
+        self.assertIsNone(first["current"])
+        self.assertFalse(first["field"].tex.any())  # no earlier exposure for motion
+        out = expose(v, b, right=b)
+        self.assertTrue(out["paired"])
+        self.assertTrue(out["field"].tex.any())
+        self.assertTrue(out["view"].any())
+        self.assertGreater(np.linalg.norm(out["contrast_change"]), 0.)
+        self.assertGreater(np.linalg.norm(out["current"]), 0.)
+        # Identical endpoints would carry no motion if the middle frame were lost.
+        back = expose(v, a, right=a)
+        self.assertAlmostEqual(cosine(out["current"], back["current"]), -1., places=5)
+        self.assertAlmostEqual(cosine(out["contrast_change"], back["contrast_change"]), -1., places=5)
+        np.testing.assert_allclose(back["current_change"], back["current"] - out["current"])
+        v.interrupt()
+        self.assertIsNone(expose(v, b, right=b)["current"])
 
     def test_eye_reset_between_exposures_is_a_boundary(self):
         rt = self.runtime()

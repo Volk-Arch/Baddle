@@ -13,8 +13,8 @@ import numpy as np
 from house.device import torch_device
 from house.laws import TWO_PI
 from memory import echo, timewaves
-from memory.core import (_AREAS, BODY, CHUNK, GRAIN_S, HALF_SATURATED, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
-                         TAU_S, THING, WORD, Core, grain_of, grain_weights)
+from memory.core import (_AREAS, _GRAIN_EPS, BODY, CHUNK, GRAIN_S, HALF_SATURATED, K_BONDS, LADDER, N_UNITS, OTHER, PLACE,  # noqa: F401
+                         TAU_S, THING, WORD, Core, grain_edge, grain_of, grain_weights)
 from memory.crystal import EYE, SKIN, Resonator, clock, lattice as _crystal_lattice
 
 #: состояние строки — вещественные · комплексные волны (n)
@@ -32,6 +32,23 @@ class Exposure(NamedTuple):
     dream: bool
     stream: str | None
     derived: bool = False  # cortical readout of an already measured exposure
+    window: tuple[float, float] | None = None  # exact visual edges in grain units
+    continued: bool = False
+
+    def fraction(self, k):
+        if self.window is None:
+            return 1.
+        start, end = self.window
+        return max(0., min(end, k + 1) - max(start, k))
+
+
+class Light(NamedTuple):
+    wave: object
+    start: int
+    end: int
+    level: float
+    spatial: bool
+    window: tuple[float, float]
 
 
 class BeliefCore(Core):
@@ -91,9 +108,8 @@ class BeliefCore(Core):
         self.MC = self.MR = self.MM = self._MM_tot = self._EM = None
         self._motor_rng = np.random.default_rng(self._seed + 77)
         self._motor_coupling = None
-        self._opening = self._opening_before = 0.
-        self._direct_wave = 0.
-        self._motor_wave = 0.
+        self._motor_at = None
+        self._motor_wave = torch.zeros_like(self.H)
         self._ME_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._MA_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._MK_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
@@ -128,18 +144,19 @@ class BeliefCore(Core):
     def input(self, area: int, wave, t0: float, t1: float, onset: bool = True, key: "str | None" = None,
               label: "str | None" = None, replay: bool = False,
               stream: str | None = None, *, derived=False) -> str:
+        visual = area == THING and not replay and wave is not None
+        if visual and not (np.isfinite(t0) and np.isfinite(t1) and t0 < t1):
+            raise ValueError("Expected a positive visual exposure")
         now = self._driving(area)
         zin = None if wave is None else self._z(wave)
         # Внезапный разрыв вида при удержании без саккады (перекрытие чужим объектом):
         # сворачиваем прошлый след чистым и начинаем новый вход, не смешивая две истории.
-        if area == THING and not onset and not replay and now is not None and zin is not None:
+        if visual and not onset and now is not None:
             r_now = self._r(now)
-            link = self._view_link[r_now] if r_now in self._view_link else None
-            ref = link[0] if (link is not None and link[0] is not None) else self.Z[r_now]
+            edge = grain_edge(t0)
+            ref = next((e.wave for e in reversed(self._src) if e.row == r_now
+                        and e.window is not None and e.window[1] <= edge + _GRAIN_EPS), self.Z[r_now])
             if float((ref.conj() @ zin).real / self.n) <= HALF_SATURATED:
-                self._fold_views([r_now])
-                self._view_link.pop(r_now, None)
-                self._src = [e for e in self._src if e[0] != r_now]
                 onset = True
         if not onset and now is not None:
             k = now
@@ -157,15 +174,20 @@ class BeliefCore(Core):
             if label and self._use_labels:
                 self._labels.setdefault(k, str(label))
             self._last[area] = k
-            if area == THING and not replay and zin is not None:
-                confirmed = [wk for wk, _p, same in self.now().names_for(zin) if same and wk in self]
-                if confirmed:
-                    id_wave = self._cue(sum(self.Z[self._r(wk)] for wk in confirmed))
-                else:
-                    id_wave = None
-                self._view_link[self._r(k)] = [zin.clone(), id_wave, zin.clone()]
         # Поток разделяет последовательности слов. Одинаковый вид имеет одну экспозицию.
-        self._sound(k, wave, t0, t1, replay, stream if area == WORD else None, onset, derived)
+        if visual:
+            # Adjacent pictures can share a grain. Keep both phases in
+            # temporal order, with one onset for the whole fixation.
+            r = self._r(k)
+            start, end = max(self._k, grain_of(t0)), -grain_of(-t1)
+            if end > start:
+                window = grain_edge(t0), grain_edge(t1)
+                self._src = [e for e in self._src if e.row != r or (e.end > self._k and e.window != window)]
+                self._src.append(Exposure(r, start, end, zin, False, None, derived, window, not onset and now == k))
+                if not float(self.span[r]) > 0.:
+                    self.span[r] = t1 - t0
+        else:
+            self._sound(k, wave, t0, t1, replay, stream if area == WORD else None, onset, derived)
         return k
 
     def incident(self, wave, strength: float, stream=None, *, fresh=None) -> None:
@@ -186,9 +208,10 @@ class BeliefCore(Core):
         # узла до hop стёрла бы амплитуды интерференции соседних клеток.
         projector = torch.as_tensor(self.prepare(field.numel(), spatial=spatial), device=dev)
         z = self.medium.wire(self._cue(projector @ field), EYE)
+        window = grain_edge(t0), grain_edge(t1)
         for k, weight in grain_weights(t0, t1, 1):
             if k >= self._k:
-                self._light.append((z, k, k+1, a * float(weight[0])))
+                self._light.append(Light(z, k, k+1, a * float(weight[0]), spatial, window))
 
     def retinal_return(self, change):
         """Совпадение прогноза MM и измеренного изменения тока в клетках глаза.
@@ -278,9 +301,7 @@ class BeliefCore(Core):
         self.H_play = None
         self.clear_goal()
         self._EM = None
-        self._opening = self._opening_before = 0.
-        self._direct_wave = 0.
-        self._motor_wave = 0.
+        self._motor_wave = self.H.new_zeros(self.H.shape)
         for name in _ACTIVE:
             getattr(self, name).zero_()
 

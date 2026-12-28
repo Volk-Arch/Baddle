@@ -22,6 +22,46 @@ from world.vocal_feedback import VocalFeedback
 
 
 class FeedbackTests(TestCase):
+    def test_a_learned_wave_can_sound_without_letters_or_phonemes(self):
+        from house.runtime import Runtime
+        from house.substrate import Substrate
+        from memory.field import BeliefCore
+        from memory.hippocampus import Hippocampus
+
+        bc = BeliefCore(512, k_bonds=16)
+        with patch.object(Substrate, "fresh", return_value=Substrate(Hippocampus(), bc)):
+            rt = Runtime(auto_load=False)
+        rt.use_text_labels = bc._use_labels = False
+        rt.speech_mode = "wave"
+        f = VocalFeedback()
+        rt.subscribe(f)
+        rng = np.random.default_rng(12)
+        for key in ("тело:a", "тело:b"):
+            bc._alloc(key, rng.uniform(0., 2*np.pi, bc.n))
+        chain, = rt.thought.moment([(.03, [("тело:a", 1)]), (.06, [("тело:b", 2)]), (.09, [])])
+        self.assertEqual(bc.now().voices(chain["path"]), [])
+        rt._settled(chain, bc.H)
+        self.assertIsNone(rt.voice_thread)
+        bc.H.copy_(bc._z(rng.uniform(0., 2*np.pi, bc.n)))
+        rt.cortex.imprint("sound", bc.H, wav=.01 * rng.standard_normal(4410))
+        self.assertFalse(rt.cortex._has_ph)
+        heard = bc.H.clone()
+        bc.H.zero_()
+        # One long packet. By the time the reader runs, the field is
+        # already silent. Only the settlement of a -> b can drive the ear.
+        packet = [(.03, [("тело:a", 1)], bc.H), (.06, [("тело:b", 2)], bc.H),
+                  (.09, [], heard), (.12, [], bc.H)]
+        with patch.object(bc, "live_to", return_value=packet):
+            rt.live(.12)
+        rt.voice_thread.join(10.)
+        self.assertFalse(rt.voice_thread.is_alive())
+        clips = f.begin()
+        self.assertEqual(len(clips), 1)
+        self.assertGreater(np.abs(clips[0]).max(), 0.)
+        self.assertLess(np.abs(clips[0]).max(), .5)
+        self.assertFalse(bc._incident)
+        self.assertEqual(f.begin(), [])
+
     def test_self_sound_respects_time_and_survives_a_boundary(self):
         f = VocalFeedback()
         body = dict.fromkeys(SENSES, 0.)

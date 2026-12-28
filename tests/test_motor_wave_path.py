@@ -109,6 +109,11 @@ class MotorWavePathTests(TestCase):
         for n in (512, 2048):
             bc = BeliefCore(n_units=n, k_bonds=16)
             z, flow = bc._motor_port("unassigned")
+            # Unit power in both fields. With equal loads the transmitted
+            # mode carries half that power, independently of the site count.
+            for level in (.001, 1., 100.):
+                mode = bc._passive_current(flow.cdouble() * level, z.cdouble().norm().square())
+                self.assertAlmostEqual(float(mode.norm().square()), level**2 / (1 + level**2), places=5)
             bc._motor_deposit(torch.zeros_like(bc.ME[0]))
             for level in (0., .001, 1.):
                 bc._turn([(z, 1.)], 1.)

@@ -150,9 +150,9 @@ class Now:
     def view_familiarity(self):
         """Знакомость видимого кадра по прошлым фиксациям, независимо от имени."""
         bc = self.bc
-        for r, start, end, z, dream, _, _ in reversed(bc._src):
-            if start <= bc._k <= end and not dream and z is not None and int(bc.area[r]) == THING:
-                return max(0., min(1., bc._view_return(z).imag))
+        for e in reversed(bc._src):
+            if e.start <= bc._k <= e.end and not e.dream and e.wave is not None and int(bc.area[e.row]) == THING:
+                return max(0., min(1., bc._view_return(e.wave).imag))
         return None
 
     def name_of(self, key) -> tuple:

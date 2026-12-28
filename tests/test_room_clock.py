@@ -19,12 +19,11 @@ from world.room_link import DT, PORTS, SENSES, SUBSTEPS, DriveHistory, Observati
 
 
 class WallTimeTests(TestCase):
-    def test_queued_light_cannot_starve_recognition_or_speed_up_a_slow_host(self):
+    def test_queued_light_slows_the_host_until_it_recovers(self):
         clock = ExposureClock()
         periods = [clock.budget(.16, pending=3, hz=60) for _ in range(10)]
         self.assertTrue(clock.overloaded)
         self.assertTrue(all(p > .16 for p in periods))
-        self.assertEqual([i for i in range(1, 11) if clock.recognize(i)], [1, 3, 5, 7, 9])
         for _ in range(10):
             budget = clock.budget(.06, pending=0, hz=60)
         self.assertFalse(clock.overloaded)
@@ -99,6 +98,25 @@ class RoomClockTests(TestCase):
         pcm = np.zeros(2205 * windows, np.float32)
         return Observation(None, None, {}, pcm), DriveHistory(drive, skin, n - SUBSTEPS)
 
+    def test_callbacks_observe_their_own_time_inside_an_unsplit_packet(self):
+        seen = []
+        rt = self.rt
+
+        def first():
+            seen.append(rt._clock)
+            rt.at(rt._clock + .06, lambda: seen.append(rt._clock))
+
+        rt.at(.03, first)
+        rt.live(.3)
+        np.testing.assert_allclose(seen, [.03, .09])
+        self.assertAlmostEqual(rt._clock, .3)
+
+    def test_room_body_has_no_road_controller(self):
+        obs, hist = self.packet(1)
+        frame = np.full(SHAPE, 127, np.uint8)
+        with patch.object(type(self.rt.path), "rider", side_effect=AssertionError("road observer")):
+            self.learner.respond(Observation(frame, frame, {}, obs.pcm), hist)
+
     def test_one_late_image_and_a_full_interval_of_body_sound_and_inertia(self):
         obs, hist = self.packet(3)
         # Start clear so the first onset is observable inside the packet.
@@ -120,7 +138,7 @@ class RoomClockTests(TestCase):
             self.learner.respond(obs, hist)
         np.testing.assert_allclose(times, [[.2, .3, .1, .3]])
         np.testing.assert_allclose(listen.call_args.kwargs["window"], [0., .3])
-        np.testing.assert_allclose([call.args[-1] for call in advance.call_args_list], [.2, .1])
+        np.testing.assert_allclose([call.args[-1] for call in advance.call_args_list], [GRAIN_S] * 10)
         age.assert_not_called()
         self.assertGreater(levels[0], 0.)
         self.assertEqual(self.learner.touches, 1)

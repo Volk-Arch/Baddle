@@ -28,9 +28,9 @@ def _ignitions(rt, seconds: float) -> np.ndarray:
     bc = rt.substrate.belief_core
     counts, orig = [], bc.live_to
 
-    def listen(t, pressure=0.0):
-        out = orig(t, pressure)
-        counts.extend(len(keys) for _t, keys in out)
+    def listen(t, pressure=0.0, **kwargs):
+        out = orig(t, pressure, **kwargs)
+        counts.extend(sum(c > 0 for _, c in keys) for _t, keys in out)
         return out
     bc.live_to = listen
     try:
@@ -93,10 +93,10 @@ def _criticality_and_response(seed: int) -> dict:
     lit_keys, xs = set(), []
     orig = bc.live_to
 
-    def listen(t, pressure=0.0):
-        out = orig(t, pressure)
+    def listen(t, pressure=0.0, **kwargs):
+        out = orig(t, pressure, **kwargs)
         for _t, keys in out:
-            lit_keys.update(k for k, _c in keys)
+            lit_keys.update(k for k, c in keys if c > 0)
         return out
     read_into_field(rt, "кот", "book")
     bc.live_to = listen

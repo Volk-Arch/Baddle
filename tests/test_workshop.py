@@ -257,14 +257,34 @@ class LiveTests(TestCase):
 
     def test_bench_and_restore_legacy(self):
         with Room("bench") as room:
-            frame=room.step()
-            cam=TagCamera()
-            self.assertEqual(set(cam.locate(frame.views[1])),{1,2,3,4})
-            self.assertEqual(len(frame.state["props"]),27)
-            state=frame.state
-            state["props"]=state["props"][:-4]
-            state["pressed"]=state["pressed"][:4]
-        with Room(resume=state) as room:
-            after=room.step()
-            self.assertEqual(len(after.state["props"]),27)
-            self.assertEqual(after.state["zone"],"bench")
+            frame = room.step()
+            self.assertEqual(set(TagCamera().locate(frame.views[1])), {1, 2, 3, 4})
+        state = frame.state
+        props = state["props"]
+        # 23 original props, six pavilion bodies, four bench cartridges.
+        self.assertEqual(len(props), 33)
+        self.assertEqual(state["tilt"]["book"], 28)
+        for count in (23, 27, 33):
+            with self.subTest(saved_count=count):
+                rows = props[:count] if count != 27 else props[:23] + props[-4:]
+                saved = dict(state, props=list(rows))
+                if count == 23:
+                    saved["pressed"] = state["pressed"][:4]
+                else:
+                    # Move the first cartridge onto the left service tray.
+                    tray = [1.425, *props[-4][0][1:]]
+                    saved["props"][-4] = [tray, *props[-4][1:]]
+                    # A legacy palm holds the second cartridge. Its saved
+                    # index must follow the same mapping as its rigid body.
+                    offset = [0., 0., -.21]
+                    palm = [a + b for a, b in zip(state["hand"], offset, strict=True)]
+                    saved["props"][-3] = [palm, *props[-3][1:]]
+                    saved.update(held=count-3, grip=.65, offset=offset)
+                with Room(resume=saved) as room:
+                    after = room.step().state
+                self.assertEqual(len(after["props"]), 33)
+                self.assertEqual(after["zone"], "bench")
+                np.testing.assert_allclose(after["props"][23][0], props[23][0], atol=.001)
+                expected = props[-4][0] if count == 23 else tray
+                np.testing.assert_allclose(after["props"][-4][0], expected, atol=.015)
+                self.assertEqual(after["held"], -1 if count == 23 else 30)

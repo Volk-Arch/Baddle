@@ -259,13 +259,13 @@ class SpeechTests(TestCase):
         sound = bc._z(self.rng.uniform(0, 2*np.pi, bc.n))
         heard = .3 * bc.medium.wire(sound.sgn(), EAR)
         for grain in (0, 1):
-            light, k, _, level = bc._light[0]
-            self.assertEqual(k, grain)
+            light = bc._light[0]
+            self.assertEqual(light.start, grain)
             bc.incident(sound, .3, stream=grain)
             bc.live_to((grain + 1) * GRAIN_S)
             span, outer, _ = bc._scene[grain]
             self.assertEqual(span, 1)
-            torch.testing.assert_close(outer[0], heard + level*light)
+            torch.testing.assert_close(outer[0], heard + light.level * light.wave)
 
     def test_stream_scene_includes_sound_and_body_before_word_closure(self):
         from memory import echo

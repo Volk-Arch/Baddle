@@ -145,7 +145,7 @@ class Runtime(PersistenceMixin):
         self.law = law
         return motor_moment(self, law, dt)
 
-    def see(self, frame, frame_right, law: dict, dt: float, *, defer_gaze=False, retinal_only=False) -> dict:
+    def see(self, frame, frame_right, law: dict, dt: float, *, defer_gaze=False, road=True) -> dict:
         """Кадр пары ⊕ закон этого кадра → миг глаза (`house/moment.eye_moment`) → след {paired, pulls}. Тело здесь не
         чувствует (поворот копился бы вдвое) и не рулит; увиденное держит свою сборку в поле на `dt`."""
         from body.self_motion import lives
@@ -157,7 +157,8 @@ class Runtime(PersistenceMixin):
         self._fed_at = self._clock
         self.law = law
         self._frame_dt = float(law.get("exposure_s", dt))
-        return eye_moment(self, frame, frame_right, law, dt, defer_gaze=defer_gaze, retinal_only=retinal_only)
+        return eye_moment(self, frame, frame_right, law, dt, defer_gaze=defer_gaze,
+                          path=self.path if road and lives(law) else None)
 
     def feel(self, felt, dt: float) -> None:
         """Ощущения тела (ключ, волна, сила) тянут подачу среды на время такта `dt`; под замком ядра."""
@@ -174,6 +175,7 @@ class Runtime(PersistenceMixin):
             t = bc.lived_to
             speech = self.substrate.hippocampus.replay_speech(bc, span_s)
             bc.wake_at(t, span_s)
+            self.thought.reset()
             self.vision.interrupt()
             if span_s > 0:
                 bc._sweep()
@@ -188,12 +190,19 @@ class Runtime(PersistenceMixin):
         миге; мысль читается из потока. → с до следующего мига сна."""
         import heapq
         with self._core:
-            self._clock += float(dt)
+            end = self._clock + float(dt)
+            if not self._clock <= end < float("inf"):
+                raise ValueError("Expected a finite, nonnegative elapsed time")
             bc = self.substrate.belief_core
             while True:
-                t = min(self._night_at, self._due[0][0] if self._due else float("inf"), self._clock)
-                for settled in self.thought.moment(bc.live_to(t, self._pressure)):
-                    self._settled(settled)
+                # A callback inside a long packet must see its own instant,
+                # including when it schedules a second event relative to now.
+                t = min(self._night_at, self._due[0][0] if self._due else float("inf"), end)
+                self._clock = max(self._clock, t)
+                for stamp, keys, field in bc.live_to(t, self._pressure, with_activity=True):
+                    settled = self.thought.grain(stamp, keys)
+                    if settled is not None:
+                        self._settled(settled, field)
                 if self._due and self._due[0][0] <= t + 1e-9:          # 1e-9 — округление суммы шагов
                     heapq.heappop(self._due)[2]()
                 elif self._night_at <= t + 1e-9:
@@ -284,29 +293,42 @@ class Runtime(PersistenceMixin):
 
     # ── мысль ──
 
-    def _settled(self, settled: dict) -> None:
+    def _settled(self, settled: dict, field) -> None:
         """Бой осел (`Thought.moment`): итог — голоса его пути (`speech.language.voices`), событие наружу; бой, что
         продолжился (одинокое зажигание — не мысль) и где есть чему звучать, — внутреннему голосу вне такта, если рот —
         один моторный канал — свободен (`Talk.busy`): акт берёт его до конца своего звука (`Talk.take`)."""
         import threading
-        out = {"itog": self.substrate.belief_core.now().voices(settled["path"]), **settled}
+        bc = self.substrate.belief_core
+        out = {"itog": bc.now().voices(settled["path"]), **settled}
         self.emit("settled", out)
-        if len(settled["path"]) > 1 and out["itog"] and not self.talk.busy(self._clock):
-            act = object()
-            self.talk.take(act)
-            self.voice_thread = threading.Thread(target=self._say, args=(out["itog"], act), daemon=True)
-            self.voice_thread.start()
+        if settled["at"][-1] == settled["at"][0] or self.talk.busy(self._clock):
+            return
+        mode = self.speech_mode
+        spectrum = None
+        if mode == "wave":
+            # The ear can learn a sound in the absence of names or IPA.
+            # Capture the projection here, before H or the auditory memory
+            # changes. Only the synthesis runs off the physical clock.
+            spectrum = self.cortex.decode_logspec(field)
+            if not spectrum.any():
+                return
+        elif not out["itog"]:
+            return
+        act = object()
+        self.talk.take(act)
+        self.voice_thread = threading.Thread(target=self._say, args=(out["itog"], act, mode, spectrum), daemon=True)
+        self.voice_thread.start()
 
-    def _say(self, itog: list, act) -> None:
+    def _say(self, itog: list, act, mode=None, spectrum=None) -> None:
         """Фиксируем звучание до того, как поле продолжит движение."""
         from speech.language import phrase
         from speech.mouth import render
         T = 0.0
-        mode = str(self.speech_mode)
+        mode = self.speech_mode if mode is None else mode
         try:
             gist = ", ".join(itog)
             text = phrase(self.llm_gateway, gist, self.held()) if mode == "llm" and self.llm_gateway.active() else gist
-            ipa, T, audio = render(self, mode, text)
+            ipa, T, audio = render(self, mode, text, spectrum=spectrum)
             if mode == "phonemes" and ipa:
                 text = f"/{ipa}/"
             elif mode == "wave":
@@ -314,7 +336,7 @@ class Runtime(PersistenceMixin):
         finally:
             with self._core:
                 spoke = self.talk.said(act, self._clock + T)
-        if not spoke:
+        if not spoke or (spectrum is not None and not audio):
             return
         self.talk.record("baddle", text, via="settled_thought")
         self.emit("thought", {"text": text, "itog": itog, "mode": mode, "ipa": ipa, "audio": audio})

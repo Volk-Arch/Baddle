@@ -670,7 +670,7 @@ class InnerEye:
         # Сигнал независимого движения: остаток энергии клетки выше обычного фона (med + 3·1.4826·MAD) и выше 0.25·средней энергии
         e_bar = torch.maximum(e_med + 4.5 * e_mad, torch.full_like(e_med, 0.25))
         e_exc = torch.clamp((rel_e - e_bar) / e_bar.clamp_min(1e-6), 0.0, 1.0) * seen_f
-        keep_a = (1.0 - io.args[8]).to(torch.float32)
+        keep_a = io.args[8].to(torch.float32)
         self.alive.copy_(torch.clamp(torch.maximum(alive_carried * keep_a, e_exc), 0.0, 1.0))
 
         self.V.copy_(A)
@@ -679,7 +679,7 @@ class InnerEye:
         fgeo = self._geo_cells(self._dev().fine, io)                         # мелкая сетка шага — одна на оба чтения
         fdelta = self._flow_of(q.reshape(-1)[self._dev().fine.parent], fgeo)  # уход родителя от фокуса
         travel = self._travel_t(io, rot, fgeo, fdelta, g)
-        left = self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, fgeo, fdelta, io.args[8] * g)
+        left = self._surface((io.fz, io.fseen, io.flum, io.fcol), rot, fgeo, fdelta, io.args[10] * g)
         # строка чтений наружу: поворот · неожиданность · ход · μ · остаток · сдвиг под фовеей · свой ход · невпитанное
         #   холстом под фовеей (набегание наружу не едет — его читает `reader` в той же записи)
         row = torch.cat((rot, surprise.reshape(1), delta.reshape(-1), (g * mu).double().reshape(-1),
@@ -714,8 +714,8 @@ class InnerEye:
             io = SimpleNamespace(win=w, reader=reader, look=look, hold=look.hold,
                                  rargs=torch.zeros(nr, dtype=torch.float64, device=dev),
                                  rhost=torch.zeros(nr, dtype=torch.float64, pin_memory=cuda),
-                                 args=torch.zeros(10, dtype=torch.float64, device=dev),
-                                 host=torch.zeros(10, dtype=torch.float64, pin_memory=cuda),
+                                 args=torch.zeros(11, dtype=torch.float64, device=dev),
+                                 host=torch.zeros(11, dtype=torch.float64, pin_memory=cuda),
                                  inp=torch.zeros(3, dtype=torch.float64, device=dev),
                                  ihost=torch.zeros(3, dtype=torch.float64, pin_memory=cuda), out=None, graph=None)
 
@@ -767,7 +767,7 @@ class InnerEye:
         return self._recorded(reader, rargs, look, live)
 
     def step(self, geo, look, gaze, verge: float, turn, eye, saccade: bool, forward, reader, rargs, live,
-             step_s: float, *, pitch: float = 0.) -> tuple:
+             step_s: float, *, pitch: float = 0., exposure_s: float | None = None) -> tuple:
         """Шаг мира раз на кадр, ВЗГЛЯД — В НЁМ: глаз читает кадр источника `geo` взглядом `look` (`Eye.look_spec`) у
         `gaze` при сведении `verge` (рад), поле шагает прочитанным — ход мира остатком → перенос → толчок остатком; путь едет
         седоком (`reader`, его входы `rargs`). `turn` ⊕ `eye` — поворот головы и глаза за кадр, рад: копия своего поворота —
@@ -776,8 +776,9 @@ class InnerEye:
         шаг рождает поле). МАГНО ГАСИТ КОПИЯ СВОЕГО СКАЧКА — целиком, каков бы ни был размах (Burr, Morrone & Ross 1994;
         микросаккады тоже — Hafed & Krauzlis 2010): поле едет копией; плавный поворот головы и глаза клетка читает, пока её
         огибающая до и после перекрывается, — exp(−J²/4σ²) у крупнейших клеток окна (J — сдвиг по копии, σ — как глаз читает
-        источник); прошлого взгляда этого источника нет — сравнивать нечего, 0. Холст впитывает прожитое шагом `step_s`, с,
-        в мере магно. Строку взгляда снимает глаз (`look_out` → `Eye.sight_of`). →
+        источник); прошлого взгляда этого источника нет — сравнивать нечего, 0. След движения затухает всё время между
+        кадрами `step_s`. Холст впитывает свет лишь за `exposure_s` в мере магно. Строку взгляда снимает глаз
+        (`look_out` → `Eye.sight_of`). →
         (неожиданность шага; чтения соседа (строка, края) или None)."""
         io = self.prepare(geo, look, reader, rargs, live)
         g = (float(gaze[0]), float(gaze[1]))
@@ -798,8 +799,9 @@ class InnerEye:
         self._foe = foe
         io.ihost.numpy()[:] = (g[0], g[1], float(verge))
         io.inp.copy_(io.ihost, non_blocking=True)
+        exposure = step_s if exposure_s is None else exposure_s
         io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going, magno, ex, ey,
-                              1.0 - float(np.exp(-float(step_s) / TAU_S)), self._pitch)
+                              np.exp(-step_s / TAU_S), self._pitch, -np.expm1(-exposure / TAU_S))
         io.args.copy_(io.host, non_blocking=True)
         if reader is not None:
             io.rhost.numpy()[:] = rargs

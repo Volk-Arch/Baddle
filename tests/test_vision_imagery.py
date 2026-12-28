@@ -12,11 +12,30 @@ from house.substrate import Substrate
 from memory.field import BeliefCore, THING
 from memory.hippocampus import Hippocampus
 from vision.eye import default_eye, parvo_eye
-from vision.imagery import _crop_fovea_rgb
+from vision.imagery import VisualCortex, _crop_fovea_rgb
 from vision.optics import focal
 
 
 class VisualImageryTests(TestCase):
+    def test_opposite_phases_off_the_old_stride_are_visible(self):
+        cortex = VisualCortex(2048)
+        a = np.ones(2048, np.complex64)
+        b = a.copy()
+        b[1::2] = -1.
+        for value, cue in ((60, a), (180, b)):
+            cortex.imprint(str(value), cue, np.full((32, 32, 3), value, np.uint8), full_frame=True)
+        for value, cue in ((60, a), (180, b)):
+            np.testing.assert_allclose(cortex.imagine(cue), value, atol=1.)
+
+    def test_old_strided_weights_keep_their_original_terminals(self):
+        cortex = VisualCortex(2048)
+        matrix = np.full((cortex.D, 1024), .5 / 1024, dtype=np.complex64)
+        cortex.load({"n": 2048, "M_vis": matrix})
+        z = np.ones(2048, np.complex64)
+        z[1::2] = -1.
+        np.testing.assert_allclose(cortex.imagine(z), 127., atol=1.)
+        self.assertFalse(cortex.imagine(-z).any())
+
     def test_view_aperture_tracks_group_size_and_camera_focal_length(self):
         # Pixel ramps measure the two axes of the crop independently.
         h, w = 144, 240

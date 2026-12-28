@@ -112,7 +112,7 @@ class Gaze:
         self._ior_at = None              # взгляд, на котором слой лежит, рад, система головы
         self._map = None                 # ядро поля карты ⊕ крупная клетка над каждой мелкой — раз на глаз
 
-    def now(self, turn, flip: bool, dt: float | None = None, *, pitch: float | None = None, continuing=False) -> tuple:
+    def now(self, turn, flip: bool, dt: float | None = None, *, pitch: float | None = None) -> tuple:
         """Взгляд в голове, поворот за миг и саккада. Цель может лежать за орбитой.
         При заданном шаге глаз движется к ней с критическим затуханием.
         Вызов без времени возвращает положение равновесия. С известным наклоном головы к концу шага
@@ -129,10 +129,7 @@ class Gaze:
             self.ior = self._ior_at = None
             self.velocity.fill(0.)
         start = np.array([0., -np.radians(EYE_REST_DEG)]) if prev is None or flip else np.asarray(prev)
-        # held_shift работает от прошлого шага поля. Между шагами VOR
-        # уже двигает глаз, но начало этого переноса остаётся прежним.
-        if flip or not continuing:
-            self._held_before = self.held
+        self._held_before = self.held
         target = None
         if self.held is not None:
             # VOR переносит фиксацию вместе с доступной частью цели. Пока цель
@@ -180,7 +177,7 @@ class Gaze:
             self._map = (K, parent_cells(eye, pe).ravel())
         return self._map
 
-    def _inhibition(self, fld, sight, dt: float) -> np.ndarray:
+    def _inhibition(self, fld, sight, dt: float, *, exposure_s: float | None = None) -> np.ndarray:
         """ТОРМОЖЕНИЕ ВОЗВРАТА — один тающий слой карты приоритета (Bisley & Goldberg 2010; Klein 2000), на мелких клетках:
         его везёт стоячее поле — клетка берёт то, что держала клетка, откуда пришло её содержимое (`InnerEye.source_at`:
         поворот ⊕ ход от фокуса; через саккаду — переназначение, Duhamel, Colby & Goldberg 1992), — и он тает необъяснённым
@@ -202,7 +199,10 @@ class Gaze:
         ior = ior * (1.0 - np.asarray(fld.unexplained, dtype=float).ravel()[par].reshape(fx.shape))
         D = (fe <= float(eye.thf)).astype(float)[:, None]
         top = D / (1.0 + D)
-        self.ior = top + (ior - top) * np.exp(-(1.0 + D) * max(0.0, float(dt)) / IOR_TAU_S)
+        # Без света в уравнении шунта D = 0 и остаётся только утечка.
+        exposed = dt if exposure_s is None else min(dt, exposure_s)
+        ior *= np.exp(-(dt - exposed) / IOR_TAU_S)
+        self.ior = top + (ior - top) * np.exp(-(1.0 + D) * exposed / IOR_TAU_S)
         self._ior_at = g
         n = eye.rings * eye.spokes
         share = np.bincount(par, weights=self.ior.ravel(), minlength=n) / np.maximum(np.bincount(par, minlength=n), 1)
@@ -246,7 +246,8 @@ class Gaze:
             np.add.at(returned, (r[measured], s[measured]), spatial.sum(-1)[measured])
             self.spatial_overlap = float(returned.sum())
             overlap = returned if overlap is None else overlap + returned
-        free = 1.0 - self._inhibition(fld, sight, own["step_s"])
+        exposure = dt if m.get("exposure_s") is None else m["exposure_s"]
+        free = 1.0 - self._inhibition(fld, sight, own["step_s"], exposure_s=exposure)
         zone = None
         if self.held is not None:
             # слежение: цель едет с куском под фовеей; держимое — что сетчатка у цели покрывает: фовея у цели ⊕ клетка, чьё
@@ -320,10 +321,14 @@ class Gaze:
         # поле после разряда: клетки накопления — в покое, клетки фиксации — у своего входа (фиксация тонична — Munoz &
         #   Wurtz 1993)
         u = self.u if self.u is not None else np.where(zone, x, -1.0) if zone is not None else np.full_like(x, -1.0)
+        # В паузе карты нет входа. Сохранившийся заряд стекает к покою −1.
+        if dt > exposure and self.u is not None:
+            u = -1.0 + (u + 1.0) * np.exp(-(dt - exposure) / MOMENT_S)
         n = np.maximum(K @ a.ravel().astype(float), 1.)
         f = np.where(a.ravel(), np.clip(u.ravel(), 0.0, None) / n, 0.0)   # активность в пятнах
         inh = (f.sum() - K @ f).reshape(x.shape)
-        u = np.where(a, u + min(1.0, float(dt) / float(MOMENT_S)) * (x - inh - u), -1.0)
+        # Точное решение τu′ = x − inh − u при постоянной подаче кадра.
+        u = np.where(a, u - np.expm1(-exposure / MOMENT_S) * (x - inh - u), -1.0)
         build = (np.clip(u, 0.0, None) * (a if zone is None else a & ~zone)).ravel()
         # Вне пятна действует торможение 1 − K, внутри K связывает энергию
         # разряда с током соседей. Обе величины берём на пятно (1/n), как

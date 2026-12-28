@@ -60,8 +60,11 @@ def observe(bc, on, receptors, skin_rows, free):
         return
     senses = list(receptors)
     inside = []
-    for r, _, _, z, dream, _, derived in on:
-        if dream or derived:
+    for e in on:
+        r, z = e.row, e.wave
+        if e.window is not None:
+            z = z * e.fraction(bc._k - 1)
+        if e.dream or e.derived:
             inside.append(bc.Z[r] if z is None else z)
         elif bc._key_at[r].startswith(_AREAS[PLACE]):
             senses.append(bc.Z[r] if z is None else z)

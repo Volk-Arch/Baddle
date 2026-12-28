@@ -11,7 +11,6 @@ from vision.eye import default_eye, parvo_eye
 from vision.optics import CAM, focal
 
 IMG_SZ = 32
-N_VIS = 1024
 
 
 def _resize_rgb(frame: np.ndarray, sz: int = IMG_SZ, box=None) -> np.ndarray:
@@ -49,14 +48,12 @@ class VisualCortex:
     """Обратная сетчатка V1 на 10D квазикристалле + живой рендер 10D волны для веб-интерфейса."""
 
     def __init__(self, n: int = N_UNITS):
-        torch, dev = torch_device()
         self.n = int(n)
         self.sz = IMG_SZ
         self.D = self.sz * self.sz * 3
-        self.n_vis = min(N_VIS, self.n)
-        step = max(1, self.n // self.n_vis)
-        self._vis_idx = torch.arange(0, self.n, step, device=dev)[: self.n_vis]
-        self.M_vis = torch.zeros((self.D, self.n_vis), dtype=torch.complex64, device=dev)
+        # A stride through the crystal aliases unrelated phases on recall.
+        # Allocate the full aperture only when a picture actually arrives.
+        self.M_vis = None
         self._seen_keys: set[str] = set()
         self._has_vis = False
         self._proj_xy = None
@@ -81,12 +78,14 @@ class VisualCortex:
         rgb = (_resize_rgb(frame, self.sz) if full_frame else
                _crop_fovea_rgb(frame, cx_norm, cy_norm, view_mask, fov_deg))
         torch, dev = torch_device()
-        z = self._to_wave(wave)[self._vis_idx]
+        z = self._to_wave(wave)
+        if self.M_vis is None:
+            self.M_vis = z.new_zeros((self.D, self.n))
         v_flat = torch.as_tensor(rgb.reshape(-1), dtype=torch.float32, device=dev)
         # Адрес движется вместе с непрерывным взглядом. Записываем только
         # остаток от уже восстановленного образа, включая его мнимую часть.
         error = v_flat - self.M_vis @ z
-        self.M_vis.add_(torch.outer(error / torch.vdot(z, z).real.clamp_min(1e-12), z.conj()))
+        self.M_vis.addr_(error / torch.vdot(z, z).real.clamp_min(1e-12), z.conj())
         self._seen_keys.add(key)
         self._has_vis = True
 
@@ -99,7 +98,7 @@ class VisualCortex:
         if nrm <= 1e-6:
             return np.zeros((self.sz, self.sz, 3), dtype=np.uint8)
         z = self._to_wave(wave)
-        rec = torch.real(self.M_vis @ z[self._vis_idx]).clamp(0.0, 1.0).reshape(self.sz, self.sz, 3).cpu().numpy()
+        rec = torch.real(self.M_vis @ z).clamp(0.0, 1.0).reshape(self.sz, self.sz, 3).cpu().numpy()
         return (rec * 255.0).astype(np.uint8)
 
     def imagine_jpeg(self, wave, out_size: int = 192) -> bytes:
@@ -171,6 +170,13 @@ class VisualCortex:
         torch, dev = torch_device()
         self._seen_keys = set(d["seen"]) if "seen" in d else set()
         mv = AuditoryCortex._unpack_complex(d["M_vis"] if "M_vis" in d else None)
-        if mv is not None and mv.shape == tuple(self.M_vis.shape):
-            self.M_vis = torch.as_tensor(mv, dtype=torch.complex64, device=dev)
+        if mv is not None and mv.shape in ((self.D, self.n), (self.D, min(1024, self.n))):
+            matrix = torch.as_tensor(mv, dtype=torch.complex64, device=dev)
+            if matrix.shape[1] != self.n:
+                # Preserve the exact terminals used by older strided files.
+                step = self.n // matrix.shape[1]
+                self.M_vis = matrix.new_zeros((self.D, self.n))
+                self.M_vis[:, :step * matrix.shape[1]:step] = matrix
+            else:
+                self.M_vis = matrix
             self._has_vis = bool(torch.any(self.M_vis != 0))

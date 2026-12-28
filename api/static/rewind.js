@@ -250,11 +250,26 @@ const rewindPanel = (() => {
     const route = sample.pose ? 'Пройдено ' + sample.route.toFixed(1) + ' м  ·  на машине ' +
       sample.distance.toFixed(1) + ' м  ·  столкновений ' + sample.hits + '\n' : '';
     text.textContent = route + command + '\nХод ' + b.speed.toFixed(2) + ' м/с  ·  удар ' + pct(b.bump);
+    if (sample.exercise) {
+      const {phase, port, sign} = sample.exercise;
+      const stages = {baseline: 'Сам · до занятия', released: 'Сам · после занятия',
+        wake: 'Сам · после сна', rest: 'Возврат в покой', sleep: 'Сон', probe: 'Проверочный показ'};
+      const names = {drive: 'ход', turn: 'поворот', pan: 'голова по горизонтали', tilt: 'наклон головы',
+        slide: 'правая рука вбок', lift: 'подъём правой руки', reach: 'вынос правой руки', grip: 'правая кисть',
+        left_slide: 'левая рука вбок', left_lift: 'подъём левой руки', left_reach: 'вынос левой руки', left_grip: 'левая кисть'};
+      const stage = stages[phase] || phase.replace('guided-', 'Оператор · показ ');
+      text.textContent = stage + (port ? ' · ' + names[port] + (sign > 0 ? ' +' : ' −') : '') + '\n' + text.textContent;
+      if (sample.exercise.wheel) text.textContent = 'Кисти удерживает стенд · ' + text.textContent;
+    }
     if (sample.recognized != null) {
       const stage = sample.recognized ? 'Сетчатка и узнавание' : 'Сетчатка';
       const angles = sample.gaze?.map(a => (a * 180 / Math.PI).toFixed(1) + '°').join(' / ');
       const gaze = angles ? '  ·  глаз в голове ' + angles : '';
       text.textContent += '\n' + stage + gaze + '  ·  команда № ' + sample.command_id;
+    }
+    if (sample.ignitions != null) {
+      text.textContent += '\nЗажиганий ' + sample.ignitions + '  ·  в текущей цепочке активны ' +
+        sample.active + '  ·  завершённых цепочек ' + sample.episodes;
     }
     const hands = document.createElement('div');
     hands.className = 'rw-hands';

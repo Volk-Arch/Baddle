@@ -162,7 +162,8 @@ function attachServerDriveView() {
           if (res.pace === 'lockstep') extra += ' · пошагово';
           if (s.interval_s) extra += ' · между кадрами ' + s.interval_s.toFixed(1) + ' с';
           if (s.pending != null) {
-            extra += ' · в очереди ' + s.pending + ' · разборов ' + s.recognitions + ' · команд ' + s.commands;
+            extra += ' · в очереди ' + s.pending + ' · зрительных проходов ' + s.recognitions + ' · команд ' + s.commands;
+            if (s.ignitions != null) extra += ' · зажиганий ' + s.ignitions + ' · цепочек ' + s.episodes;
           }
           extra += ' · касаний руки ' + (s.touches || 0) + ' · коррекций MM ' + (s.updates || 0);
           const p = res.stats.prediction;

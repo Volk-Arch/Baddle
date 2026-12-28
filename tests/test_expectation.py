@@ -134,13 +134,13 @@ class ExpectationTests(TestCase):
                 bc.live_to(.3)
                 self.assertIsNone(bc.H_goal)
                 self.assertGreater(float((bc.expectation().conj() @ self.touch).real/bc.n), .01)
-                # Same H, inputs, inertia and MM. Compare only this exposure.
-                drive = bc.motor_flow(self.keys, DT)
+                # Forecast first, then realise both futures from identical inertia.
                 held = bc._motor_wave.clone()
                 trace = ExpectationTrace().read(bc, self.keys, .3)
                 torch.testing.assert_close(held, bc._motor_wave)
                 self.assertGreater(sign*trace["delta"][0], 0.)
-                bc._motor_wave = 0.
+                drive = bc.motor_flow(self.keys, DT)
+                bc._motor_wave = held
                 bc._pending = bc._absorbed = None
                 control = bc.motor_flow(self.keys, DT)
                 self.assertAlmostEqual(drive[0]-control[0], trace["delta"][0], places=5)
@@ -153,8 +153,9 @@ class ExpectationTests(TestCase):
         bc._motion_load = bc._poles(self.keys)[0] * bc.x_min
         start = bc._motion_load * .01j
         bc._motor_wave = start
-        drive = bc.motor_flow(self.keys, DT)
         trace = ExpectationTrace().read(bc, self.keys, .3)
+        torch.testing.assert_close(start, bc._motor_wave)
+        drive = bc.motor_flow(self.keys, DT)
         bc._motor_wave = start
         bc._pending = bc._absorbed = None
         control = bc.motor_flow(self.keys, DT)

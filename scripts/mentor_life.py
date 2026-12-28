@@ -28,8 +28,8 @@ from world.room_link import DT, PHYSICS_HZ, SITES, installation
 class ExpectationTrace:
     """Passive measurements. Freeze an expectation and compare to later real input.
 
-    The subtraction below removes just this exposure's pending current, holding
-    H, MM, inertia and all actual inputs fixed. No alternate action is issued.
+    Compare two forward projections over DT under the present field, starting
+    with the same winding. These are probes, never an issued command.
     """
     def __init__(self):
         self.history = deque(maxlen=31)
@@ -41,17 +41,14 @@ class ExpectationTrace:
             return None
         front = bc._front[1]
         current = bc._motor_wave
-        direct = bc._direct_wave
-        drive, base = bc.motor_sources(rest)
-        command = bc.motor_output(channels, current, direct, previous=bc._opening_before)
+        command = bc.motor_output(channels, current)
 
-        def contribution(without, background):
-            alternative = current - bc.motor_response(0., drive - without, DT)
-            bypass = direct - bc.motor_response(0., base - background, DT)
-            return command - bc.motor_output(channels, alternative, bypass, previous=bc._opening_before)
+        def project(source):
+            return bc.motor_output(channels, bc.motor_response(current, source, DT))
 
-        effect = contribution(*bc.motor_sources(None))
-        recoil = contribution(*bc.motor_sources(rest, elastic=False)) if bc._recoil is not None else command * 0.
+        future = project(bc.motor_current(rest))
+        effect = future - project(bc.motor_current(None))
+        recoil = future - project(bc.motor_current(rest, elastic=False)) if bc._recoil is not None else command * 0.
         rms = float(rest.norm()) * bc.x_min
         # Instantaneous free loss per second, distinct from both confirmation
         # and the body's integrated squared actuator effort.
@@ -131,9 +128,9 @@ class ObservedRuntime(Runtime):
     observer = None
     right_frame = None
 
-    def see(self, frame, frame_right, law, dt, *, defer_gaze=False, retinal_only=False):
+    def see(self, frame, frame_right, law, dt, **kwargs):
         self.right_frame = frame_right
-        return super().see(frame, frame_right, law, dt, defer_gaze=defer_gaze, retinal_only=retinal_only)
+        return super().see(frame, frame_right, law, dt, **kwargs)
 
     def sleep(self, span_s=SLEEP_S):
         obs = self.observer
