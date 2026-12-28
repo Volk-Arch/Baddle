@@ -15,7 +15,8 @@ import numpy as np
 
 from house.device import torch_device
 from house.laws import FATIGUE_KEEP, HALF_SATURATED, MOMENT_S, TWO_PI, TWO_SIGMA, cancellation_gain, stein
-from memory import echo, timewaves
+from memory import echo, parallel_bonds, timewaves
+from memory.competition import compete
 from memory.crystal import EAR, EYE, SKIN, K_BONDS, N_UNITS  # noqa: F401
 
 if TYPE_CHECKING:
@@ -1153,7 +1154,7 @@ class Core:
         Zc = self._Zc
         # Noise in the projection depends on the *incident* power. Assuming
         # a full field here would silence an otherwise coherent small patch.
-        lam = float(self._floor(H))
+        lam = self._floor(H)
         b = (Zc @ H.conj()).real / self.n - self.f[:m]
         u = self.u[:m].clone()
         cand = (live & ((b > 0.5 * lam) | (u > 0.5 * lam))).nonzero().flatten()
@@ -1169,11 +1170,11 @@ class Core:
             feedback = self._mk_feedback(cand, w_act)
         levels = torch.unique(fl)
         if len(levels) == 1:
-            uc, ac = self._compete(Zsub, bc, lam, _M_STEPS, uc, feedback=feedback)
+            uc, ac = compete(self._compete, Zsub, bc, lam, _M_STEPS, uc, feedback=feedback)
         else:
             for level in levels:
                 ix = (fl == level).nonzero().flatten()
-                uc[ix], ac[ix] = self._compete(Zsub[ix], bc[ix], lam, _M_STEPS, uc[ix], feedback=feedback[ix])
+                uc[ix], ac[ix] = compete(self._compete, Zsub[ix], bc[ix], lam, _M_STEPS, uc[ix], feedback=feedback[ix])
         self.u[:m].mul_(0.75 ** _M_STEPS)
         self.u[cand] = uc
         self.u[:m].mul_(live.to(self.u.dtype))
@@ -1525,7 +1526,7 @@ class Core:
             # Направление слабее единичной флуктуации не нормируем до полного.
             modes = y * (np.sqrt(self.n) / (1. + y.abs().square().sum(1, keepdim=True)).sqrt())
             gain = self._resonant_gain(self._projection(rest, modes))
-            currents = (y * gain[:, None]).unbind()
+            return (1. - _KEEP) * (y * gain[:, None]).sum(0)
         return (1. - _KEEP) * sum(currents)
 
     def _anticipate(self, contacts, incoming, source, observed):
@@ -1567,7 +1568,10 @@ class Core:
         if self._matched is not None:
             # Измерение в MM прошло через нормировку фазы hop. Линейный
             # gather до этой нормировки может давать другой знак перекрытия.
-            proj = torch.cat([self._projection(self._matched, self._lat.hop(ch)) for ch in z.split(16)])
+            # The same neighbor sum as lat.hop, with no expanded copy of
+            # all incidents at every bond for each proposed gaze direction.
+            modes = parallel_bonds.hop(self._lat, z)
+            proj = self._projection(self._matched, modes)
             gain = gain * (1 - proj).clamp_min(0.).square().cpu().numpy()
         if motion is not None:
             # Прогноз собственного движения влияет на выбор пробы глазом.
@@ -1880,7 +1884,7 @@ class Core:
         gain = level * (1 + level**2 * power).rsqrt()
         return amplitude * gain * reply
 
-    def _turn(self, waves, strength, incoming=None, projected=None, words=0., *, optical=0):
+    def _turn(self, waves, strength, incoming=None, carried=None, words=0., *, optical=0):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
         # Ухо отдаёт приток за действительное время контакта. Только для
@@ -1905,10 +1909,16 @@ class Core:
             z, u = now, modes[-1]
         # The optical and skin projections already reached MA on this grain.
         # Only the ear has a different phase here (fresh current above).
-        for i, (x, w) in enumerate(waves[len(self._incident):], start=len(self._incident)):
-            modes.append(w * (self._lat.hop(x) if projected is None else projected[i]))
-            contacts.append(w * x)
-            z, u = z + contacts[-1], u + modes[-1]
+        if carried is None:
+            for x, w in waves[len(self._incident):]:
+                modes.append(w * self._lat.hop(x))
+                contacts.append(w * x)
+                z, u = z + contacts[-1], u + modes[-1]
+        else:
+            stimulus, projected = carried
+            contacts.extend(stimulus.unbind())
+            modes.extend(projected.unbind())
+            z, u = z + stimulus.sum(0), u + projected.sum(0)
         if incoming is not None:
             fraction = 0.
             if self._incident:
@@ -1931,6 +1941,36 @@ class Core:
             # Splitting one current between terminals must preserve the area.
             turn = timewaves.bond_current(v, z, nbr) - timewaves.bond_current(u, old, nbr)
             self._deposit(self.ME[0], self._ME_tot, turn * (GRAIN_S / TAU_S))
+
+    def _simultaneous(self, waves, sources):
+        """Один фронт MA. Все фазы читают связи до записи общего приращения."""
+        torch, dev = torch_device()
+        nbr = self._lat.nbr
+        z = torch.stack([phase for phase, _ in waves])
+        u = torch.stack(sources)
+        strength = sum(a for _, a in waves)
+        power = sum(a*a for _, a in waves)
+        levels = np.asarray([a for _, a in waves], dtype=np.float64)
+        rest = strength - levels
+        step = -np.expm1(-GRAIN_S * levels * rest / (strength * TAU_S))
+        floor = np.sqrt(np.maximum(1e-24, power - levels**2)) if len(waves) > 2 else rest
+        a, rate, scale = torch.as_tensor(np.stack((levels, step, floor)), dtype=z.real.dtype, device=dev).unsqueeze(2)
+        contacts = z * a
+        total = contacts.sum(0)
+        ops = parallel_bonds.kernels(self._MA_tot, nbr, u)
+        prior = parallel_bonds.read(self._MA_tot, nbr, u, ops)
+        projections = (z.conj() * prior).real.sum(1, keepdim=True) / self.n
+        predictions = a * (prior - z * projections)
+        delta = None
+        if len(waves) > 1:
+            # Independent inputs add powers. Coherent inputs give at most
+            # one full image. Each input sees only the other receptors.
+            other = total - contacts
+            if len(waves) > 2:
+                scale = torch.maximum(other.norm(dim=1, keepdim=True) * self.x_min, scale)
+            error = (other / scale.clamp_min(1e-30) - prior) * rate
+            delta = parallel_bonds.write(nbr, u, error, ops)
+        return total, contacts, u * a, predictions, delta
 
     def _together(self, on, body, elastic=()):
         """Общее время входов. Каждый из них пишет в MA волну остальных без собственной."""
@@ -1964,13 +2004,16 @@ class Core:
         waves.extend(felt)
         if not waves:
             self._front = None
-            return
-        total = sum(a * z for z, a in waves)
-        strength = sum(a for _, a in waves)
-        # Все входы видят одни и те же H и MA до прихода фронта.
-        prior = [self._read_hop(self._MA_tot, u) for u in sources]
-        predictions = [a * self._residual(z, y) for (z, a), y in zip(waves, prior)]
+            return None, ()
+        total, contacts, modes, predictions, delta = self._simultaneous(waves, sources)
         eye, ear, skin = self.medium.sites
+        # A phrase must use the very same receptor currents. By the time
+        # echo.observe runs the clock already points at the next grain.
+        receptors = []
+        if sound:
+            acoustic = contacts[:len(sound)].sum(0)
+            receptors.append(acoustic)
+            self.H[ear] = self.medium.terminal(acoustic, EAR)
         # Keep the indices into the shared, pre-write MA read. An internal
         # word or an identity recalled alongside a view is not a receptor.
         optical = list(range(len(sound), len(sound) + len(light)))
@@ -1984,14 +2027,18 @@ class Core:
         if views:
             # Retinal currents are already wired. Directly presented views
             # are assembly codes, with their own coherent projection.
-            drive = self.medium.terminal(sum(a*z for z, a in light), EYE) if light else 0
+            drive = 0
+            if light:
+                retinal = contacts[len(sound):len(sound) + len(light)].sum(0)
+                receptors.append(retinal)
+                drive = self.medium.terminal(retinal, EYE)
             if len(views) > len(light):
                 drive = drive + self.medium.project(sum(a*z for z, a in views[len(light):]))
             self.H[eye] = drive
         if felt:
-            self.H[skin] = self.medium.terminal(sum(a * z for z, a in felt), SKIN)
-        if self._incident:
-            self.H[ear] = self.medium.terminal(sum(a * z for z, a in sound), EAR)
+            tactile = contacts[-len(felt):].sum(0)
+            receptors.append(tactile)
+            self.H[skin] = self.medium.terminal(tactile, SKIN)
         # В порядке участвуют сами рецепторы. Имя, образ по памяти и сон
         # не становятся новым наблюдением и не учат моторные связи.
         # Слово возбуждает MA до встречи с ощущениями того же зерна.
@@ -2000,39 +2047,27 @@ class Core:
                  for i, r in enumerate(held) if self._key_at[r].startswith(_AREAS[WORD])]
         seen = sound + views + felt
         if seen:
-            indices = [*range(len(sound)), *optical, *range(len(waves)-len(felt), len(waves))]
-            self._turn(seen, sum(a for _, a in seen), [predictions[i] for i in indices],
-                       [sources[i] for i in indices], sum(words), optical=len(views))
+            indices = [*optical, *range(len(waves)-len(felt), len(waves))]
+            # The common case is a contiguous front. Do not gather it through
+            # a host-side index list (or accidentally include an internal word).
+            select = slice(len(sound), None) if len(indices) + len(sound) == len(waves) else indices
+            incoming = [*predictions[:len(sound)].unbind(), *predictions[select].unbind()]
+            self._turn(seen, sum(a for _, a in seen), incoming,
+                       (contacts[select], modes[select]), sum(words), optical=len(views))
         else:
             self._front = None
             if words:
                 self._expect(sum(words))
         # Направление внимания даёт прогноз. Его амплитуда — корень из доли
         # энергии входа, которую вернувшаяся волна сняла с общего остатка.
-        prediction = sum(predictions)
+        prediction = predictions.sum(0)
         r, _, e = self.counterwave(total, prediction)
         released = ((r - e).conj() @ (r + e)).real.clamp_min(0)
         forecast = prediction * (released.sqrt() / total.norm().clamp_min(1e-12))
         # Все встречные токи зерна видят одну подвижность быстрого слоя.
-        delta = None
-        power = sum(w*w for _, w in waves)
-        for (z, a), y, u in zip(waves, prior, sources):
-            rest = strength - a
-            if rest <= 0:
-                continue
-            step = -np.expm1(-GRAIN_S * a * rest / (strength * TAU_S))
-            # Независимые входы складывают мощности. Совпавшие волны дают
-            # не более одного полного образа, противофаза остаётся погашенной.
-            other = total - a * z
-            scale = rest
-            if len(waves) > 2:
-                scale = (other.norm() * self.x_min).clamp_min(np.sqrt(max(1e-24, power - a*a)))
-            error = other / scale - y
-            current = timewaves.bond_current(u, error * step, self._lat.nbr)
-            delta = current if delta is None else delta + current
         if delta is not None:
             self._deposit(self.MA[0], self._MA_tot, delta)
-        return forecast
+        return forecast, receptors
 
     # ── жизнь зёрнами ──
     def live_to(self, t: float, pressure: float = 0.0) -> list:
@@ -2094,8 +2129,10 @@ class Core:
                     body[r] = min(float(np.sqrt(self.n)), body.get(r, 0.0) + s_val)
                     if spring:
                         elastic.add(r)
-            for r, strength in body.items():
-                aff[r] = strength
+            skin_rows = None
+            if body:
+                skin_rows = torch.as_tensor(list(body), dtype=torch.long, device=dev)
+                aff[skin_rows] = torch.as_tensor(list(body.values()), dtype=aff.dtype, device=dev)
             k_seg, lit = self._k, []
             for s_ev in self._src:
                 if s_ev[2] == k_seg:
@@ -2108,7 +2145,7 @@ class Core:
                 if self._pending is not None:
                     self._dissipate(pressure)
                 if k == k_seg:
-                    self._forecast = self._together(on, body, elastic)
+                    self._forecast, receptors = self._together(on, body, elastic)
                 if m > 0:
                     code = self._step_grain(ci, forced, free, aff, new, pressure)
                     lit.append(code)
@@ -2124,7 +2161,7 @@ class Core:
                 codes = torch.stack(lit).cpu().numpy()
                 out += [((k_seg + i + 1) * GRAIN_S, [(self._key_at[j], int(row[j])) for j in np.flatnonzero(row)])
                         for i, row in enumerate(codes)]
-            echo.observe(self, on, body, free)
+            echo.observe(self, on, receptors, skin_rows, free)
             self._incident.clear()
             h = holds.cpu().numpy()
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]

@@ -13,7 +13,7 @@ from body.self_motion import Body
 from body.vestibular import Vestibular
 from memory.field import BeliefCore
 from world.room import RoomBody, RoomRun, telemetry
-from world.room_link import (DT, DUAL_PORTS, DUAL_SENSES, PORTS, SENSES, SHAPE, SUBSTEPS,
+from world.room_link import (DT, DUAL_PORTS, DUAL_SENSES, PHYSICS_HZ, PORTS, SENSES, SHAPE, SUBSTEPS,
                              DriveHistory, Observation, Room, command)
 
 
@@ -160,6 +160,9 @@ class DualBodyTests(TestCase):
             ]:
                 self.rt.world_state = saved
                 run = RoomRun(self.rt, **options)
+                self.assertTrue(run.room.startup["continuous"])
+                self.assertEqual(run.room.wall_hz, PHYSICS_HZ)
+                self.assertEqual(run.state()["pace"], "realtime")
                 self.assertEqual(run.room.ports, ports)
                 self.assertEqual(run.learner.ports, ports)
                 self.assertEqual(run.room.senses, run.learner.senses)

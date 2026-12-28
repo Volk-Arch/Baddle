@@ -52,7 +52,7 @@
 #world-branches summary { cursor:pointer; width:fit-content; }
 #world-branches summary:hover, #world-result { color:#aaf7dc; }
 #world-branches .drive-btn:disabled { opacity:.55; cursor:default; }
-#world-list, #world-site { color-scheme:dark; }
+#world-list, #world-site, #world-pace { color-scheme:dark; }
 #rw-stage canvas { width:100%; height:100%; position:absolute; inset:0; pointer-events:none; }
 #rw-caption { font-size:13px; color:#d4e3eb; line-height:1.6; margin:10px 0 0; }
 #rw-service { padding:12px; margin:12px 0; background:#101319; border:1px solid #2a3844; border-radius:12px; }

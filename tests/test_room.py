@@ -166,6 +166,10 @@ class PhysicsTests(TestCase):
                     time.sleep(.1)
                 state = client.get(url + "drive/state").json
                 self.assertIsNone(state["error"], rt.drive_run.error_tb)
+                self.assertEqual(state["pace"], "realtime")
+                self.assertEqual(state["stats"]["wall_hz"], 60)
+                self.assertAlmostEqual(state["stats"]["interval_s"], state["stats"]["ticks"] / 60)
+                self.assertAlmostEqual(state["stats"]["body_s"], state["stats"]["substrate_s"])
                 self.assertTrue(state["paired"])
                 self.assertGreaterEqual(state["range"][1], 4)
                 self.assertEqual(client.get(url + "drive/frame.jpg").mimetype, "image/jpeg")

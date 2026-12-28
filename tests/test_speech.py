@@ -248,6 +248,25 @@ class SpeechTests(TestCase):
         bc.wake_at(0, slept=28800)
         self.assertEqual(set(bc.now().provenance(key)[0]), {fragment, "вещь:вид"})
 
+    def test_stream_scene_uses_simultaneous_light_even_with_next_frame_queued(self):
+        from house.device import torch_device
+        from memory.crystal import EAR
+        torch, _ = torch_device()
+        bc = self.bc
+        first, second = self.rng.normal(size=(2, 32))
+        bc.retina(first, 0, GRAIN_S)
+        bc.retina(second, GRAIN_S, 2*GRAIN_S)
+        sound = bc._z(self.rng.uniform(0, 2*np.pi, bc.n))
+        heard = .3 * bc.medium.wire(sound.sgn(), EAR)
+        for grain in (0, 1):
+            light, k, _, level = bc._light[0]
+            self.assertEqual(k, grain)
+            bc.incident(sound, .3, stream=grain)
+            bc.live_to((grain + 1) * GRAIN_S)
+            span, outer, _ = bc._scene[grain]
+            self.assertEqual(span, 1)
+            torch.testing.assert_close(outer[0], heard + level*light)
+
     def test_stream_scene_includes_sound_and_body_before_word_closure(self):
         from memory import echo
         bc = self.bc

@@ -237,16 +237,26 @@ def api_sim_drive_start():
 
 
 def _start():
-    """Body: {source: "camera" (index) | "record" (record — required, n, loop) | none — the live world (duration_s, fps,
-    spawn, carla_port); restart}; one session at a time, each source at its own pace; a run declares itself on start."""
+    """Start one source at a time. Use restart to replace the current source.
+
+    World/room accepts spawn, fork and pace (realtime by default, adaptive or lockstep).
+    Camera takes index, record requires record and accepts n and loop. Without a source
+    the live CARLA run accepts duration_s, fps, spawn and carla_port.
+    """
     data = request.get_json(silent=True) or {}
-    rt = get_runtime()
     sources = (None, "room", "world", "ttt", "dot", "camera", "record", "carla", "free_run")
     if not isinstance(data, dict) or data.get("source") not in sources:
         return jsonify(ok=False, error="Неизвестный источник"), 400
-    from world.room_link import SITES
-    if data.get("source") in ("room", "world") and data.get("spawn", "continue") not in ("continue", *SITES):
-        return jsonify(ok=False, error="Нет такой стартовой точки"), 400
+    is_world = data.get("source") in ("room", "world")
+    if is_world:
+        from world.room_link import PHYSICS_HZ, SITES
+        spawn = data.get("spawn", "continue")
+        if spawn not in ("continue", *SITES):
+            return jsonify(ok=False, error="Нет такой стартовой точки"), 400
+        pace = data.get("pace", "realtime")
+        if not isinstance(pace, str) or pace not in ("realtime", "adaptive", "lockstep"):
+            return jsonify(ok=False, error="Для pace укажите realtime, adaptive или lockstep"), 400
+    rt = get_runtime()
     existing = rt.drive_run
     if existing is not None and existing.is_alive():
         if not data.get("restart"):
@@ -255,14 +265,15 @@ def _start():
         if existing.is_alive():
             return jsonify({"ok": False, "error": "Предыдущий источник ещё останавливается"}), 409
     # органу не дано знать, откуда пара
-    if data.get("source") in ("room", "world"):
+    if is_world:
         from world.room import RoomRun
         try:
-            run = RoomRun(rt, spawn=data.get("spawn", "continue"), fork=data.get("fork") is True)
+            run = RoomRun(rt, spawn=spawn, fork=data.get("fork") is True,
+                          continuous=pace != "lockstep", wall_hz=None if pace == "adaptive" else PHYSICS_HZ)
         except (OSError, ValueError) as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
         run.start()
-        return jsonify({"ok": True, "mode": "room"})
+        return jsonify({"ok": True, "mode": "room", "pace": pace})
     if data.get("source") == "ttt":
         from world.arcade import TTTRun
         run = TTTRun(rt, human=bool(data.get("human", False)))

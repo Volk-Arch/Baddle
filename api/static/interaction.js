@@ -153,7 +153,12 @@ function attachServerDriveView() {
         if (res.mode === 'dot' && res.stats) {
           extra = ` · ${res.stats.phase || ''} · приездов: ${res.stats.arrivals || 0} · ударов: ${res.stats.blows || 0}`;
         } else if (res.mode === 'room') {
-          extra = ' · ' + (res.stats.body_s || 0).toFixed(1) + ' с мира · касаний руки ' + (res.stats.touches || 0) + ' · коррекций MM ' + (res.stats.updates || 0);
+          const s = res.stats;
+          extra = ' · ' + (s.body_s || 0).toFixed(1) + ' с мира';
+          if (s.wall_hz) extra += ' · физика ' + s.wall_hz + ' Гц';
+          if (res.pace === 'lockstep') extra += ' · пошагово';
+          if (s.interval_s) extra += ' · между кадрами ' + s.interval_s.toFixed(1) + ' с';
+          extra += ' · касаний руки ' + (s.touches || 0) + ' · коррекций MM ' + (s.updates || 0);
           const p = res.stats.prediction;
           if (p) extra += ' · ошибка ' + p.error.toFixed(3) + ' при изменении ' + p.observed.toFixed(3);
           extra += ' · ' + (res.web ? 'Википедия доступна' : 'офлайн');
@@ -239,7 +244,12 @@ async function startSource(id, fork = false) {
     if (b) b.classList.toggle('primary', k === id);
   });
   srvState.say = src.say;                       // подпись состояния — имя ИСТОЧНИКА, не действия
-  const body = id === 'src-room' ? { ...src.body, spawn: document.getElementById('world-site').value, fork } : src.body;
+  const body = id === 'src-room' ? {
+    ...src.body,
+    spawn: document.getElementById('world-site').value,
+    pace: document.getElementById('world-pace').value,
+    fork,
+  } : src.body;
   await startServerDrive({ body, say: src.say });
 }
 

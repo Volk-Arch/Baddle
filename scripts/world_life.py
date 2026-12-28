@@ -21,7 +21,29 @@ sys.path.insert(0, str(ROOT))
 from house.runtime import Runtime
 from world.room import RoomRun
 from world import mentor_voice
-from world.room_link import installation, SITES
+from world.room_link import installation, PHYSICS_HZ, SITES
+
+
+def parse_life_args(parser, argv=None):
+    """The world and mentor recorders use the same physics clock options."""
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--continuous", action="store_true", default=True,
+                      help="Keep the drives running between observations (default).")
+    mode.add_argument("--lockstep", action="store_false", dest="continuous",
+                      help="Advance a single exposure per observation.")
+    pace = parser.add_mutually_exclusive_group()
+    pace.add_argument("--wall-hz", type=int, metavar="HZ",
+                      help=f"Physics ticks per wall second (1–{PHYSICS_HZ}, default {PHYSICS_HZ}).")
+    pace.add_argument("--adaptive", action="store_true",
+                      help="Adjust the wall clock to the learner's processing time.")
+    args = parser.parse_args(argv)
+    if not args.continuous and (args.adaptive or args.wall_hz is not None):
+        parser.error("--lockstep cannot be combined with --adaptive or --wall-hz")
+    if args.wall_hz is not None and not 1 <= args.wall_hz <= PHYSICS_HZ:
+        parser.error(f"--wall-hz must be between 1 and {PHYSICS_HZ}")
+    if args.continuous and not args.adaptive and args.wall_hz is None:
+        args.wall_hz = PHYSICS_HZ
+    return args
 
 
 def stamp():
@@ -70,7 +92,8 @@ def freeze(out):
 
 class ObservedLife(RoomRun):
     """The observer never writes to the learner's state or action."""
-    def __init__(self, rt, site, out, seconds, frames, log, *, continuous=False, velocity=None, wall_hz=None):
+    def __init__(self, rt, site, out, seconds, frames, log, *, continuous=True, velocity=None,
+                 wall_hz=PHYSICS_HZ):
         # Both clocks use the same servos. Lockstep advances exactly six ticks per frame.
         super().__init__(rt, spawn=site, continuous=continuous, velocity=velocity, wall_hz=wall_hz)
         self.output, self.duration = out, seconds
@@ -161,7 +184,7 @@ class ObservedLife(RoomRun):
                   self.writes[-1]["result"]["ok"], flush=True)
 
 
-def main(out, seconds, site, web, *, resume=None, limit=None, feed=False, continuous=False):
+def main(out, seconds, site, web, *, resume=None, limit=None, feed=False, continuous=True, wall_hz=PHYSICS_HZ):
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     os.environ["BADDLE_WORLD_WEB"] = "1" if web else "0"
@@ -180,12 +203,13 @@ def main(out, seconds, site, web, *, resume=None, limit=None, feed=False, contin
         mentor_voice.prepare(installation()[0])
     digest = freeze(out)
     write(out / "run.json", dict(started=stamp(), seconds=seconds, site=site, web=web, source=digest,
-                                  control="reciprocal-mm",parent=parent,limit=limit,feed=feed,continuous=continuous))
+                                  control="reciprocal-mm", parent=parent, limit=limit, feed=feed,
+                                  continuous=continuous, wall_hz=wall_hz if continuous else None))
     initial = rt.save(out / "initial.baddle",activate=False)
     if not initial["ok"]:
         raise RuntimeError(initial["error"])
     with (out / "views.bin").open("xb") as video, (out / "timeline.jsonl").open("x", encoding="utf8") as log:
-        run = ObservedLife(rt, site, out, seconds, video, log, continuous=continuous)
+        run = ObservedLife(rt, site, out, seconds, video, log, continuous=continuous, wall_hz=wall_hz)
         run.stop_after=limit
         run.start()
         run.thread.join()
@@ -200,7 +224,7 @@ def main(out, seconds, site, web, *, resume=None, limit=None, feed=False, contin
         print("Finished", run.frames, run.summary, flush=True)
 
 
-if __name__ == "__main__":
+def cli(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--seconds", type=int, default=7200)
@@ -209,13 +233,16 @@ if __name__ == "__main__":
     parser.add_argument("--feed",action="store_true",help="Start automatic educational programming with --web.")
     parser.add_argument("--resume",type=Path,help="Branch from a trusted bundle with an existing world.")
     parser.add_argument("--steps",type=int,help="Also stop after this many observations.")
-    parser.add_argument("--continuous", action="store_true", help="Keep the 60 Hz drives running between observations.")
-    args = parser.parse_args()
+    args = parse_life_args(parser, argv)
     if args.seconds < 1:
         parser.error("--seconds must be positive")
     if args.steps is not None and args.steps<1:
         parser.error("--steps must be positive")
     if args.feed and not args.web:
         parser.error("--feed requires --web")
-    main(args.out, args.seconds, args.site, args.web, resume=args.resume,limit=args.steps,
-         feed=args.feed,continuous=args.continuous)
+    main(args.out, args.seconds, args.site, args.web, resume=args.resume, limit=args.steps,
+         feed=args.feed, continuous=args.continuous, wall_hz=args.wall_hz)
+
+
+if __name__ == "__main__":
+    cli()

@@ -209,6 +209,11 @@
               <option value="night">Ночной город</option>
             </optgroup>
           </select>
+          <select id="world-pace" class="drive-btn" aria-label="Темп города" title="Непрерывно — 60 тактов физики в секунду без ожидания ответа.&#10;Автотемп — город движется непрерывно и подстраивается под скорость Baddle.&#10;Ждать ответа Baddle — каждые 100 мс город останавливается до следующей команды.">
+            <option value="realtime" selected>Непрерывно · 60 Гц</option>
+            <option value="adaptive">Автотемп</option>
+            <option value="lockstep">Ждать ответа Baddle</option>
+          </select>
           <button id="src-room" type="button" class="drive-btn primary" title="Запустить выбранную сцену с камерами REWIND">▶ Baddle World</button>
           <button id="src-ttt-human" type="button" class="drive-btn" title="Крестики-нолики 3×3: ты играешь за O кликом, Baddle — за X своим глазом">🎮 Крестики-нолики</button>
           <button id="src-dot" type="button" class="drive-btn" title="Жетон и цель: Baddle сам учится вести красный жетон к синей цели своим взглядом">🎯 Точка (моторика)</button>

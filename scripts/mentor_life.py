@@ -20,9 +20,9 @@ sys.path.insert(0, str(ROOT))
 from house.runtime import Runtime
 from memory.core import TAU_S
 from memory.night import SLEEP_S
-from scripts.world_life import ObservedLife, freeze, stamp, write
+from scripts.world_life import ObservedLife, freeze, parse_life_args, stamp, write
 from world import mentor_voice
-from world.room_link import DT, SITES, installation
+from world.room_link import DT, PHYSICS_HZ, SITES, installation
 
 
 class ExpectationTrace:
@@ -158,8 +158,8 @@ class ObservedRuntime(Runtime):
 
 
 class Lesson(ObservedLife):
-    def __init__(self, rt, out, seconds, images, log, audio, continuous, velocity=None, *, right=None,
-                 wall_hz=None, site="lesson"):
+    def __init__(self, rt, out, seconds, images, log, audio, continuous=True, velocity=None, *, right=None,
+                 wall_hz=PHYSICS_HZ, site="lesson"):
         super().__init__(rt, site, out, seconds, images, log, continuous=continuous, velocity=velocity,
                          wall_hz=wall_hz)
         self.audio = audio
@@ -215,7 +215,7 @@ def save(rt, target):
     return result
 
 
-def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None, site="lesson"):
+def main(out, seconds, continuous=True, *, velocity=None, wall_hz=PHYSICS_HZ, site="lesson"):
     os.environ.update(BADDLE_WORLD_WEB="0", BADDLE_WORLD_FEED="0")
     if site in mentor_voice.SITES:
         mentor_voice.prepare(installation()[0])
@@ -232,7 +232,8 @@ def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None, site="le
     rt.speech_mode = "wave"
     rt.use_text_labels = rt.substrate.belief_core._use_labels = False
     write(out/"run.json", dict(started=stamp(), seconds=seconds, site=site, web=False,
-                                continuous=continuous, wall_hz=wall_hz, velocity=bool(velocity), effort=velocity is None,
+                                continuous=continuous, wall_hz=wall_hz if continuous else None,
+                                velocity=bool(velocity), effort=velocity is None,
                                 source=sha256(manifest.read_bytes()).hexdigest(),
                                 control="reciprocal-mm", feed=False, parent=None, arms=2,
                                 voice="wave", labels=False, audio_rate=mentor_voice.RATE))
@@ -261,19 +262,19 @@ def main(out, seconds, continuous=True, *, velocity=None, wall_hz=None, site="le
     print("Finished", life.frames, "frames,", len(life.sleeps), "sleeps", flush=True)
 
 
-if __name__ == "__main__":
+def cli(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--site", choices=SITES, default="lesson", help="Starting site in Baddle World")
     parser.add_argument("--seconds", type=int, default=900, help="Wall time per lesson (default 15 minutes)")
-    parser.add_argument("--lockstep", action="store_true")
-    parser.add_argument("--wall-hz", type=int, help="Fixed physics ticks per wall second (1–60, default adaptive)")
     parser.add_argument("--servo", choices=("effort", "velocity", "position"), default="effort",
                         help="Active effort against passive joints, or either legacy servo")
-    args = parser.parse_args()
+    args = parse_life_args(parser, argv)
     if args.seconds <= 0:
         parser.error("Expected positive duration")
-    if args.wall_hz is not None and (not 1 <= args.wall_hz <= 60 or args.lockstep):
-        parser.error("--wall-hz requires continuous physics and a value between 1 and 60")
-    main(args.out, args.seconds, not args.lockstep, site=args.site,
+    main(args.out, args.seconds, continuous=args.continuous, site=args.site,
          velocity=None if args.servo == "effort" else args.servo == "velocity", wall_hz=args.wall_hz)
+
+
+if __name__ == "__main__":
+    cli()

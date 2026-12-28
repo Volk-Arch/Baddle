@@ -51,16 +51,14 @@ def _scene_wave(trace, span):
     return (total + 1j * (turn / span)) / span
 
 
-def observe(bc, on, body, free):
+def observe(bc, on, receptors, skin_rows, free):
     """Два встречных тока за одно зерно фразы. Внешний вход и достроенное полем."""
     from memory.core import _AREAS, PLACE, THING, WORD
     streams = {s for _, _, s, _ in bc._incident if s is not None}
     streams.update(e.stream for e in on if e.wave is not None and bc._key_at[e.row].startswith(_AREAS[WORD]))
     if not streams:
         return
-    senses = [a*bc.medium.wire(z.sgn(), EAR) for z, a, _, _ in bc._incident]
-    senses.extend(a*z for z, k, _, a in bc._light if k == bc._k)
-    senses.extend(bc.Z[r] * (a*bc.x_min) for r, a in body.items() if a > 0.)
+    senses = list(receptors)
     inside = []
     for r, _, _, z, dream, _, derived in on:
         if dream or derived:
@@ -72,8 +70,8 @@ def observe(bc, on, body, free):
     # Прогноз до записи встречи, после вычитания предъявленного. Учитываем лишь ожившие сборки.
     if bc._forecast is not None:
         activity = bc.x[:bc._m] * free[:bc._m]
-        if body:
-            activity[list(body)] = 0  # афферентный вход тела идёт отдельно от зажатых строк
+        if skin_rows is not None:
+            activity[skin_rows] = 0  # афферентный вход тела идёт отдельно от зажатых строк
         rows = activity.nonzero().flatten()
         if rows.numel():
             torch, _ = torch_device()

@@ -11,7 +11,7 @@ from memory.core import GRAIN_S, grain_of, grain_weights
 from world.rewind import Rewind
 from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
-from world.room_link import DT, SUBSTEPS, SENSES, LOAD_SENSES, DriveHistory, Observation, Room, anatomy
+from world.room_link import DT, PHYSICS_HZ, SUBSTEPS, SENSES, LOAD_SENSES, DriveHistory, Observation, Room, anatomy
 from world.sources import _RunBase
 from world import mentor_voice
 from world.vocal_feedback import VocalFeedback
@@ -283,7 +283,7 @@ def telemetry(frame, applied, learner=None):
 class RoomRun(_RunBase):
     """New runs have two arms. Resume keeps the saved anatomy and servo mode."""
     def __init__(self, rt, spawn="continue", *, fork=False, continuous=True, dual=None, velocity=None, effort=None,
-                 wall_hz=None):
+                 wall_hz=PHYSICS_HZ):
         self._init_readout(rt)
         saved = rt.world_state if spawn == "continue" else None
         if dual is None:
@@ -293,6 +293,8 @@ class RoomRun(_RunBase):
         self.fork = fork
         self.kiosk = Kiosk() if os.environ.get("BADDLE_WORLD_WEB") == "1" else None
         self.continuous = continuous
+        self.pace = ("lockstep" if not continuous else "adaptive" if wall_hz is None
+                     else "realtime" if wall_hz == PHYSICS_HZ else "fixed")
         if effort is None and velocity is None and not saved:
             effort = True
         self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous, dual=dual,
@@ -309,6 +311,18 @@ class RoomRun(_RunBase):
 
     def _loop(self):
         try:
+            if self.continuous:
+                # Build fixed optical geometry and device code before the
+                # first servo tick. No synthetic exposure or time passes.
+                from memory import parallel_bonds
+                from vision.eye import RINGS, SPOKES
+                bc = self.rt.substrate.belief_core
+                bc.prepare(self.rt.place.layout_width())
+                bc.prepare(RINGS * SPOKES)
+                bc.prepare(2 * RINGS * SPOKES, spatial=True)
+                parallel_bonds.prepare(bc.H.device)
+                if self.stop_event.is_set():
+                    return
             if self.speaker:
                 self.rt.subscribe(self.speaker)
             with self.room as room:
@@ -355,12 +369,13 @@ class RoomRun(_RunBase):
                     if self.kiosk and frame.query and not frame.query.startswith("@"):
                         room.answer = self.kiosk.lookup(frame.query)
                     self.stats = dict(telemetry(frame, applied, self.learner), nights=nights)
-                    self.stats.update(ticks=ticks, intent=frame.state["servo"]["intent"],
+                    interval = ticks / PHYSICS_HZ
+                    self.stats.update(ticks=ticks, interval_s=interval, intent=frame.state["servo"]["intent"],
                                       previous_ticks=frame.history.previous_ticks)
                     if self.continuous:
                         self.stats["wall_hz"] = frame.state["wall_hz"]
                     self.rewind.push(frame.seq, frame.views, self.stats, pcm=heard.pcm)
-                    self._tick_done(frame.senses.left, ticks * DT / SUBSTEPS)
+                    self._tick_done(frame.senses.left, interval)
         except Exception as exc:
             self._fail(exc, "Baddle World: ")
         finally:
@@ -377,4 +392,4 @@ class RoomRun(_RunBase):
 
     def state(self):
         return {**super().state(), "mode": "room", "stats": self.stats, "range": self.rewind.limits(),
-                "dt": DT, "web": self.kiosk is not None}
+                "dt": DT, "pace": self.pace, "web": self.kiosk is not None}
