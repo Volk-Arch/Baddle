@@ -94,6 +94,40 @@ class GazeTransportTests(TestCase):
         gaze._inhibition(field, SimpleNamespace(gaze=(0., 0.)), DT)
         self.assertAlmostEqual(gaze.ior[target], np.exp(-DT / IOR_TAU_S))
 
+    def test_retina_and_motor_run_between_field_updates_without_double_turn(self):
+        bc = BeliefCore(512, k_bonds=16)
+        with patch.object(Substrate, "fresh", return_value=Substrate(Hippocampus(), bc)):
+            rt = Runtime(auto_load=False)
+        learner = RoomBody(rt)
+        frame = np.full(SHAPE, 128, np.uint8)
+
+        def packet(pan, tilt, fast=False):
+            skin = np.zeros((SUBSTEPS, len(SENSES)))
+            skin[:, SENSES.index("pan")] = pan / 1.4
+            skin[:, SENSES.index("tilt")] = tilt / 1.32
+            history = DriveHistory(np.zeros((SUBSTEPS, len(PORTS))), skin, SUBSTEPS)
+            learner.respond(Observation(frame, frame, {}, np.zeros(2205, np.float32)), history, retinal_only=fast)
+
+        packet(0., -.59)
+        initial = rt.gaze.held = rt.gaze.eye
+        with patch.object(bc, "motor_flow", wraps=bc.motor_flow) as motor, \
+                patch.object(bc, "retina", wraps=bc.retina) as retina, \
+                patch.object(rt.gaze, "next", wraps=rt.gaze.next) as attention:
+            packet(.06, -.55, fast=True)
+            np.testing.assert_allclose(rt.gaze.eye, stationary(initial, pose(0., -.59), pose(.06, -.55))[0], atol=1e-12)
+            self.assertTrue(retina.called)
+            self.assertFalse(attention.called)
+            self.assertEqual(motor.call_count, 1)
+            packet(.12, -.48)
+            self.assertEqual(motor.call_count, 2)
+            self.assertEqual(attention.call_count, 1)
+            self.assertAlmostEqual(attention.call_args.args[-1], 2 * DT)
+        expected = stationary(initial, pose(0., -.59), pose(.12, -.48))[0]
+        np.testing.assert_allclose(rt.gaze.held, expected, atol=1e-12)
+        np.testing.assert_allclose(rt.vision._inner.source_at([expected])[0], initial, atol=1e-12)
+        self.assertAlmostEqual(rt._frame_dt, DT)
+        self.assertAlmostEqual(rt._clock, 3 * DT)
+
     def test_delayed_packet_keeps_fixation_and_separates_time_from_exposure(self):
         bc = BeliefCore(512, k_bonds=16)
         with patch.object(Substrate, "fresh", return_value=Substrate(Hippocampus(), bc)):

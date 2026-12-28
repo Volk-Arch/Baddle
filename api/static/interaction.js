@@ -155,9 +155,15 @@ function attachServerDriveView() {
         } else if (res.mode === 'room') {
           const s = res.stats;
           extra = ' · ' + (s.body_s || 0).toFixed(1) + ' с мира';
-          if (s.wall_hz) extra += ' · физика ' + s.wall_hz + ' Гц';
+          if (s.wall_hz) {
+            extra += ' · физика ' + s.wall_hz + ' Гц';
+            if (s.target_hz && s.wall_hz < s.target_hz) extra += ' из ' + s.target_hz;
+          }
           if (res.pace === 'lockstep') extra += ' · пошагово';
           if (s.interval_s) extra += ' · между кадрами ' + s.interval_s.toFixed(1) + ' с';
+          if (s.pending != null) {
+            extra += ' · в очереди ' + s.pending + ' · разборов ' + s.recognitions + ' · команд ' + s.commands;
+          }
           extra += ' · касаний руки ' + (s.touches || 0) + ' · коррекций MM ' + (s.updates || 0);
           const p = res.stats.prediction;
           if (p) extra += ' · ошибка ' + p.error.toFixed(3) + ' при изменении ' + p.observed.toFixed(3);

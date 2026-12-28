@@ -30,6 +30,8 @@
 #rewind button[aria-pressed=true] { color: #aaf7dc; background: #153c37; border-color: #22685c; }
 #rw-stage { position: relative; margin-top: 12px; aspect-ratio: 16/9; border-radius: 9px; overflow: hidden; }
 #rw-img { display: block; width: 100%; cursor: crosshair; }
+#rw-fovea { position: absolute; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #6affda;
+  box-shadow: 0 0 0 1px #111b, inset 0 0 0 1px #111b; transform: translate(-50%,-50%); pointer-events: none; }
 #rw-marker { position: absolute; box-shadow: 0 0 0 2px #222c; border: 2px solid #ffc77b; width: 15px; height: 15px;
   transform: translate(-50%,-50%); pointer-events: none; }
 #rw-time { position: absolute; left: 12px; top: 12px; font: 12px var(--font-mono); background: #101319dd;

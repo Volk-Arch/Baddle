@@ -145,7 +145,7 @@ class Runtime(PersistenceMixin):
         self.law = law
         return motor_moment(self, law, dt)
 
-    def see(self, frame, frame_right, law: dict, dt: float, *, defer_gaze=False) -> dict:
+    def see(self, frame, frame_right, law: dict, dt: float, *, defer_gaze=False, retinal_only=False) -> dict:
         """Кадр пары ⊕ закон этого кадра → миг глаза (`house/moment.eye_moment`) → след {paired, pulls}. Тело здесь не
         чувствует (поворот копился бы вдвое) и не рулит; увиденное держит свою сборку в поле на `dt`."""
         from body.self_motion import lives
@@ -157,7 +157,7 @@ class Runtime(PersistenceMixin):
         self._fed_at = self._clock
         self.law = law
         self._frame_dt = float(law.get("exposure_s", dt))
-        return eye_moment(self, frame, frame_right, law, dt, defer_gaze=defer_gaze)
+        return eye_moment(self, frame, frame_right, law, dt, defer_gaze=defer_gaze, retinal_only=retinal_only)
 
     def feel(self, felt, dt: float) -> None:
         """Ощущения тела (ключ, волна, сила) тянут подачу среды на время такта `dt`; под замком ядра."""

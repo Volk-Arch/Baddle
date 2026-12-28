@@ -13,7 +13,7 @@ from PIL import Image
 
 from world.rewind import Rewind
 from world.room import RoomBody
-from world.room_link import command, Observation, PORTS, DUAL_PORTS, Room, SENSES, SHAPE, SUBSTEPS
+from world.room_link import command, DT, Observation, PORTS, DUAL_PORTS, Room, SENSES, SHAPE, SUBSTEPS
 
 
 def jpg(level):
@@ -167,7 +167,9 @@ class PhysicsTests(TestCase):
                 state = client.get(url + "drive/state").json
                 self.assertIsNone(state["error"], rt.drive_run.error_tb)
                 self.assertEqual(state["pace"], "realtime")
-                self.assertEqual(state["stats"]["wall_hz"], 60)
+                self.assertEqual(state["stats"]["target_hz"], 60)
+                self.assertTrue(1 <= state["stats"]["wall_hz"] <= 60)
+                self.assertEqual(state["stats"]["ticks"], SUBSTEPS)
                 self.assertAlmostEqual(state["stats"]["interval_s"], state["stats"]["ticks"] / 60)
                 self.assertAlmostEqual(state["stats"]["body_s"], state["stats"]["substrate_s"])
                 self.assertTrue(state["paired"])
@@ -178,6 +180,20 @@ class PhysicsTests(TestCase):
             self.assertFalse(stopped["running"])
             self.assertIsNotNone(rt.drive_run.room.proc.poll())
             first = client.get(url + "rewind/body/1").json["telemetry"]
+            self.assertEqual(first["wall_hz"], 60)
+            self.assertTrue(first["recognized"])
+            self.assertEqual(first["command_id"], 0)
+            # All exposures arrive even when the host has to slow down.
+            overloaded = first["overloaded"]
+            for seq in range(2, state["range"][1] + 1):
+                sample = client.get(url + f"rewind/body/{seq}").json["telemetry"]
+                if not overloaded:
+                    self.assertEqual(sample["wall_hz"], 60)
+                overloaded |= sample["overloaded"]
+                self.assertEqual(sample["ticks"], SUBSTEPS)
+                self.assertEqual(sample["recognitions"], (seq + 1) // 2)
+                self.assertAlmostEqual(sample["body_s"], seq * DT)
+                self.assertAlmostEqual(sample["substrate_s"], seq * DT)
             self.assertEqual(first["motors"], dict.fromkeys(DUAL_PORTS, 0.))
             self.assertEqual(first["ticks"], SUBSTEPS)
             self.assertIn("servo", rt.world_state["physics"])

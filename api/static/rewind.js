@@ -222,6 +222,13 @@ const rewindPanel = (() => {
       } catch { /* The requested frame may have expired. */ }
     }
     if (imageKey !== key) return;
+    const fovea = el('fovea');
+    const ray = offline?.eye && camera === 1 && sample?.fovea_xy;
+    fovea.hidden = !ray || !ray.every(v => v >= 0 && v <= 1);
+    if (!fovea.hidden) {
+      fovea.style.left = 100 * ray[0] + '%';
+      fovea.style.top = 100 * ray[1] + '%';
+    }
     if (!sample?.body) { text.textContent = ''; return; }
     el('map').style.display = sample.pose ? '' : 'none';
     if (sample.pose) {
@@ -243,6 +250,12 @@ const rewindPanel = (() => {
     const route = sample.pose ? 'Пройдено ' + sample.route.toFixed(1) + ' м  ·  на машине ' +
       sample.distance.toFixed(1) + ' м  ·  столкновений ' + sample.hits + '\n' : '';
     text.textContent = route + command + '\nХод ' + b.speed.toFixed(2) + ' м/с  ·  удар ' + pct(b.bump);
+    if (sample.recognized != null) {
+      const stage = sample.recognized ? 'Сетчатка и узнавание' : 'Сетчатка';
+      const angles = sample.gaze?.map(a => (a * 180 / Math.PI).toFixed(1) + '°').join(' / ');
+      const gaze = angles ? '  ·  глаз в голове ' + angles : '';
+      text.textContent += '\n' + stage + gaze + '  ·  команда № ' + sample.command_id;
+    }
     const hands = document.createElement('div');
     hands.className = 'rw-hands';
     const dual = 'left_touch' in b;

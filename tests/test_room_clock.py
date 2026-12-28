@@ -14,11 +14,40 @@ from house.substrate import Substrate
 from memory.core import GRAIN_S, THING
 from memory.field import BeliefCore
 from memory.hippocampus import Hippocampus
-from world.room import RoomBody, sampled_emission
+from world.room import ExposureClock, RoomBody, sampled_emission
 from world.room_link import DT, PORTS, SENSES, SUBSTEPS, DriveHistory, Observation, Room, SHAPE
 
 
 class WallTimeTests(TestCase):
+    def test_queued_light_cannot_starve_recognition_or_speed_up_a_slow_host(self):
+        clock = ExposureClock()
+        periods = [clock.budget(.16, pending=3, hz=60) for _ in range(10)]
+        self.assertTrue(clock.overloaded)
+        self.assertTrue(all(p > .16 for p in periods))
+        self.assertEqual([i for i in range(1, 11) if clock.recognize(i)], [1, 3, 5, 7, 9])
+        for _ in range(10):
+            budget = clock.budget(.06, pending=0, hz=60)
+        self.assertFalse(clock.overloaded)
+        self.assertEqual(budget, DT)
+        self.assertEqual(clock.budget(.06, pending=0, hz=20), .3)
+
+    def test_busy_actuator_keeps_the_latest_intention_without_replaying_old_commands(self):
+        with patch("world.room_link.installation", return_value=(None, None)):
+            room = Room(continuous=True)
+        room.conn = Mock()
+        room._reader = Mock()
+        room.seq = 1
+        room._ack = 0
+        self.assertEqual(room.actuate(dict.fromkeys(PORTS, .1), elapsed=DT), 1)
+        self.assertEqual(room.actuate(dict.fromkeys(PORTS, .2), elapsed=DT), 2)
+        self.assertEqual(room.actuate(dict.fromkeys(PORTS, .3), elapsed=DT), 2)
+        self.assertEqual(room.conn.sendall.call_count, 1)
+        room._ack = 1
+        room._flush_motor()
+        sent = [json.loads(c.args[0]) for c in room.conn.sendall.call_args_list]
+        self.assertEqual([p["command_id"] for p in sent], [1, 2])
+        self.assertEqual([p["intent"][0] for p in sent], [.1, .3])
+
     def test_host_pacing_uses_only_elapsed_computation_and_preserves_tick_units(self):
         def packet(seq, rate):
             servo = dict(intent=[0.]*len(PORTS), speed=[0.]*len(PORTS), integral=dict(ticks=6))

@@ -210,6 +210,15 @@ class Frames:
         self.ropp = ropp
 
 
+def stereo_buffers(shape, fov_deg):
+    """Allocate both colour pyramids for graph capture before the first photograph."""
+    empty = np.zeros(shape, np.uint8)
+    geo = _camgeo({"fov_deg": float(fov_deg), "toe_deg": 0.}, shape[:2])
+    rec = _recorded([("left", empty), ("right", empty)], geo)
+    if rec is not None:
+        return Frames(rec["left"], rec["opp"], rec["right"], geo, ropp=rec["ropp"])
+
+
 def frames(left, right=None, fov_deg: float = CAM[1], toe_deg: float = 0.0, planes: str = "RGB") -> "Frames":
     """Кадры пары → `Frames`, раз на кадр: пирамида от взгляда не зависит, от него — только сетка; у записанной раскладки
     разложение живёт до следующего кадра той же раскладки. Оптика — как у `optics_of`, град; `planes` — порядок плоскостей."""

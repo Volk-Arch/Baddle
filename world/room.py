@@ -3,19 +3,53 @@ from __future__ import annotations
 
 import math
 import os
+import time
+from collections import deque
 from itertools import chain
 
 import numpy as np
 
+from house.laws import MOMENT_S
 from memory.core import GRAIN_S, grain_of, grain_weights
 from world.rewind import Rewind
 from world.kiosk import Kiosk
 from world.terminal import Terminal, key_contacts
-from world.room_link import DT, PHYSICS_HZ, SUBSTEPS, SENSES, LOAD_SENSES, DriveHistory, Observation, Room, anatomy
+from world.room_link import DT, PHYSICS_HZ, SHAPE, SUBSTEPS, SENSES, LOAD_SENSES, DriveHistory, Observation, Room, anatomy
 from world.sources import _RunBase
 from world import mentor_voice
 from world.vocal_feedback import VocalFeedback
 from vision.eye import EYE_ORBIT_DEG, EYE_REST_DEG
+
+
+class ExposureClock:
+    """The eye samples each exposure. Recognition follows the house clock.
+
+    With a full moment of unread light, allow the renderer to yield wall
+    time. Never change the duration of a physics step or skip a sample.
+    """
+    def __init__(self):
+        self.period = round(MOMENT_S / DT)
+        # Measure throughput over one simulated second, including both
+        # kinds of work. A single expensive image must not set the pace.
+        self.costs = deque(maxlen=round(1 / DT))
+        self.overloaded = False
+
+    def recognize(self, seq):
+        return (seq - 1) % self.period == 0
+
+    def budget(self, cost, pending, hz):
+        self.costs.append(cost)
+        mean = sum(self.costs) / len(self.costs)
+        if hz is not None:
+            limit = SUBSTEPS / hz
+            if pending >= self.period:
+                self.overloaded = True
+            elif mean <= limit:
+                self.overloaded = False
+            if not self.overloaded:
+                return limit
+        # Make room for already captured exposures in the same window.
+        return mean * (1 + pending / self.costs.maxlen)
 
 
 def emission(bc, previous, opening):
@@ -170,7 +204,7 @@ class RoomBody:
                 bc.feel(f"тело:room.{axis}.{sign}", self.orbit[axis, sign],
                         k * GRAIN_S, (k + 1) * GRAIN_S, level * float(weights[0]), elastic=True)
 
-    def respond(self, obs: Observation, history: DriveHistory | None = None):
+    def respond(self, obs: Observation, history: DriveHistory | None = None, *, retinal_only=False):
         rt = self.rt
         bc = rt.substrate.belief_core
         if history is not None and history.drive.shape[1] != len(self.ports):
@@ -234,7 +268,8 @@ class RoomBody:
                 rt._fed_at = rt._clock
                 rt.live(DT)
         law["exposure_s"] = DT
-        exposure = rt.see(obs.left, obs.right, law, dt, defer_gaze=True)
+        opts = {"retinal_only": True} if retinal_only else {}
+        exposure = rt.see(obs.left, obs.right, law, dt, defer_gaze=True, **opts)
         self._sense_eye()
         rt.live(DT)
         result = bc.settle_motion(motor, DT)
@@ -277,6 +312,12 @@ def telemetry(frame, applied, learner=None):
                      spatial_overlap=learner.rt.gaze.spatial_overlap)
         if learner.effort:
             stats.update(load_s=learner.load_s, effort=learner.rt.acts.tone)
+        sight = learner.rt.vision._sight
+        if sight is not None:
+            from vision.optics import eye_cams, gaze_frac
+            # Left-camera ray at exposure, before a new fixation. Observer only.
+            ray = sight.gaze[0] + .5 * sight.verge, sight.gaze[1]
+            stats["fovea_xy"] = gaze_frac(ray, SHAPE, 90., eye_cams()[0])
     return stats
 
 
@@ -321,6 +362,8 @@ class RoomRun(_RunBase):
                 bc.prepare(RINGS * SPOKES)
                 bc.prepare(2 * RINGS * SPOKES, spatial=True)
                 parallel_bonds.prepare(bc.H.device)
+                if bc.H.is_cuda:
+                    self.rt.vision.prepare_stereo(SHAPE, 90., self.rt.path)
                 if self.stop_event.is_set():
                     return
             if self.speaker:
@@ -340,22 +383,45 @@ class RoomRun(_RunBase):
                         bc._motor_wave = bc._z(bc._motor_rng.uniform(0, 2*np.pi, bc.n)) * bc.x_min
                 action = {}
                 room.display = self.terminal.tick()
+                voices = {}
+                clock = ExposureClock()
+                overhead = 0.
+                recognitions = 0
+                if self.continuous:
+                    room.start_stream()
                 while not self.stop_event.is_set():
-                    # In live sessions Godot keeps driving while respond() runs.
-                    clips = self.speaker.begin() if self.speaker else ()
-                    frame = room.drive(action or None)
+                    if self.continuous:
+                        frame = room.exposure()
+                    else:
+                        clips = self.speaker.begin() if self.speaker else ()
+                        frame = room.drive(action or None)
+                    started = time.monotonic()
                     if self.stop_event.is_set():
                         break
                     if frame.history is None:
                         raise RuntimeError("Обновите Baddle_World для записи сигналов приводов")
                     ticks = frame.history.ticks
+                    # The mouth and the motor command travel together. Pending
+                    # samples cannot hear speech generated after their capture.
+                    if self.continuous:
+                        clips = voices.pop(frame.state["servo"]["command_id"], ())
                     heard = self.speaker.mix(frame, clips) if self.speaker else frame.senses
                     applied = dict(zip(room.ports, frame.history.drive.mean(0, dtype=np.float64).tolist(), strict=True))
                     room.display = self.terminal.tick(key_contacts(frame.query))
                     with self.rt._core:
                         if bc is not self.rt.substrate.belief_core:
                             raise RuntimeError("Память сменилась во время сеанса. Перезапустите мир.")
-                        action, self.paired = self.learner.respond(heard, frame.history)
+                        retinal_only = self.continuous and not clock.recognize(frame.seq)
+                        action, self.paired = self.learner.respond(heard, frame.history, retinal_only=retinal_only)
+                        recognitions += int(not retinal_only)
+                        if self.continuous:
+                            processed = time.monotonic()
+                            budget = clock.budget(processed - started + overhead, room.pending, room.wall_hz)
+                            if not self.stop_event.is_set():
+                                clips = self.speaker.begin() if self.speaker else ()
+                                serial = room.actuate(action, elapsed=budget)
+                                if clips:
+                                    voices.setdefault(serial, []).extend(clips)
                         # Schedule the house's existing consolidation once per simulated night.
                         current = frame.state["hour"]
                         if hour is not None and hour < 23 <= current:
@@ -374,8 +440,13 @@ class RoomRun(_RunBase):
                                       previous_ticks=frame.history.previous_ticks)
                     if self.continuous:
                         self.stats["wall_hz"] = frame.state["wall_hz"]
+                        self.stats.update(pending=room.pending, commands=room.sent, recognitions=recognitions,
+                                          target_hz=room.wall_hz, overloaded=clock.overloaded,
+                                          recognized=not retinal_only, command_id=frame.state["servo"]["command_id"])
                     self.rewind.push(frame.seq, frame.views, self.stats, pcm=heard.pcm)
                     self._tick_done(frame.senses.left, interval)
+                    if self.continuous:
+                        overhead = time.monotonic() - processed
         except Exception as exc:
             self._fail(exc, "Baddle World: ")
         finally:

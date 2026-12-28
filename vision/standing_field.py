@@ -749,6 +749,23 @@ class InnerEye:
         io.look = look
         return io
 
+    def prepare(self, geo, look, reader, rargs, live):
+        """Allocate and capture the device program without replaying a field step."""
+        self._take_sig(geo)
+        if self.V is None:
+            torch, dev = torch_device()
+            shape = (self._ecc.size, self._alpha.size)
+            self.V = torch.zeros(shape + (self._theta.size,), dtype=torch.complex64, device=dev)
+            self.loom = torch.zeros(shape, dtype=torch.float64, device=dev)
+            self.tex = torch.zeros(self._dev().fine.shape + (self._theta.size,), dtype=torch.float32, device=dev)
+            self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
+            self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
+            self.color_rest = torch.zeros_like(self.lum)
+            self.alive = torch.zeros(shape, dtype=torch.float32, device=dev)
+            self.zl0 = torch.zeros(self._dev().fine.shape + (self._theta.size,), dtype=torch.complex64, device=dev)
+            self.seen0 = torch.zeros(self._dev().fine.shape, dtype=torch.bool, device=dev)
+        return self._recorded(reader, rargs, look, live)
+
     def step(self, geo, look, gaze, verge: float, turn, eye, saccade: bool, forward, reader, rargs, live,
              step_s: float, *, pitch: float = 0.) -> tuple:
         """Шаг мира раз на кадр, ВЗГЛЯД — В НЁМ: глаз читает кадр источника `geo` взглядом `look` (`Eye.look_spec`) у
@@ -762,8 +779,7 @@ class InnerEye:
         источник); прошлого взгляда этого источника нет — сравнивать нечего, 0. Холст впитывает прожитое шагом `step_s`, с,
         в мере магно. Строку взгляда снимает глаз (`look_out` → `Eye.sight_of`). →
         (неожиданность шага; чтения соседа (строка, края) или None)."""
-        torch, dev = torch_device()
-        self._take_sig(geo)
+        io = self.prepare(geo, look, reader, rargs, live)
         g = (float(gaze[0]), float(gaze[1]))
         self._g0, self._pitch = g, float(pitch)
         head = (float(turn[0]), float(turn[1]))
@@ -780,18 +796,6 @@ class InnerEye:
         shape = (self._ecc.size, self._alpha.size)
         cells = shape[0] * shape[1]
         self._foe = foe
-        if self.V is None:
-            # поле рождается пустым первым шагом, ничего не судившим (магно 0)
-            self.V = torch.zeros(shape + (self._theta.size,), dtype=torch.complex64, device=dev)
-            self.loom = torch.zeros(shape, dtype=torch.float64, device=dev)
-            self.tex = torch.zeros(self._dev().fine.shape + (self._theta.size,), dtype=torch.float32, device=dev)
-            self.lum = torch.zeros(self._dev().fine.shape, dtype=torch.float32, device=dev)
-            self.col = torch.zeros(self._dev().fine.shape, dtype=torch.complex64, device=dev)
-            self.color_rest = torch.zeros_like(self.lum)
-            self.alive = torch.zeros(shape, dtype=torch.float32, device=dev)
-            self.zl0 = torch.zeros(self._dev().fine.shape + (self._theta.size,), dtype=torch.complex64, device=dev)
-            self.seen0 = torch.zeros(self._dev().fine.shape, dtype=torch.bool, device=dev)
-        io = self._recorded(reader, rargs, look, live)
         io.ihost.numpy()[:] = (g[0], g[1], float(verge))
         io.inp.copy_(io.ihost, non_blocking=True)
         io.host.numpy()[:] = (prior[0], prior[1], foe[0], foe[1], going, magno, ex, ey,

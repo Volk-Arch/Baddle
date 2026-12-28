@@ -209,8 +209,8 @@
               <option value="night">Ночной город</option>
             </optgroup>
           </select>
-          <select id="world-pace" class="drive-btn" aria-label="Темп города" title="Непрерывно — 60 тактов физики в секунду без ожидания ответа.&#10;Автотемп — город движется непрерывно и подстраивается под скорость Baddle.&#10;Ждать ответа Baddle — каждые 100 мс город останавливается до следующей команды.">
-            <option value="realtime" selected>Непрерывно · 60 Гц</option>
+          <select id="world-pace" class="drive-btn" aria-label="Темп города" title="Непрерывно — камеры снимают независимо от команд. При перегрузке город замедляет ход, сохраняя все кадры.&#10;Автотемп — город с самого начала подстраивается под скорость обработки.&#10;Ждать ответа Baddle — каждые 100 мс город останавливается до следующей команды.">
+            <option value="realtime" selected>Непрерывно · до 60 Гц</option>
             <option value="adaptive">Автотемп</option>
             <option value="lockstep">Ждать ответа Baddle</option>
           </select>

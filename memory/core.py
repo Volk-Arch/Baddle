@@ -1640,10 +1640,10 @@ class Core:
     def _wave_feed(self, out_vec, m: int):
         """Волновая подача через кристалл `ME + MA`: out_vec (m,) → вектор подачи (m,)."""
         torch, dev = torch_device()
-        if m == 0 or not bool((out_vec > 0.0).any()):
-            return torch.zeros(m, dtype=torch.float32, device=dev)
         # 1) Выводим суперпозицию активных волн в кристалл (одно матричное чтение O(active · n)!)
         act = (out_vec > 0.0).nonzero().flatten()
+        if m == 0 or not act.numel():
+            return torch.zeros(m, dtype=torch.float32, device=dev)
         src_w = (out_vec[act].to(self.Z.dtype)[:, None] * self.Z[act]).sum(dim=0)
         # ── L4: волновая подача через полную воду кристалла ME + MA (быстрое + глубокая память после сна!) ──
         y = self._bond_read(self._ME_tot + self._MA_tot, src_w)
@@ -1697,7 +1697,7 @@ class Core:
         gate = free[:m] * (1.0 - x0) * (1.0 - self.dep[:m]) * homeo * awake / (1.0 + float(pressure))
         o = (self.Z[:m] @ self.H.conj()).real / self.n
         feed_all = self._wave_feed(out, m)
-        feed_ign = self._wave_feed(out * self.ign[:m], m) if (ci.numel() == 0 and bool((self.ign[:m] > 0.0).any())) else torch.zeros(m, device=dev)
+        feed_ign = self._wave_feed(out * self.ign[:m], m) if ci.numel() == 0 else torch.zeros(m, device=dev)
         if self.H_play is not None:
             feed_all = feed_all + echo.play(self, free, keep)
         J = (feed_all + J0 * (aff[:m] - o.clamp(min=0.0) / self.x_min).clamp(min=0.0)) * gate
@@ -1737,8 +1737,8 @@ class Core:
         # Внешний ток уже выделен при подаче. Внутренним сборкам не приписываем вход.
         held = x * (1 - free[:m]) * (self.area[:m] != WORD)
         around = self.trace[:m] * geo.place
-        if bool((held > 0.0).any()):
-            h_idx = (held > 0.0).nonzero().flatten()
+        h_idx = (held > 0.0).nonzero().flatten()
+        if h_idx.numel():
             w_h = (held[h_idx].to(self.Z.dtype)[:, None] * self.Z[h_idx]).sum(dim=0)
             # Когда отклик превышает вход, его избыточная мощность замедляет запись.
             # Иначе один долгий взгляд заглушает в MK все краткие сигналы.
@@ -1746,8 +1746,8 @@ class Core:
             match = (w_h.conj() @ y_h).real / w_h.abs().square().sum().clamp_min(1e-12)
             step = moments / (1 + (match - 1).relu().square())
             self._bond_write_both(self.MK[0], self._MK_tot, w_h, w_h * step)
-            if bool((around > 0.0).any()):
-                p_idx = (around > 0.0).nonzero().flatten()
+            p_idx = (around > 0.0).nonzero().flatten()
+            if p_idx.numel():
                 ar_n = around[p_idx] / torch.linalg.vector_norm(around[p_idx]).clamp_min(1e-12)
                 w_p_n = (ar_n.to(self.Z.dtype)[:, None] * self.Z[p_idx]).sum(dim=0)
                 for rh in h_idx.tolist():
@@ -1768,12 +1768,13 @@ class Core:
         alpha = torch.zeros(m, dtype=torch.float32, device=dev)
         if ci.numel() > 0:
             alpha[ci] = new_alpha * (1.0 - u0[ci].clamp(0.0, 1.0))
-        ev = (alpha > 0.0).to(x.dtype)
+        onset = alpha > 0.0
+        ev = onset.to(x.dtype)
         sounding = (1.0 - free[:m]) * geo.live
         # Само событие оставляет след в MK. В MA остаётся совместный опыт.
-        has_onset = ci.numel() > 0 and bool((alpha > 0.0).any())
+        a_idx = onset.nonzero().flatten() if ci.numel() else ci
+        has_onset = bool(a_idx.numel())
         if has_onset:
-            a_idx = (alpha > 0.0).nonzero().flatten()
             self._mk_active = True
             for r_j in a_idx.tolist():
                 al = float(alpha[r_j])
@@ -1782,8 +1783,8 @@ class Core:
                 fl_j = round(float(self.lvl[r_j]))
                 c_mask = self.live[:m] & (self.lvl[:m].round() == fl_j) & (self.ctx[:m] > 0.0)
                 c_mask[r_j] = False
-                if bool(c_mask.any()):
-                    c_idx = c_mask.nonzero().flatten()
+                c_idx = c_mask.nonzero().flatten()
+                if c_idx.numel():
                     w_ctx = (self.ctx[c_idx].to(self.Z.dtype)[:, None] * self.Z[c_idx]).sum(dim=0)
                     self._bond_write_both(self.ME[0], self._ME_tot, w_ctx, self.Z[r_j] * al)
 
@@ -1989,7 +1990,16 @@ class Core:
             self.clear_goal()
         # Skin phases are fixed until Z changes. The amplitude, incoming
         # current and all learned weights are still evaluated on every grain.
-        sources = [self._lat.hop(z) for z, _ in waves]
+        eye_start = len(sound)
+        held_start = eye_start + len(light)
+        sources = [self._lat.hop(z) for z, _ in sound]
+        # Each exposure has its own phase tensor, shared by its grains.
+        # Only the projection is constant. Amplitude and MA are read anew.
+        for z, _ in light:
+            if z not in self._light_hops:
+                self._light_hops[z] = self._lat.hop(z)
+            sources.append(self._light_hops[z])
+        sources.extend(self._lat.hop(z) for z, _ in waves[held_start:])
         felt = []
         self._strain = None
         for r, a in body.items():
@@ -2016,24 +2026,23 @@ class Core:
             self.H[ear] = self.medium.terminal(acoustic, EAR)
         # Keep the indices into the shared, pre-write MA read. An internal
         # word or an identity recalled alongside a view is not a receptor.
-        optical = list(range(len(sound), len(sound) + len(light)))
         # A directly supplied visual stimulus can model an optical port.
         # Codes of the same retinal exposure participate in associations
         # but cannot testify again as light, even when contrast is zero.
         standalone = {e.row for e in on if not e.derived and not e.dream}
-        optical.extend(len(sound)+len(light)+i for i, r in enumerate(held)
-                       if r in standalone and self._key_at[r].startswith(_AREAS[THING]))
-        views = [waves[i] for i in optical]
+        direct = [held_start + i for i, r in enumerate(held)
+                  if r in standalone and self._key_at[r].startswith(_AREAS[THING])]
+        views = light + [waves[i] for i in direct]
         if views:
             # Retinal currents are already wired. Directly presented views
             # are assembly codes, with their own coherent projection.
             drive = 0
             if light:
-                retinal = contacts[len(sound):len(sound) + len(light)].sum(0)
+                retinal = contacts[eye_start:held_start].sum(0)
                 receptors.append(retinal)
                 drive = self.medium.terminal(retinal, EYE)
-            if len(views) > len(light):
-                drive = drive + self.medium.project(sum(a*z for z, a in views[len(light):]))
+            if direct:
+                drive = drive + self.medium.project(sum(contacts[i] for i in direct))
             self.H[eye] = drive
         if felt:
             tactile = contacts[-len(felt):].sum(0)
@@ -2043,17 +2052,29 @@ class Core:
         # не становятся новым наблюдением и не учат моторные связи.
         # Слово возбуждает MA до встречи с ощущениями того же зерна.
         # Само слово не подтверждает вызванного им ожидания.
-        words = [(1. - _KEEP) * predictions[len(sound) + len(light) + i]
+        words = [(1. - _KEEP) * predictions[held_start + i]
                  for i, r in enumerate(held) if self._key_at[r].startswith(_AREAS[WORD])]
         seen = sound + views + felt
         if seen:
-            indices = [*optical, *range(len(waves)-len(felt), len(waves))]
-            # The common case is a contiguous front. Do not gather it through
-            # a host-side index list (or accidentally include an internal word).
-            select = slice(len(sound), None) if len(indices) + len(sound) == len(waves) else indices
-            incoming = [*predictions[:len(sound)].unbind(), *predictions[select].unbind()]
+            skin_start = len(waves) - len(felt)
+            # Slice the existing batches. Advanced indexing by a Python list
+            # would transfer the same indices to the device three times.
+            def measured(batch):
+                if len(seen) == len(waves):
+                    return batch[eye_start:]
+                parts = [batch[eye_start:held_start]] if light else []
+                parts.extend(batch[i:i+1] for i in direct)
+                if felt:
+                    parts.append(batch[skin_start:])
+                if len(parts) < 2:
+                    return parts[0] if parts else batch[:0]
+                torch, _ = torch_device()
+                return torch.cat(parts)
+
+            rows = predictions.unbind()
+            incoming = [*rows[:held_start], *(rows[i] for i in direct), *rows[skin_start:]]
             self._turn(seen, sum(a for _, a in seen), incoming,
-                       (contacts[select], modes[select]), sum(words), optical=len(views))
+                       (measured(contacts), measured(modes)), sum(words), optical=len(views))
         else:
             self._front = None
             if words:
@@ -2167,6 +2188,9 @@ class Core:
             self._src = [s for s in self._src if s[2] >= self._k or h[s[0]]]
             self._aff = [s for s in self._aff if s[2] > self._k]
             self._light = [s for s in self._light if s[2] > self._k]
+            if self._light_hops:
+                self._light_hops = {z: self._light_hops[z] for z, k, _, _ in self._light
+                                    if k == self._k and z in self._light_hops}
             if self._k % AGE_GRAINS == 0:
                 self._sweep()
                 self._age(AGE_GRAINS * GRAIN_S)

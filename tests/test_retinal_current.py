@@ -58,6 +58,31 @@ class OpticalInputTests(TestCase):
         rt.sleep(60.)
         self.assertIsNone(expose(rt.vision, a, right=a)["current"])
 
+    def test_between_recognitions_both_eyes_still_supply_the_same_light_and_motion(self):
+        reference, streamed = Vision(), Vision()
+        own = dict(turn=(0., 0.), step_s=.1)
+        for i, x in enumerate((-96, -89, -96)):
+            left, right = image((x, 0)), image((x - 3, 0))
+            expected = expose(reference, left, right=right)
+            actual = streamed.see(left, right, (0., 0.), (0., 0.), False, own,
+                                  dict(fov_deg=90., toe=0.), lambda *_: (None, None), retinal_only=i == 1)
+            self.assertTrue(actual["paired"])
+            for k in ("current", "contrast", "current_change", "contrast_change"):
+                if expected[k] is None:
+                    self.assertIsNone(actual[k])
+                else:
+                    np.testing.assert_allclose(actual[k], expected[k], atol=1e-7)
+            if i == 1:
+                self.assertNotIn("view", actual)
+                self.assertGreater(np.linalg.norm(actual["current"]), 0.)
+        # The first and last images were identical. Without the middle one
+        # the receptors would see neither the departure nor the return.
+        self.assertGreater(np.linalg.norm(actual["current"]), 0.)
+        self.assertAlmostEqual(actual["step_s"], .2)
+        streamed.interrupt()
+        self.assertFalse(streamed.between_views)
+        self.assertIsNone(expose(streamed, left, right=right)["current"])
+
     def test_eye_reset_between_exposures_is_a_boundary(self):
         rt = self.runtime()
         with patch.object(rt.gaze, "next"):
@@ -136,14 +161,17 @@ class OpticalInputTests(TestCase):
         x = np.array([0., .5j, 0.])
         bc.retina(x, 0., 1.5 * GRAIN_S)
         bc.live_to(GRAIN_S)
+        self.assertEqual(set(bc._light_hops), {bc._light[0][0]})
         initial = bc.sensory_front()
         bc.retina(1j*x, 1.5*GRAIN_S, 3*GRAIN_S)
         bc.live_to(2 * GRAIN_S)
+        self.assertEqual(set(bc._light_hops), {bc._light[0][0]})
         middle = bc.sensory_front()
         torch.testing.assert_close(middle, (.5 + .5j)*initial)
         motor, p = bc.motor_echo(["arbitrary"], [1.])
         bc.expect_motion(p)
         bc.live_to(3 * GRAIN_S)
+        self.assertFalse(bc._light_hops)
         observed = bc.settle_motion(motor, GRAIN_S)
         torch.testing.assert_close(observed.observed, 1j*initial - middle)
         self.assertGreater(float(bc.ME.norm()), 0.)

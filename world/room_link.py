@@ -5,10 +5,12 @@ import json
 import math
 import os
 from pathlib import Path
+from queue import Empty, Full, Queue
 import secrets
 import shutil
 import socket
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 
@@ -165,6 +167,13 @@ class Room:
         self.root, self.exe = installation()
         self.proc = self.conn = self.stream = None
         self.seq = 0
+        self._reader = None
+        self._closing = threading.Event()
+        self._port = threading.Lock()
+        self._target = None
+        self._expected_hz = None
+        self._sent = 0
+        self._ack = -1
 
     def __enter__(self):
         try:
@@ -234,21 +243,34 @@ class Room:
         return self._exchange("intent", None if intent is None else _values(intent, self.ports), gains)
 
     def _exchange(self, key, values, gains=None):
+        if self._reader is not None:
+            raise ValueError("Cannot use a synchronous drive during a camera stream")
+        packet = self._send(key, values, gains)
+        return self._receive(key, packet)
+
+    def _send(self, key, values, gains=None, *, command_id=None, elapsed=None, extras=None):
         if self._mode is not None and self._mode != key:
             raise ValueError("Cannot change drive mode during a session")
         self._mode = key
-        packet = dict(self.startup) if self.seq == 0 else {}
-        if self.startup["continuous"] and self.wall_hz != PHYSICS_HZ:
+        initial = command_id == 0 if command_id is not None else self.seq == 0
+        packet = dict(self.startup) if initial else {}
+        if command_id is not None:
+            if initial:
+                packet["stream"] = 1
+            packet["command_id"] = command_id
+        if self.startup["continuous"] and (self.wall_hz != PHYSICS_HZ or elapsed is not None):
             # The host can run the simulator slower than real time. Request
             # one camera period per measured client computation in auto mode.
             # Before the first measurement allow one wall second per period
             # for GPU initialization. The renderer never waits for a command.
             hz = self.wall_hz
-            if hz is None:
+            if elapsed is not None:
+                hz = min(hz or PHYSICS_HZ, max(1, round(SUBSTEPS / max(elapsed, DT))))
+            elif hz is None:
                 delay = 1. if self._received is None else time.monotonic() - self._received
                 hz = max(1, round(SUBSTEPS / max(delay, DT)))
             packet["wall_hz"] = hz
-        if self.seq == 0 and key == "intent":
+        if initial and key == "intent":
             packet["history"] = True
             packet["velocity"] = self.velocity
             if self.dual and self.effort:
@@ -258,11 +280,20 @@ class Room:
         if gains is not None:
             packet["transmission"] = gains
         packet[key] = values
-        if self.answer is not None:
-            packet["answer"], self.answer = self.answer, None
-        if self.display:
-            packet["display"], self.display = self.display, None
+        packet.update(self._extras() if extras is None else extras)
         self.conn.sendall((json.dumps(packet, allow_nan=False) + "\n").encode("ascii"))
+        return packet
+
+    def _extras(self):
+        # Only the house thread touches the terminal and the kiosk.
+        extra = {}
+        if self.answer is not None:
+            extra["answer"], self.answer = self.answer, None
+        if self.display:
+            extra["display"], self.display = self.display, None
+        return extra
+
+    def _receive(self, key, packet):
         line = self.stream.readline(65536)
         if not line:
             if self.dual and self.seq == 0:
@@ -294,7 +325,7 @@ class Room:
                 previous_ticks = integral["previous_ticks"]
                 if type(previous_ticks) is not int or not 0 <= previous_ticks <= ticks:
                     raise ValueError("Invalid setpoint boundary")
-            elif self.dual or gains is not None:
+            elif self.dual or "transmission" in packet:
                 raise ValueError("World does not support drive history or transmission tests")
             # Older worlds ignore the request and keep the original row width.
             # A negotiated stream must retain its layout on every exposure.
@@ -326,7 +357,106 @@ class Room:
         self._received = time.monotonic()
         return Sample(seq, Observation(*eyes, dict(zip(self.senses, values)), pcm), views, state, query, history)
 
+    def start_stream(self):
+        """Subscribe once. Godot clocks exposures independently of later motor writes."""
+        if not self.startup["continuous"] or self._mode is not None:
+            raise ValueError("A camera stream needs a fresh continuous room")
+        self._frames = Queue(maxsize=round(1 / DT))
+        packet = self._send("intent", None, command_id=0)
+        self._expected_hz = packet.get("wall_hz", PHYSICS_HZ)
+        self._reader = threading.Thread(target=self._read_frames, name="baddle-stereo", daemon=True)
+        self._reader.start()
+
+    def _read_frames(self):
+        while not self._closing.is_set():
+            try:
+                item = self._receive("intent", {})
+                servo = item.state["servo"]
+                if servo.get("stream") != 1:
+                    raise RuntimeError("Обновите Baddle_World для независимой стереосъёмки")
+                if item.history is None or item.history.ticks != SUBSTEPS:
+                    raise ValueError("Expected one exposure and its complete drive history")
+                with self._port:
+                    ack = servo.get("command_id")
+                    if type(ack) is not int or ack < 0 or ack not in (self._ack, self._sent):
+                        raise ValueError("Invalid motor acknowledgement")
+                    if (ack != self._ack) != (item.history.previous_ticks < SUBSTEPS):
+                        raise ValueError("Motor acknowledgement does not match the physical boundary")
+                    if ack != self._ack and item.state.get("wall_hz") != self._expected_hz:
+                        raise ValueError("Мир не подтвердил темп физики")
+                    self._ack = ack
+                    self._flush_motor()
+            except Exception as exc:
+                item = exc
+            while not self._closing.is_set():
+                try:
+                    self._frames.put(item, timeout=DT)
+                    break
+                except Full:
+                    continue
+            if isinstance(item, Exception):
+                break
+
+    @property
+    def pending(self):
+        return self._frames.qsize() if self._reader is not None else 0
+
+    @property
+    def ready(self):
+        return self._sent == self._ack
+
+    @property
+    def sent(self):
+        return self._sent
+
+    def exposure(self):
+        """Read one physical interval, including the command actually applied."""
+        if self._reader is None:
+            raise ValueError("Start the camera stream before reading exposures")
+        while not self._closing.is_set():
+            try:
+                frame = self._frames.get(timeout=DT)
+            except Empty:
+                if not self._reader.is_alive() and self._frames.empty():
+                    break
+                continue
+            if isinstance(frame, Exception):
+                raise frame
+            return frame
+        raise ConnectionError("Camera stream closed")
+
+    def actuate(self, intent, *, elapsed):
+        """Publish the latest setpoint. Never queue a succession of stale movements."""
+        if self._reader is None or self._closing.is_set() or set(intent) != set(self.ports):
+            raise ValueError("Expected a running stream and a complete intention")
+        values = _values(intent, self.ports)
+        with self._port:
+            serial = self._sent + 1
+            extra = {} if self._target is None else self._target[2]
+            extra.update(self._extras())
+            self._target = values, elapsed, extra
+            self._flush_motor()
+            return serial
+
+    def _flush_motor(self):
+        # One boundary per history. An ACK can release the motor while the
+        # crystal is reading an older exposure or recognizing an image.
+        if not self.ready or self._target is None or self._closing.is_set():
+            return
+        values, elapsed, extra = self._target
+        self._target = None
+        self._sent += 1
+        packet = self._send("intent", values, command_id=self._sent, elapsed=elapsed, extras=extra)
+        self._expected_hz = packet.get("wall_hz", PHYSICS_HZ)
+
     def close(self):
+        if self._reader is not None:
+            self._closing.set()
+            try:
+                self.conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self._reader.join()
         if self.stream:
             self.stream.close()
         if self.conn:

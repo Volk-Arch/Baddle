@@ -131,9 +131,9 @@ class ObservedRuntime(Runtime):
     observer = None
     right_frame = None
 
-    def see(self, frame, frame_right, law, dt, *, defer_gaze=False):
+    def see(self, frame, frame_right, law, dt, *, defer_gaze=False, retinal_only=False):
         self.right_frame = frame_right
-        return super().see(frame, frame_right, law, dt, defer_gaze=defer_gaze)
+        return super().see(frame, frame_right, law, dt, defer_gaze=defer_gaze, retinal_only=retinal_only)
 
     def sleep(self, span_s=SLEEP_S):
         obs = self.observer

@@ -112,7 +112,7 @@ class Gaze:
         self._ior_at = None              # взгляд, на котором слой лежит, рад, система головы
         self._map = None                 # ядро поля карты ⊕ крупная клетка над каждой мелкой — раз на глаз
 
-    def now(self, turn, flip: bool, dt: float | None = None, *, pitch: float | None = None) -> tuple:
+    def now(self, turn, flip: bool, dt: float | None = None, *, pitch: float | None = None, continuing=False) -> tuple:
         """Взгляд в голове, поворот за миг и саккада. Цель может лежать за орбитой.
         При заданном шаге глаз движется к ней с критическим затуханием.
         Вызов без времени возвращает положение равновесия. С известным наклоном головы к концу шага
@@ -129,7 +129,10 @@ class Gaze:
             self.ior = self._ior_at = None
             self.velocity.fill(0.)
         start = np.array([0., -np.radians(EYE_REST_DEG)]) if prev is None or flip else np.asarray(prev)
-        self._held_before = self.held
+        # held_shift работает от прошлого шага поля. Между шагами VOR
+        # уже двигает глаз, но начало этого переноса остаётся прежним.
+        if flip or not continuing:
+            self._held_before = self.held
         target = None
         if self.held is not None:
             # VOR переносит фиксацию вместе с доступной частью цели. Пока цель

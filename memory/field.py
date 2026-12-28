@@ -59,6 +59,7 @@ class BeliefCore(Core):
         self._src: list[Exposure] = []
         self._aff: list = []
         self._light = []
+        self._light_hops = {}
         self._incident = []
         self._last: dict = {}
         self._stale, self._ax, self._Zc, self._geo = True, None, None, None
@@ -266,6 +267,7 @@ class BeliefCore(Core):
         self.holding_loss = self.confirmed_energy = self.return_energy = 0.
         self.release_motion()
         self._light.clear()
+        self._light_hops.clear()
         self._incident.clear()
         self._front = None
         self._optical_range = slice(0, 0)

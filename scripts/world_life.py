@@ -33,7 +33,7 @@ def parse_life_args(parser, argv=None):
                       help="Advance a single exposure per observation.")
     pace = parser.add_mutually_exclusive_group()
     pace.add_argument("--wall-hz", type=int, metavar="HZ",
-                      help=f"Physics ticks per wall second (1–{PHYSICS_HZ}, default {PHYSICS_HZ}).")
+                      help=f"Maximum physics ticks per wall second (1–{PHYSICS_HZ}, default {PHYSICS_HZ}).")
     pace.add_argument("--adaptive", action="store_true",
                       help="Adjust the wall clock to the learner's processing time.")
     args = parser.parse_args(argv)
