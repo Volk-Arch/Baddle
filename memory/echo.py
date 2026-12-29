@@ -5,6 +5,7 @@ import math
 
 from house.device import torch_device
 from memory.crystal import EAR
+from memory.timewaves import bond_current
 
 
 def imprint(bc, row, cue):
@@ -115,8 +116,7 @@ def close(bc, stream, floor):
             bc._bond_write_both(bc.MK[0], bc._MK_tot, address, outer)
         if inner is not None:
             # Та же связь, записанная навстречу адресу. Читается сопряжённым ходом.
-            delta = address[:, None] * inner[bc._lat.nbr].conj()
-            bc._deposit(bc.MK[0], bc._MK_tot, delta)
+            bc._deposit(bc.MK[0], bc._MK_tot, bond_current(inner, address, bc._lat.nbr))
         bc._mk_active = True
     if row not in bc._spectral:
         bc.MC = bc._bond_write(bc.MC, bc._row_phase(row), field)

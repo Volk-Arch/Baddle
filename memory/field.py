@@ -55,8 +55,9 @@ class BeliefCore(Core):
     """Волновая среда на 10D золотом квазикристалле Z[τ]¹⁰ (по умолчанию n = 16 384 узлов, 96 связей/узел → 1 572 864 связей)."""
 
     def __init__(self, n_units: int = N_UNITS, seed: int = 42, k_bonds: int = K_BONDS,
-                 *, coupled=True, sites=None):
+                 *, coupled=True, sites=None, polar=True):
         self.n, self._seed = int(n_units), int(seed)
+        self.polar = polar
         kb = int(k_bonds)
         self._lat = _crystal_lattice(self.n, kb, GRAIN_S)
         self._row: dict[str, int] = {}
@@ -99,10 +100,12 @@ class BeliefCore(Core):
         self.H_play = None
         self.H_goal = None
         # MM выделяется с первой моторной записью на той же лестнице, что ME, MA и MK.
-        shape = (LADDER, self.n, self._lat.k)
-        self.ME = torch.zeros(shape, dtype=torch.complex64, device=dev)
-        self.MA = torch.zeros(shape, dtype=torch.complex64, device=dev)
-        self.MK = torch.zeros(shape, dtype=torch.complex64, device=dev)
+        # Одна пара комплексных компонент на направленном ребре каждого уровня.
+        # MA и ME остаются представлениями для чтения и прежнего формата снимка.
+        self._sensory, self._sensory_tot = self._new_trace(2)
+        self.MA, self.ME = self._sensory.unbind(1)
+        self._MA_tot, self._ME_tot = self._sensory_tot.unbind(0)
+        self.MK, self._MK_tot = self._new_trace()
         self.MP = torch.zeros_like(self._lat.past, dtype=torch.complex64)
         # Фраза, правило, моторная проба и её подкрепление возникают при первой записи.
         self.MC = self.MR = self.MM = self._MM_tot = self._EM = None
@@ -110,9 +113,6 @@ class BeliefCore(Core):
         self._motor_coupling = None
         self._motor_at = None
         self._motor_wave = torch.zeros_like(self.H)
-        self._ME_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
-        self._MA_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
-        self._MK_tot = torch.zeros((self.n, self._lat.k), dtype=torch.complex64, device=dev)
         self._mk_active = False
         self._capacity = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=dev)
         self._deep = None
@@ -195,10 +195,15 @@ class BeliefCore(Core):
         if strength > 0:
             self._incident.append((wave, strength, stream, fresh))
 
+    def optical_basis(self, shape, spatial=False):
+        """Соседние лучи меняют фазу одной волны. Одномерные пробы не задают апертуру."""
+        grid = tuple(shape) if self.polar and len(shape) == 2 + int(spatial) else None
+        return self.prepare(int(np.prod(shape)), spatial=spatial, grid=grid)
+
     def _eye_contact(self, current, spatial):
         torch, dev = torch_device()
         field = torch.as_tensor(current, dtype=self.H.dtype, device=dev).flatten()
-        projector = torch.as_tensor(self.prepare(field.numel(), spatial=spatial), device=dev)
+        projector = torch.as_tensor(self.optical_basis(np.shape(current), spatial), device=dev)
         return self.medium.wire(self._cue(projector @ field), EYE)
 
     def _eye_mode(self, z):
@@ -250,7 +255,7 @@ class BeliefCore(Core):
         power = 0.
         for band, x in measured.items():
             dz = torch.as_tensor(x, dtype=prior.dtype, device=dev).flatten()
-            R = torch.as_tensor(self.prepare(dz.numel(), spatial=bool(band)), device=dev)
+            R = torch.as_tensor(self.optical_basis(x.shape, bool(band)), device=dev)
             back = (prior.conj() @ R) / (self.n * np.sqrt(2.))
             same = ((dz * back).real - dz.abs() * self._floor(prior)).clamp_min(0)
             matches[band] = same.reshape(x.shape)
@@ -260,7 +265,7 @@ class BeliefCore(Core):
             result[band] = (2 * same / power.clamp_min(1e-12)).cpu().numpy()
         return tuple(result)
 
-    def spatial_response(self, shape):
+    def spatial_response(self, shape, *, paired=False):
         """Return the unresolved optical power to its own angular receptors.
 
         A negative contrast and a positive contrast excite the same location.
@@ -270,12 +275,14 @@ class BeliefCore(Core):
         if rest is None:
             return None
         torch, dev = torch_device()
-        R = torch.as_tensor(self.prepare(np.prod(shape), spatial=True), device=dev)
+        R = torch.as_tensor(self.optical_basis(shape, True), device=dev)
         rest = self.medium.wire(rest, EYE, adjoint=True)
         back = (rest.conj() @ R) / (self.n * np.sqrt(2.))
-        # Signed luminance occupies a single quadrature, hue occupies two.
+        # Общая и разностная светлота пары, затем обе квадратуры цветности.
         local = back.reshape(shape)
-        components = torch.stack((local[..., 0].real, local[..., 1].real, local[..., 1].imag), dim=-1)
+        components = torch.view_as_real(local).flatten(-2)
+        if not paired:
+            components = components[..., [0, 2, 3]]
         return (components.abs() - self._floor(rest)).clamp_min(0).square().sum(-1).cpu().numpy()
 
     def feel(self, key: str, wave, t0: float, t1: float, a: float, *, elastic=False) -> None:
@@ -417,14 +424,12 @@ class BeliefCore(Core):
             current = timewaves.imprint(trace, self._lat)
             delta = current if delta is None else delta + current
             # Причинный переход от начала дуги к её центру и концу в ME.
-            link = self._view_link[r] if r in self._view_link else None
+            link = self._view_link.get(r)
             if link is not None and link[0] is not None and link[2] is not None:
-                center_m = trace[1][0].sgn()
                 step_me = min(1.0, float(trace[0]) / TAU_S)
-                if not self._same_phase((link[2].conj() @ link[0]).real / self.n):
-                    self._bond_write_both(self.ME[0], self._ME_tot, link[2], link[0] * step_me)
-                if not self._same_phase((link[2].conj() @ center_m).real / self.n):
-                    self._bond_write_both(self.ME[0], self._ME_tot, link[2], center_m * step_me)
+                for target in (link[0], trace[1][0].sgn()):
+                    if not self._same_phase((link[2].conj() @ target).real / self.n):
+                        self._sense_write(order=self._bond_write(None, link[2], target * step_me))
                 # Границы свёрнутой дуги больше не нужны; освобождаем GPU-векторы сразу.
                 link[0] = link[2] = None
         if delta is not None:
@@ -602,6 +607,7 @@ class BeliefCore(Core):
         out = {
             "n_units": self.n, "seed": self._seed, "k_bonds": self._lat.k,
             "contact_basis": int(self.medium.basis is not None),
+            "polar_optics": int(self.polar),
             "contact_sites": self.medium.sites.tolist(),
             "skin_rows": [key[r] for r in skin],
             "nodes": {key[r]: np.round(ph[r] % TWO_PI, 6).tolist() for r in rows},
@@ -609,8 +615,8 @@ class BeliefCore(Core):
             "labels": {k: v for k, v in self._labels.items() if k in self._row},
             "spectral": {key[r]: height for r, height in self._spectral.items()},
             "born": int(self._born),
-            # Сырые комплексные массивы 10D кристалла — упаковщик `.baddle` кладёт их прямо в бинарные `.npy`!
-            **{"crystal_" + name: m.cpu().numpy() for name in ("ME", "MA", "MK", "MC", "MP", "MM", "MR")
+            # На CPU numpy() разделяет буфер с живыми связями. Все следы фиксируем на одном зерне.
+            **{"crystal_" + name: m.to("cpu", copy=True).numpy() for name in ("ME", "MA", "MK", "MC", "MP", "MM", "MR")
                if (m := getattr(self, name)) is not None},
             "att_meta": {
                 "theta": [round(float(v), 6) for v in self._att_theta.tolist()],
@@ -619,8 +625,8 @@ class BeliefCore(Core):
                 "meta_plasticity": round(float(self._meta_plasticity), 4),
                 "updates": int(self._att_updates),
             },
-            "crystal_MG": self._att_gate.cpu().numpy(),
-            "crystal_area": self.medium.area.cpu().numpy().copy(),
+            "crystal_MG": self._att_gate.to("cpu", copy=True).numpy(),
+            "crystal_area": self.medium.area.to("cpu", copy=True).numpy(),
         }
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
@@ -631,19 +637,43 @@ class BeliefCore(Core):
             out["crystal_views"] = np.stack([v.cpu().numpy() for _, (_, v) in views])
         return out
 
+    def _restore_area(self, values):
+        """У физического ребра один след, записанный с двух сторон с разным знаком."""
+        torch, dev = torch_device()
+        area = torch.as_tensor(values, device=dev)
+        if area.shape != self.medium.area.shape or area.is_complex():
+            raise ValueError("Повреждена геометрия резонатора")
+        area = area.to(self.medium.area)
+        active = self._lat.weights != 0
+        if not area.isfinite().all() or area[~active].any():
+            raise ValueError("Повреждена геометрия резонатора")
+        # Ключи только существующих рёбер симметричного H. В таблице
+        # соседей ноль бывает и адресом узла, и заполнителем пустого слота.
+        i, slot = torch.where(active)
+        j = self._lat.neighbors[i, slot]
+        keys, order = (i * self.n + j).sort()
+        reverse = order[torch.searchsorted(keys, j * self.n + i)]
+        forward = area[i, slot]
+        backward = -forward[reverse]
+        # JSON округляет до шести знаков. Устраняем только погрешность
+        # округления, иначе проводимость перестала бы быть эрмитовой.
+        if not torch.allclose(forward, backward, atol=1e-6, rtol=1e-5):
+            raise ValueError("Нарушена антисимметрия следа резонатора")
+        self.medium.area[i, slot] = torch.where(forward == backward, forward, .5 * forward + .5 * backward)
+
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
         basis = d["contact_basis"] if "contact_basis" in d else 0
         if basis not in (0, 1) or (basis and "contact_sites" not in d):
             raise ValueError("Unknown or incomplete contact basis")
+        polar = d.get("polar_optics", 0)
+        if polar not in (0, 1):
+            raise ValueError("Unknown retinal basis")
         inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]),
-                   k_bonds=int(d["k_bonds"]), coupled=bool(basis), sites=d.get("contact_sites"))
+                   k_bonds=int(d["k_bonds"]), coupled=bool(basis), sites=d.get("contact_sites"), polar=bool(polar))
         torch, dev = torch_device()
         if "crystal_area" in d:
-            area = torch.as_tensor(d["crystal_area"], device=dev)
-            if area.shape != inst.medium.area.shape or not area.isfinite().all():
-                raise ValueError("Повреждена геометрия резонатора")
-            inst.medium.area.copy_(area)
+            inst._restore_area(d["crystal_area"])
         skin = set(d.get("skin_rows", ()))
         if not skin.issubset(d["nodes"]) or (skin and not basis):
             raise ValueError("Inconsistent skin wiring")
@@ -679,7 +709,7 @@ class BeliefCore(Core):
                     if (arr.shape not in (inst.ME.shape, inst.ME.shape[1:])
                             or not np.iscomplexobj(arr) or not np.isfinite(arr).all()):
                         raise ValueError("Invalid crystal_MM")
-                    inst.MM = torch.zeros_like(inst.ME)
+                    inst.MM, inst._MM_tot = inst._new_trace()
                     # v18 stored a single plane. Its full weight is available immediately.
                     dst = inst.MM[0] if arr.ndim == 2 else inst.MM
                     dst.copy_(torch.as_tensor(arr, device=dev))

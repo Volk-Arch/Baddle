@@ -32,7 +32,7 @@ class Hippocampus:
             cue = bc._cue(bc.Z[parts].sum(0))
             # В общий опыт входит лишь то, чего ещё нет в подсказке.
             delta = bc._residual(cue, bc.Z[r])
-            bc._bond_write_both(bc.MA[0], bc._MA_tot, cue, delta)
+            bc._sense_write(association=bc._bond_write(None, cue, delta))
             # Ночная консолидация 2-го этажа правил (MR): суждение «субъект → свойство»
             # закрепляется по дистрибутивному контексту субъекта и переносится на весь класс.
             if len(parts) == 2 and parts[0] != parts[1]:

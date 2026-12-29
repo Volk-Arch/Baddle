@@ -633,6 +633,7 @@ class Eye:
         seen = lp["seen"]
         n = seen.shape[0]
         z, lum, col, cl = eye(lp, fr.grey, fr.opp)
+        odd = None
         ind = lp["indep"][:n, None].expand_as(seen).float()
         cs = seen
         zln, zrn, shift = _decorrelate_t(z) * ind[..., None], None, None
@@ -650,6 +651,9 @@ class Eye:
             zrn, shift = _decorrelate_t(zr) * ri[..., None], lax - rax
             wl, wr = _weights(z, zr, seen, rseen, cl, cr)
             z = _cyc_modes(z, zr, wl, wr)
+            # После удаления постоянного уровня разность проходит только
+            # через общую апертуру. Без вычитания сумма мощностей = wl·L² + wr·R².
+            odd = lum - lr, torch.sqrt(wl*wr)
             lum = wl * lum + wr * lr
             ind = wl * ind + wr * ri
             if col is not None and rc is not None:
@@ -662,7 +666,7 @@ class Eye:
             hue = _tone(col)
             # невидимая клетка — nan, не ноль (серое — тоже прочтение)
             col = torch.where(cs, col, torch.full_like(col, complex(float("nan"), float("nan"))))
-        return {"fz": z, "fhue": hue, "fseen": seen, "flum": lum, "fcol": col, "fzl": zln, "fzr": zrn, "fshift": shift,
+        return {"fz": z, "fhue": hue, "fseen": seen, "flum": lum, "fodd": odd, "fcol": col, "fzl": zln, "fzr": zrn, "fshift": shift,
                 "flseen": lp["seen"], "frseen": None if zrn is None else rseen}
 
 

@@ -65,7 +65,7 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False
             m["retinal_return"], m["spatial_return"] = bc.optical_return(
                 m.get("current_change"), m.get("contrast_change"))
             if template is not None and m.get("contrast") is not None:
-                m["spatial_power"] = bc.spatial_response(m["contrast"].shape)
+                m["spatial_power"] = bc.spatial_response(m["contrast"].shape, paired=m["paired"])
         rt.gaze.next(m, rt.place.mismatch(m["head"], want), template, route, going,
                      rt.acts.wanted(m["sight"]), rt.acts.mine, own, dt)
 

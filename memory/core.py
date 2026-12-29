@@ -39,6 +39,15 @@ _AREAS = ("слово:", "вещь:", "chunk:", "тело:", "место:", "м�
 WORD, THING, CHUNK, BODY, PLACE, MOTOR, OTHER = range(7)
 
 
+class _Front(NamedTuple):
+    """Только последний живой контакт. В долговременную память не входит."""
+    raw: Tensor | int
+    observed: Tensor
+    source: Tensor
+    scatter: Tensor | float
+    modes: list[Tensor]
+
+
 def grain_of(t: float) -> int:
     """Час мира `t` → зерно, в котором он лежит."""
     return int(np.floor(float(t) / GRAIN_S + _GRAIN_EPS))
@@ -99,21 +108,30 @@ class Core:
         return echo.peaks(self, r, max_steps)[0].tolist() if r in self._spectral else []
 
     # ── Примитивы волновой памяти на связях 10D кристалла (0 матриц M×M!) ──
+    def _new_trace(self, *components):
+        shape = (*components, self.n, self._lat.k)
+        return self.H.new_zeros((LADDER, *shape)), self.H.new_zeros(shape)
+
     def _bond_write(self, bonds, src_wave, dst_wave):
         u = self._lat.hop(src_wave)
         current = timewaves.bond_current(u, dst_wave, self._lat.nbr)
         return current if bonds is None else bonds.add_(current)
 
     @staticmethod
-    def _noise(bonds):
-        """Дисперсия реальной проекции отклика на k независимых фазах."""
-        return bonds.norm().square() / (2 * bonds.numel() * bonds.shape[1])
+    def _bond_power(bonds):
+        """Мощность отклика каждого узла на k независимых единичных фаз."""
+        return bonds.norm(dim=-1).square() / bonds.shape[-1]**2
 
     def _deposit(self, M0, M_tot, delta):
-        """Быстрый слой ограничивает приём. Глубокий след остаётся доступен чтению."""
-        change = delta / (1 + self._noise(M0))
-        M0.add_(change)
-        M_tot.add_(change)
+        """На одну квадратуру приходится половина мощности быстрого слоя узла."""
+        load = self._bond_power(M0)[..., None] / 2
+        M_tot.add_(timewaves.deform(M0, delta, load))
+
+    def _sense_write(self, *, association=None, order=None):
+        """Обе компоненты одного фронта. Нагрузка диагональна в базисе совместности и порядка."""
+        for i, current in enumerate((association, order)):
+            if current is not None:
+                self._deposit(self._sensory[0, i], self._sensory_tot[i], current)
 
     def _bond_write_both(self, M0, M_tot, src_wave, dst_wave) -> None:
         self._deposit(M0, M_tot, self._bond_write(None, src_wave, dst_wave))
@@ -157,7 +175,9 @@ class Core:
         forward = lat.front(wave) + self._read_hop(bonds, lat.gather(wave))
         back = self._bond_read_back(bonds, wave)
         reverse = lat.front(wave, adjoint=True) + self._gather_back(back)
-        return (forward - reverse) * .5
+        # Порядок уже задаёт ток пустого кристалла. От геометрии берём
+        # только изменение −i(Y(d)−Y₀). Для взаимной проводимости оно косоэрмитово.
+        return (forward - reverse) * .5 + lat.induced(wave, self.medium.area)
 
     def _bond_read(self, M_layer, src_wave):
         """Чтение волны-отклика из кристаллических связей `M_layer (n, k)` по подсказке `src_wave (n,)`."""
@@ -731,7 +751,7 @@ class Core:
         """Последний измеренный фронт в координатах связей. Тишина тоже наблюдаема."""
         if self._front is None:
             return self.H.new_zeros(self.n)
-        return self._front[2]
+        return self._front.source
 
     def motor_stroke(self, drive, tick):
         """Интеграл копии за окно относительно его центра. Перестановка
@@ -760,14 +780,14 @@ class Core:
 
     def optical_modes(self):
         """Оптическая часть последнего измерения в базисе связей."""
-        return () if self._front is None else tuple(self._front[4][self._optical_range])
+        return () if self._front is None else tuple(self._front.modes[self._optical_range])
 
     def _motion_front(self, previous_light):
         """В паузе камеры тело продолжает измерения. Свет прошлого кадра
         нужен только для сравнения снимков. В MA и ME он не повторяется."""
         if previous_light is None:
-            return None if self._front is None else (self._front[2], self._front[4], self._optical_range)
-        modes = [] if self._front is None else list(self._front[4])
+            return None if self._front is None else (self._front.source, self._front.modes, self._optical_range)
+        modes = [] if self._front is None else list(self._front.modes)
         eye = slice(0, 0) if self._front is None else self._optical_range
         modes[eye] = previous_light
         return (sum(modes), modes, slice(eye.start, eye.start + len(previous_light))) if modes else None
@@ -820,7 +840,7 @@ class Core:
             source, self._outward = self._travelling
             self._travelling = None
         self._motion_current = self._motion_load = None
-        modes = list(self._front[4]) if self._front is not None else []
+        modes = list(self._front.modes) if self._front is not None else []
         previous = list(before[1]) if before is not None else []
         optical = None
         if optical_change is not None:
@@ -1052,9 +1072,7 @@ class Core:
 
     def _motor_deposit(self, current):
         if self.MM is None:
-            torch, _ = torch_device()
-            self.MM = torch.zeros_like(self.ME)
-            self._MM_tot = torch.zeros_like(self.MM[0])
+            self.MM, self._MM_tot = self._new_trace()
         self._deposit(self.MM[0], self._MM_tot, current)
 
     def motor_step(self, channels, cue=None, reward=0., explore=.25, *, elapsed_s=MOMENT_S):
@@ -1096,12 +1114,12 @@ class Core:
     def _water(self, layers):
         return self._mix(self._capacity, layers)
 
-    def _refresh(self):
-        self._ME_tot = self._water(self.ME)
-        self._MA_tot = self._water(self.MA)
-        self._MK_tot = self._water(self.MK)
-        if self.MM is not None:
-            self._MM_tot = self._water(self.MM)
+    def _refresh(self, transfer=None):
+        for layers, total in ((self._sensory, self._sensory_tot), (self.MK, self._MK_tot), (self.MM, self._MM_tot)):
+            if layers is not None:
+                if transfer is not None:
+                    layers.copy_(self._mix(transfer, layers))
+                total.copy_(self._water(layers))
         self._mk_active = bool((self._MK_tot.abs() > 0).any())
         self._deep = None
 
@@ -1111,18 +1129,21 @@ class Core:
         return torch.as_tensor(np.exp(1j * (np.asarray(phases, dtype=float)[: self.n] % TWO_PI)), dtype=torch.complex64,
                                device=dev)
 
-    def prepare(self, size: int, *, spatial=False):
-        """Проекция входа ширины `size` → `n` фаз по сиду среды (`R̃ ~ CN(0, 1)`).
+    def prepare(self, size: int, *, spatial=False, grid=None):
+        """Проекция входа ширины `size` → `n` фаз по сиду среды.
         Горячие покадровые проекторы (`size <= 512`) лежат на GPU; редкие крупные
         (раскладка места `3640` = 477 МБ) остаются в ОЗУ хоста, не занимая VRAM."""
-        key = (self.n, self._seed, int(size), spatial)
+        key = (self.n, self._seed, int(size), spatial, grid)
         if key not in _R:
             # A fixed angular address and a retinal velocity have independent
             # afferents even if the two grids happen to have equal dimensions.
             seed = self._seed + 1
             rng = np.random.default_rng([seed, 1] if spatial else seed)
             shape = (self.n, int(size))
-            R = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(np.complex64)
+            if grid is None:
+                R = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(np.complex64)
+            else:
+                R = timewaves.aperture(rng, self.n, grid)
             torch, dev = torch_device()
             _R[key] = torch.as_tensor(R, device=dev) if (dev.type == "cuda" and (int(size) <= 512 or spatial)) else R
         return _R[key]
@@ -1587,17 +1608,24 @@ class Core:
     def _recurrent_current(self, rest, pressure):
         """Самоподдержание непогашенного ожидания на связях `MA + ME` (эффект Зейгарник).
 
-        Работает только при замкнутом резонансном контуре (возврат сверх собственной
-        мощности волны `returned > power`): ниже порога незамкнутые следы свободно тают
-        за `TAU_S`; на замкнутом контуре локально синфазное эхо точно восполняет потери
-        незавершённого остатка `rest` (без утечки на несвязанные узлы) и мгновенно гаснет,
-        как только реальный вход поглотит ожидание в `_absorbed`.
+        Возврат начинается при returned > power. Полный баланс
+        требует ещё покрытия потерь на каждом возбуждённом узле и запаса
+        работы после нагрева и давления. При равенстве мощностей направление
+        всё ещё может меняться за счёт ME. См. scripts.expectation_modes.
         """
-        _, echo = self._round_trip(self._MA_tot + self._ME_tot, rest)
+        # Нагрузка узла — мощность его рёбер при независимых фазах.
+        # Единичный свободный канал остаётся и в пустом кристалле.
+        # Один коэффициент передачи на выходе и при обратном приёме.
+        bonds = self._MA_tot + self._ME_tot
+        transmission = (1. + self._bond_power(bonds)).rsqrt()
+        _, echo = self._round_trip(bonds, transmission * rest)
+        echo = transmission * echo
         power = rest.norm().square()
-        returned = (rest.conj() @ echo).real.clamp_min(0.)
-        coherent = cancellation_gain(returned.square(), power * echo.norm().square())
-        excess = (returned * coherent - power).clamp(0., float(self.n))
+        # Для B = transmission · (MA + ME)/k это интерференционная часть
+        # ‖B†R‖² − Σᵢⱼ|Bᵢⱼ Rᵢ|². Мода эха, ортогональная R, работы
+        # не совершает. Её мощность в общий знаменатель не входит.
+        returned = (rest.conj() @ echo).real
+        excess = (returned - power).clamp(0., float(self.n))
         available = excess / ((1. + self._heat) * (1. + pressure))
         local = cancellation_gain((rest.conj() * echo).real, rest.abs().square())
         sustained = rest * local
@@ -1920,7 +1948,7 @@ class Core:
                 c_idx = c_mask.nonzero().flatten()
                 if c_idx.numel():
                     w_ctx = (self.ctx[c_idx].to(self.Z.dtype)[:, None] * self.Z[c_idx]).sum(dim=0)
-                    self._bond_write_both(self.ME[0], self._ME_tot, w_ctx, self.Z[r_j] * al)
+                    self._sense_write(order=self._bond_write(None, w_ctx, self.Z[r_j] * al))
 
         # L7: следы контекста
         other_ctx = torch.zeros(m, dtype=torch.float32, device=dev)
@@ -2015,7 +2043,8 @@ class Core:
         wave = self._lat.step(self.H, area=self.medium.area)
         if self._front is None:
             return _KEEP * wave
-        return _KEEP * wave + self._reflection(self.return_front(), 1., (1 - _KEEP) * wave.abs())
+        source = self.return_front() * self._front.scatter
+        return _KEEP * wave + self._reflection(source, 1., (1 - _KEEP) * wave.abs())
 
     def _reflection(self, source, level, amplitude):
         """Отклик прежнего порядка без записи следующего фронта."""
@@ -2029,7 +2058,18 @@ class Core:
         gain = level * (1 + level**2 * power).rsqrt()
         return amplitude * gain * reply
 
-    def _turn(self, waves, strength, incoming=None, carried=None, words=0., *, optical=0):
+    def recall_front(self, z):
+        """Отклик на единичную подсказку без записи или продвижения времени.
+
+        Для одного фронта из покоя приток равен самому источнику. Как при
+        встрече в _anticipate, MA и отражение ME имеют общий масштаб.
+        Собственная проекция подсказки не входит в вызванный образ.
+        """
+        source = self._lat.hop(z)
+        return self._residual(z, self._read_hop(self._MA_tot, source)
+                              + self._reflection(source, 1., 1.))
+
+    def _turn(self, waves, strength, incoming=None, carried=None, words=0., *, optical=0, association=None):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
         prev = self._front
         # Ухо отдаёт приток за действительное время контакта. Только для
@@ -2040,7 +2080,7 @@ class Core:
             traces = [z for z, _, _, j in self._incident if j is None]
             if traces:
                 raw = sum(traces)
-                fresh = fresh + (raw if prev is None else raw - _KEEP * prev[0])
+                fresh = fresh + (raw if prev is None else raw - _KEEP * prev.raw)
             sound_level = sum(a for _, a, _, _ in self._incident)
             phase = self.medium.wire(fresh.sgn(), EAR)
             now = phase * sound_level
@@ -2064,6 +2104,7 @@ class Core:
             contacts.extend(stimulus.unbind())
             modes.extend(projected.unbind())
             z, u = z + stimulus.sum(0), u + projected.sum(0)
+        scatter = 1. if prev is None else timewaves.scattering_phase(prev.source, u, prev.scatter)
         if incoming is not None:
             fraction = 0.
             if self._incident:
@@ -2073,19 +2114,19 @@ class Core:
                 fraction = self._gain(fresh, trace)
             # Для порядка ME существенен только приток в пришедших модах.
             # Изменение одного рецептора не возобновляет все соседние.
-            flux = u if prev is None else self._resonance(u - prev[2], modes, u)
-            self._anticipate(contacts, self._induced(incoming, fraction) + words, flux, z)
+            flux = u if prev is None else self._resonance(u - prev.source, modes, u)
+            self._anticipate(contacts, self._induced(incoming, fraction) + words, flux * scatter, z)
         # Ухо объединено в одну моду. Затем идут измеренный свет и кожа.
         first = int(bool(self._incident))
         self._optical_range = slice(first, first + optical)
-        self._front = raw, z, u, strength, modes
+        self._front = _Front(raw, z, u, scatter, modes)
+        order = None
         if prev is not None:
-            _, old, v, _, _ = prev
-            nbr = self._lat.nbr
-            # Both endpoints already carry their measured amplitudes.
-            # Splitting one current between terminals must preserve the area.
-            turn = timewaves.bond_current(v, z, nbr) - timewaves.bond_current(u, old, nbr)
-            self._deposit(self.ME[0], self._ME_tot, turn * (GRAIN_S / TAU_S))
+            # У обоих направлений одна фаза, уже измеренная при отправке.
+            turn = timewaves.bond_turn(prev.observed, z, self._lat.nbr,
+                                       sources=(prev.source * prev.scatter, u * prev.scatter))
+            order = turn * (GRAIN_S / TAU_S)
+        self._sense_write(association=association, order=order)
 
     def _simultaneous(self, waves, sources):
         """Один фронт MA. Все фазы читают связи до записи общего приращения."""
@@ -2229,6 +2270,11 @@ class Core:
         # Само слово не подтверждает вызванного им ожидания.
         words = [(1. - _KEEP) * predictions[held_start + i]
                  for i, r in enumerate(held) if self._key_at[r].startswith(_AREAS[WORD])]
+        # Прогноз читается из прежнего состояния обеих компонент до записи фронта.
+        prediction = predictions.sum(0)
+        r, _, e = self.counterwave(total, prediction)
+        released = ((r - e).conj() @ (r + e)).real.clamp_min(0)
+        forecast = prediction * (released.sqrt() / total.norm().clamp_min(1e-12))
         seen = sound + views + felt
         if seen:
             skin_start = len(waves) - len(felt)
@@ -2249,20 +2295,12 @@ class Core:
             rows = predictions.unbind()
             incoming = [*rows[:held_start], *(rows[i] for i in direct), *rows[skin_start:]]
             self._turn(seen, sum(a for _, a in seen), incoming,
-                       (measured(contacts), measured(modes)), sum(words), optical=len(views))
+                       (measured(contacts), measured(modes)), sum(words), optical=len(views), association=delta)
         else:
             self._front = None
             if words:
                 self._expect(sum(words))
-        # Направление внимания даёт прогноз. Его амплитуда — корень из доли
-        # энергии входа, которую вернувшаяся волна сняла с общего остатка.
-        prediction = predictions.sum(0)
-        r, _, e = self.counterwave(total, prediction)
-        released = ((r - e).conj() @ (r + e)).real.clamp_min(0)
-        forecast = prediction * (released.sqrt() / total.norm().clamp_min(1e-12))
-        # Все встречные токи зерна видят одну подвижность быстрого слоя.
-        if delta is not None:
-            self._deposit(self.MA[0], self._MA_tot, delta)
+            self._sense_write(association=delta)
         return forecast, receptors
 
     # ── жизнь зёрнами ──
@@ -2401,9 +2439,6 @@ class Core:
         """Один закон переноса во время бодрствования и сна."""
         self._att_sharp = 3. + (self._att_sharp - 3.) * FATIGUE_KEEP ** (dt / MOMENT_S)
         phi = self._ladder(dt)
-        for stack in (self.ME, self.MA, self.MK, self.MM):
-            if stack is not None:
-                stack.copy_(self._mix(phi, stack))
-        self._refresh()
+        self._refresh(phi)
         keep_water = float((self._capacity @ phi[:, 0]).clamp(0.0, 1.0))
         self.place_wt.mul_(keep_water)

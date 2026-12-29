@@ -20,6 +20,8 @@ from world import mentor_voice
 DT = 0.1
 SUBSTEPS = 6
 PHYSICS_HZ = round(SUBSTEPS / DT)
+PCM_BLOCK_BYTES = 2 * round(mentor_voice.RATE * DT)  # per ear, PCM16
+HEADER_LIMIT = 262144
 PORTS = ("drive", "turn", "pan", "tilt", "slide", "lift", "reach", "grip")
 SENSES = ("speed", "spin", "pan", "tilt", "slide", "lift", "reach", "grip", "touch", "bump")
 # The original right arm and chassis retain their positions in both streams.
@@ -39,6 +41,14 @@ SITES = ("home", "screen", "street", "garage", "car", "track", "park", "school",
 
 def anatomy(dual: bool):
     return (DUAL_PORTS, DUAL_SENSES) if dual else (PORTS, SENSES)
+
+
+def decode_pcm(data: bytes, channels: int = 1) -> np.ndarray:
+    """Keep time on the first axis for both legacy mono and interleaved left/right PCM16."""
+    if type(channels) is not int or channels not in (1, 2):
+        raise ValueError("Expected one or two audio channels")
+    samples = np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.
+    return samples if channels == 1 else samples.reshape(-1, 2)
 
 
 @dataclass(frozen=True)
@@ -148,10 +158,17 @@ def _validate_muscles(state):
 class Room:
     """One client owns one Godot process. Legacy probes use one arm unless dual=True."""
     def __init__(self, spawn="home", resume=None, network=False, *, visitor=False, continuous=False, dual=False,
-                 velocity=None, effort=None, muscles=None, wall_hz=PHYSICS_HZ):
+                 velocity=None, effort=None, muscles=None, wall_hz=PHYSICS_HZ, audio_channels=None):
         if spawn not in SITES:
             raise ValueError("Unknown starting site")
         self.startup = dict(spawn=spawn, network=network, continuous=continuous)
+        if audio_channels is None:
+            audio_channels = (resume or {}).get("audio_channels", 1)
+        if type(audio_channels) is not int or audio_channels not in (1, 2):
+            raise ValueError("Expected one or two audio channels")
+        if audio_channels == 2:
+            self.startup["audio_channels"] = 2
+        self.audio_channels = None  # old worlds ignore the request and return mono
         self.dual = dual
         self.ports, self.senses = anatomy(dual)
         if dual:
@@ -322,12 +339,20 @@ class Room:
         return extra
 
     def _receive(self, key, packet):
-        line = self.stream.readline(65536)
+        # The checkpoint also carries waves still travelling to the ears.
+        line = self.stream.readline(HEADER_LIMIT)
         if not line:
             if self.dual and self.seq == 0:
                 raise ConnectionError("Мир закрыл канал при запуске двух рук. Проверьте версию Baddle_World.")
             raise ConnectionError("Godot закрыл соединение")
+        if len(line) == HEADER_LIMIT and not line.endswith(b"\n"):
+            raise ValueError("Oversized room header")
         seq, values, a, b, audio, state, query = json.loads(line)
+        channels = state.get("audio_channels", 1)
+        if (type(channels) is not int or not 1 <= channels <= self.startup.get("audio_channels", 1)
+                or self.audio_channels is not None and channels != self.audio_channels):
+            raise ValueError("Invalid or changed audio channel count")
+        block = PCM_BLOCK_BYTES * channels
         if "wall_hz" in packet and state.get("wall_hz") != packet["wall_hz"]:
             raise ValueError("Мир не подтвердил темп физики. Обновите Baddle_World.")
         got_arms = state["arms"] if "arms" in state else 1
@@ -335,7 +360,7 @@ class Room:
         if got_arms != want_arms:
             raise ValueError("Число рук в ответе мира не совпадает с запросом. Обновите Baddle_World.")
         if (seq != self.seq + 1 or len(values) != len(self.senses) or not all(map(math.isfinite, values))
-                or type(audio) is not int or not 0 < audio <= 4410 * 900 or audio % 4410
+                or type(audio) is not int or not 0 < audio <= block * 900 or audio % block
                 or not all(type(n) is int and 0 < n < 2_000_000 for n in (a, b))):
             raise ValueError("Invalid room packet")
         previous_ticks = None
@@ -347,7 +372,7 @@ class Room:
                 raise ValueError("Режим приводов не совпадает с запросом. Проверьте версию Baddle_World.")
             integral = servo.get("integral", {})
             ticks = integral.get("ticks")
-            if type(ticks) is not int or ticks != audio // 4410 * SUBSTEPS:
+            if type(ticks) is not int or ticks != audio // block * SUBSTEPS:
                 raise ValueError("Invalid servo interval")
             # Older worlds return only the integral and send no chunk after PCM.
             if "previous_ticks" in integral:
@@ -375,11 +400,11 @@ class Room:
                 row = servo.get(field, [])
                 if len(row) != len(self.ports) or not all(-1 <= x <= 1 for x in row):
                     raise ValueError("Invalid servo state")
-        elif audio != 4410:
+        elif audio != block:
             raise ValueError("Invalid lockstep interval")
         eyes = [np.frombuffer(self._read(math.prod(SHAPE)), dtype=np.uint8).reshape(SHAPE).copy() for _ in range(2)]
         views = self._read(a), self._read(b)
-        pcm = np.frombuffer(self._read(audio), dtype="<i2").astype(np.float32) / 32768.0
+        pcm = decode_pcm(self._read(audio), channels)
         history = None
         if previous_ticks is not None:
             body_end = len(self.ports) + len(self.senses)
@@ -391,6 +416,7 @@ class Room:
                                    force=rows[:, load_end:-1] if muscle_history else None,
                                    power=rows[:, -1] if muscle_history else None)
         self._load_history = load_history
+        self.audio_channels = channels
         self.seq = seq
         self._received = time.monotonic()
         return Sample(seq, Observation(*eyes, dict(zip(self.senses, values)), pcm), views, state, query, history)

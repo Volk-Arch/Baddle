@@ -339,7 +339,7 @@ class RoomRun(_RunBase):
         if muscles is None and not saved:
             muscles = bool(dual and effort)
         self.room = Room("home" if spawn == "continue" else spawn, continuous=continuous, dual=dual,
-                         velocity=velocity, effort=effort, muscles=muscles, wall_hz=wall_hz,
+                         velocity=velocity, effort=effort, muscles=muscles, wall_hz=wall_hz, audio_channels=2,
                          resume=saved["physics"] if saved else None, network=self.kiosk is not None)
         self.terminal = Terminal(self.room.root, self.kiosk is not None, saved.get("desktop") if saved else None,
                                  feed=os.environ.get("BADDLE_WORLD_FEED")=="1")
@@ -361,8 +361,8 @@ class RoomRun(_RunBase):
                 from vision.eye import RINGS, SPOKES
                 bc = self.rt.substrate.belief_core
                 bc.prepare(self.rt.place.layout_width())
-                bc.prepare(RINGS * SPOKES)
-                bc.prepare(2 * RINGS * SPOKES, spatial=True)
+                bc.optical_basis((RINGS, SPOKES))
+                bc.optical_basis((RINGS, SPOKES, 2), spatial=True)
                 parallel_bonds.prepare(bc.H.device)
                 if bc.H.is_cuda:
                     self.rt.vision.prepare_stereo(SHAPE, 90.)

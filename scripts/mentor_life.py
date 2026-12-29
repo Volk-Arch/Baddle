@@ -178,6 +178,7 @@ class Lesson(ObservedLife):
         scene = self.rt.world_state["physics"]
         self.stats["audio_offset"] = self.audio.tell()
         self.stats["audio_bytes"] = len(exposure.pcm)
+        self.stats["audio_channels"] = exposure.audio_channels
         self.stats["phrase"] = (scene.get("lesson") or {}).get("last")
         self.stats["ticks_total"] = scene["ticks"]
         # Observer only, after the action has been issued. No tracking data

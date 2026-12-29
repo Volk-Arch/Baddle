@@ -327,27 +327,39 @@ const rewindPanel = (() => {
       audioContext ??= new AudioContext();
       await audioContext.resume();
       if (listening !== job) return;
-      let audioRate, pcm;
+      let audioRate, pcm, audioChannels;
       if (offline) {
         audioRate = offline.audioRate;
-        pcm = offline.frames.slice(start - first).map(f => f.pcm);
+        const frames = offline.frames.slice(start - first);
+        pcm = frames.map(f => f.pcm);
+        audioChannels = frames.map(f => f.audioChannels ?? 1);
       } else {
         const response = await fetch('/api/sim/rewind/audio/' + start + '/' + end,
                                      {cache:'no-store', signal:job.abort.signal});
         if (!response.ok) throw Error();
-        ({audioRate, pcm} = await response.json());
+        ({audioRate, pcm, audioChannels} = await response.json());
       }
       if (listening !== job) return;
       const blocks = pcm.map(data => data ? atob(data) : '');
+      audioChannels ??= blocks.map(() => 1);
       const offsets = [0];
-      for (const block of blocks)
-        offsets.push(offsets.at(-1) + (block.length / 2 || Math.round(dt * audioRate)));
-      const buffer = audioContext.createBuffer(1, offsets.at(-1), audioRate);
-      const out = buffer.getChannelData(0);
+      // Offsets count simultaneous samples, even if both ears were recorded.
       blocks.forEach((block, i) => {
-        for (let p = 0; p < block.length; p += 2) {
-          const word = block.charCodeAt(p) | (block.charCodeAt(p + 1) << 8);
-          out[offsets[i] + p / 2] = (word >= 32768 ? word - 65536 : word) / 32768;
+        const channels = audioChannels[i];
+        if (![1, 2].includes(channels) || block.length % (2 * channels)) throw Error();
+        offsets.push(offsets.at(-1) + (block.length / (2 * channels) || Math.round(dt * audioRate)));
+      });
+      const channels = audioChannels.includes(2) ? 2 : 1;
+      const buffer = audioContext.createBuffer(channels, offsets.at(-1), audioRate);
+      const output = Array.from({length: channels}, (_, c) => buffer.getChannelData(c));
+      blocks.forEach((block, i) => {
+        const stride = 2 * audioChannels[i];
+        for (let c = 0; c < channels; c++) {
+          const firstByte = audioChannels[i] === 1 ? 0 : 2*c;
+          for (let p = firstByte, t = offsets[i]; p < block.length; p += stride, t++) {
+            const word = block.charCodeAt(p) | (block.charCodeAt(p + 1) << 8);
+            output[c][t] = (word >= 32768 ? word - 65536 : word) / 32768;
+          }
         }
       });
       const source = job.source = audioContext.createBufferSource();

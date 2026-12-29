@@ -42,6 +42,11 @@ def head_contrast(out, gaze):
     # quantisation noise in near darkness from becoming a full-strength cue.
     mean = y[0] + np.average(y - y[0], weights=weights)
     light[..., 0] = pool(y - mean)
+    if out.get("fodd") is not None:
+        delta, overlap = (x.cpu().numpy()[visible] for x in out["fodd"])
+        if overlap.any():
+            bias = np.average(delta, weights=weights * overlap)
+            light[..., 0].imag = pool((delta - bias) * overlap)
     light[valid] /= area[valid, None]
     aperture = np.minimum(area, coarse.area()[:, None])
     light *= np.sqrt(aperture[..., None] / aperture.sum())

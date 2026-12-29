@@ -41,6 +41,8 @@ body{margin:24px auto;padding:0 10px;max-width:960px;background:#0a0a0f;font-fam
                               for j,mask in enumerate(f.changes)], telemetry=None if single else f.telemetry)
         if not single and f.pcm:
             frame["pcm"] = b64encode(f.pcm).decode("ascii")
+            if f.audio_channels == 2:
+                frame["audioChannels"] = 2
         yield json.dumps(frame, allow_nan=False).replace("<", "\\u003c").encode("ascii")
     yield b"]}</script><script>"
     yield (ROOT / "static/rewind.js").read_bytes()

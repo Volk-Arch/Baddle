@@ -21,7 +21,7 @@ from scipy import sparse
 from scipy.spatial import cKDTree, distance
 from scipy.special import jv
 
-from memory.timewaves import bond_current, phase
+from memory.timewaves import bond_turn, deform, phase
 
 TAU = (1.0 + 5.0 ** 0.5) / 2.0               # золотое сечение
 _TAU_ = -1.0 / TAU                           # сопряжение Галуа τ′ = −1/τ
@@ -470,13 +470,14 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     cf = [complex(jv(0, th))] + [2.0 * ((-1j) ** m) * float(jv(m, th)) for m in range(1, order + 1)]
     cb = [c.conjugate() for c in cf]
 
-    def edge_weights(area):
-        if area is None:
-            return h_val_t
+    def _deformed(area):
         # Поперечная проекция единичного направления (1, A). Сам след
         # остаётся обратимым. При смене направления Y переходит в conj(Y).
         tilt = area / torch.hypot(area, area.new_ones(()))
-        return h_val_t / (1 - 1j * tilt)
+        return tilt, h_val_t / (1 - 1j * tilt)
+
+    def edge_weights(area):
+        return h_val_t if area is None else _deformed(area)[1]
 
     def _spmv(x, weights):
         return (x[..., h_idx_t] * weights).sum(dim=-1)
@@ -484,6 +485,12 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
     def velocity(x, *, area=None):
         """Касательная к свободной волне в текущем поле, без шага во времени."""
         return (-1j * omega) * _spmv(x, edge_weights(area))
+
+    def induced(x, area):
+        """Изменение касательной в единицах ω от одной деформации решётки."""
+        # −i(Y−Y₀) = tilt·Y. Не вычитаем близкие проводимости при малом следе.
+        tilt, y = _deformed(area)
+        return _spmv(x, tilt * y)
 
     def local_rate(*, area=None):
         """Норма начальной скорости единичного импульса в каждом узле."""
@@ -547,7 +554,7 @@ def lattice(n: int = N_UNITS, k_bonds: int = K_BONDS, dt: float = 0.03, omega: f
 
     hit = _LATTICE_CACHE[key] = SimpleNamespace(
         n=n, k=k_bonds, omega=omega, nbr=nbr, w_hop=w_hop, reverse=reverse, step=step, gather=gather, hop=hop, past=past, future=future, front=front, order=order_response,
-        neighbors=h_idx_t, weights=h_val_t, velocity=velocity, local_rate=local_rate,
+        neighbors=h_idx_t, weights=h_val_t, edge_weights=edge_weights, velocity=velocity, induced=induced, local_rate=local_rate,
         delays=delays, arrive=arrive, ticks=ticks, layers=cone)
     return hit
 
@@ -700,11 +707,11 @@ class Resonator:
         модуль поворота сверху. Обратный переход снимает тот же след.
         """
         j = self.lat.neighbors
-        turn = (bond_current(old, h, j) - bond_current(h, old, j)).real
+        turn = bond_turn(old, h, j).real
         power = (old.abs().square() + h.abs().square()) * .5
         # |turn| ≤ load. Единица задаёт масштаб слабого сигнала на узле.
         load = power[:, None] + power[j]
-        self.area.add_(self.lat.weights * (turn / (1 + load)))
+        deform(self.area, turn, load, self.lat.weights)
 
     def step(self, drive=None, *, ports=slice(None), write=True):
         """Такт по прежней геометрии. Поворот поля меняет только следующий такт."""

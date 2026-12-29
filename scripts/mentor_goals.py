@@ -9,8 +9,6 @@ from pathlib import Path
 from statistics import mean, median
 import sys
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
@@ -128,9 +126,10 @@ def report(folder):
 
 
 def clip(folder, path, first, last, title, *, eye=False, right_eye=False):
-    """Standalone REWIND with both unmodified views and time-aligned mono PCM."""
+    """Standalone REWIND with both unmodified views and time-aligned PCM."""
     from api.rewind_export import export_html
     from world.rewind import Rewind
+    from world.room_link import decode_pcm
     if first < 1 or last < first or last-first >= 600 or path.suffix.lower() != ".html":
         raise ValueError("Use a positive starting frame, at most 600 exposures and a separate .html file")
     limit = json.loads((folder/"status.json").read_bytes())["frames"]
@@ -167,7 +166,7 @@ def clip(folder, path, first, last, title, *, eye=False, right_eye=False):
             pcm = audio.read(s["audio_bytes"])
             if len(pcm) != s["audio_bytes"] or row["n"] != i or list(map(len, views)) != [sizes[0], size]:
                 raise ValueError(f"Incomplete exposure {i}")
-            rw.push(i, views, s, pcm=np.frombuffer(pcm, "<i2").astype(np.float32)/32768.)
+            rw.push(i, views, s, pcm=decode_pcm(pcm, s.get("audio_channels", 1)))
     with path.open("wb") as page:
         page.writelines(export_html(rw.snapshot(), caption=title, eye=eye or right_eye))
 

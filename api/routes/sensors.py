@@ -397,7 +397,8 @@ def api_rewind_audio(first, last):
     clip = [f for f in frames if first <= f.seq <= last]
     if len(clip) != last-first+1 or not any(f.pcm for f in clip):
         return jsonify(ok=False), 404
-    reply = jsonify(audioRate=PCM_RATE, pcm=[b64encode(f.pcm).decode("ascii") if f.pcm else None for f in clip])
+    reply = jsonify(audioRate=PCM_RATE, audioChannels=[f.audio_channels for f in clip],
+                    pcm=[b64encode(f.pcm).decode("ascii") if f.pcm else None for f in clip])
     reply.headers["Cache-Control"] = "no-store"
     return reply
 

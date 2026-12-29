@@ -19,7 +19,8 @@ class Exposure:
     changes: np.ndarray
     telemetry: dict | None
     markers: dict | None = None
-    pcm: bytes = b""  # Mono signed PCM16 LE, covering this exposure only.
+    pcm: bytes = b""  # Signed PCM16 LE, interleaved left/right when stereo.
+    audio_channels: int = 1
 
     @property
     def region(self):
@@ -46,12 +47,15 @@ class Rewind:
                                   dtype=np.int16)
 
         audio = b""
+        channels = 1
         if pcm is not None:
             # Inverse of Room's conversion. Keep the original gain and the
             # actual number of samples, including long controller intervals.
             samples = np.asarray(pcm, dtype=np.float32)
-            if samples.ndim != 1:
-                raise ValueError("REWIND expects mono audio")
+            if samples.ndim == 2 and samples.shape[1] == 2:
+                channels = 2
+            elif samples.ndim != 1:
+                raise ValueError("REWIND expects mono or left/right audio")
             audio = np.rint(samples * 32768.).clip(-32768, 32767).astype("<i2").tobytes()
         now = np.stack([grid(jpg) for jpg in views])
         region = telemetry.get("region") if telemetry else None
@@ -71,7 +75,7 @@ class Rewind:
                 self._reader = TagCamera()
             markers = self._reader.locate(views[1])
         with self._lock:
-            self._frames.append(Exposure(seq, views, changed, telemetry, markers, audio))
+            self._frames.append(Exposure(seq, views, changed, telemetry, markers, audio, channels))
 
     def has_audio(self):
         with self._lock:

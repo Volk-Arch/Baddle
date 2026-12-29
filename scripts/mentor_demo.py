@@ -9,8 +9,6 @@ from pathlib import Path
 import sys
 import tempfile
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
@@ -18,7 +16,7 @@ from api.rewind_export import export_html
 from world.mentor_voice import OUTDOOR, SITES
 from world.rewind import Rewind
 from world.room import RoomRun, telemetry
-from world.room_link import Room, DT
+from world.room_link import Room, DT, decode_pcm
 
 
 class Session(RoomRun):
@@ -35,7 +33,7 @@ class Session(RoomRun):
 def observe(site, frames, passive, *, save=None, fork=None, invite=True):
     if passive:
         archive = Rewind()
-        with Room(site, dual=True) as room:
+        with Room(site, dual=True, audio_channels=2) as room:
             for _ in range(frames):
                 sample = room.drive()
                 applied = dict(zip(room.ports, sample.history.drive.mean(0).tolist(), strict=True))
@@ -108,7 +106,7 @@ def compare(out):
             # *observer's* archive, leaving all actual images and PCM intact.
             archive = Rewind()
             for i, frame in enumerate(prefix + follow, 1):
-                pcm = np.frombuffer(frame.pcm, dtype="<i2").astype(np.float32) / 32768.
+                pcm = decode_pcm(frame.pcm, frame.audio_channels)
                 archive.push(i, frame.views, frame.telemetry, pcm=pcm)
             full = archive.snapshot()
             name = "invite" if invite else "wait"

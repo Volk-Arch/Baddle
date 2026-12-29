@@ -435,7 +435,7 @@ class Runtime(PersistenceMixin):
     def _visual_wave(self, wave):
         """V1 записана в фазах Z. Если активен зрительный вход — читаем напрямую;
         если звучит слово без зрительной строки (глаза закрыты / после сна) —
-        вызываем зрительную волну вещи из ассоциативных связей MA 10D кристалла."""
+        читаем совместность и отражение порядка по тому же фронту, что в памяти."""
         from memory.core import PLACE, THING
         bc = self.substrate.belief_core
         m = bc._m
@@ -454,7 +454,7 @@ class Runtime(PersistenceMixin):
         if visual_live or w is None or not hasattr(w, "numel") or float(w.norm()) <= 1e-6:
             return w
         z = bc._cue(w)
-        evoked = bc._residual(z, bc._bond_read(bc._MA_tot, z))
+        evoked = bc.recall_front(z)
         if float(evoked.norm()) * bc.x_min <= float(bc._floor(z)):
             return w
         return evoked

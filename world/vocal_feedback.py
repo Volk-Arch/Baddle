@@ -59,6 +59,8 @@ class VocalFeedback:
             self.tail = np.concatenate((self.tail, np.zeros(gap, np.float32), *clips))
         n = min(len(obs.pcm), len(self.tail))
         pcm = obs.pcm.copy()
-        pcm[:n] = np.clip(pcm[:n] + self.tail[:n], -1., 1.)
+        # The mouth is on the midline. One sample reaches both ears together.
+        voice = self.tail[:n, None] if pcm.ndim == 2 else self.tail[:n]
+        pcm[:n] = np.clip(pcm[:n] + voice, -1., 1.)
         self.tail = self.tail[n:]
         return replace(obs, pcm=pcm)

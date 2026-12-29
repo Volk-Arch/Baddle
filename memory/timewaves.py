@@ -4,9 +4,53 @@ from __future__ import annotations
 import numpy as np
 
 
+def aperture(rng, n, grid):
+    """Фазы интеграла плоской волны по клетке полярной сетки."""
+    rings, spokes, *bands = grid
+    # Целые гармоники замыкаются на шве. Вдоль радиуса шва нет.
+    az = rng.integers(-(spokes // 2), (spokes + 1) // 2, n) / spokes
+    radial = rng.uniform(-.5, .5, n)
+    widths = np.sinc(az) * np.sinc(radial)
+    # Та же средняя мощность излучателя, что у комплексного входа других органов.
+    widths *= np.sqrt(2 / np.mean(widths**2))
+    carrier = phase(rng.uniform(-np.pi, np.pi, (n, 1, 1, *bands)))
+    rotation = phase(2*np.pi * az[:, None] * np.arange(spokes))
+    radius = phase(2*np.pi * radial[:, None] * np.arange(rings))
+    waves = (widths[:, None]*radius)[:, :, None] * rotation[:, None, :]
+    return (waves.reshape(n, rings, spokes, *([1]*len(bands))) * carrier).reshape(n, -1).astype(np.complex64)
+
+
+def scattering_phase(previous, current, scatter=1.):
+    """Фаза отражения. На контакте встречаются падающая и возвратная волны."""
+    # V = 2 conj(a)b / (|a|²+|b|²), T = (1+S)/2 = 1/(1-iJ).
+    # В следующий контакт входит местное поле T. |V|, |T| ≤ 1,
+    # поэтому |Im(V T)| ≤ 1 даже при долгом вращении. |S| = 1.
+    area = previous.real * current.imag - previous.imag * current.real
+    dot = previous.real * current.real + previous.imag * current.imag
+    power = (previous.real.square() + previous.imag.square()
+             + current.real.square() + current.imag.square())
+    j = (area * (1 + scatter.real) + dot * scatter.imag) / power.clamp_min(1e-30)
+    return (1 + 1j*j) / (1 - 1j*j)
+
+
 def bond_current(source, target, neighbors):
     """Комплексный ток j → i на каждом ребре. Обе волны уже в базисе записи."""
-    return source[neighbors].conj() * target[:, None]
+    return source[..., neighbors].conj() * target[..., :, None]
+
+
+def bond_turn(old, new, neighbors, *, sources=None):
+    """Ориентированный ток двух фронтов. У рецепторов своя проекция на источники."""
+    past, present = (old, new) if sources is None else sources
+    return bond_current(past, new, neighbors) - bond_current(present, old, neighbors)
+
+
+def deform(trace, current, load, conductance=None):
+    """Запись на месте встречи. Возвращает фактически принятое приращение."""
+    change = current / (1 + load)
+    if conductance is not None:
+        change.mul_(conductance)
+    trace.add_(change)
+    return change
 
 
 def phase(omega, dt=1.0):
@@ -89,7 +133,7 @@ def imprint(trace, lat):
         modes = modes[:1]
     power = modes.abs().square().mean(1, keepdim=True)
     source = modes / power.clamp_min(torch.finfo(power.dtype).eps)
-    currents = modes[:, :, None] * source[:, lat.nbr].conj()
+    currents = bond_current(source, modes, lat.nbr)
     local = 1j * currents[0]
     if moving:
         local = local + currents.sum(0)

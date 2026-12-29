@@ -142,19 +142,25 @@ class SignalTests(TestCase):
                 self.assertNotIn("retinal", data)
 
     def test_a_loop_cannot_pay_for_a_disconnected_unfinished_signal(self):
-        bc = self.bc
-        nbr = bc._lat.nbr
-        source = torch.bincount(nbr.flatten()).argmax()
-        (a, i), (b, j) = (nbr == source).nonzero()[:2].tolist()
-        c = next(x for x in range(bc.n) if x not in (a, b, int(source)))
-        bc._MA_tot[a, i] = bc._MA_tot[b, j] = 4*bc._lat.k
-        bc._pending = torch.zeros_like(bc.H)
-        bc._pending[[a, b, c]] = 1.
-        for _ in range(round(TAU_S/GRAIN_S)):
-            bc._dissipate()
-        r = bc.expectation()
-        self.assertAlmostEqual(float(r[c].real), np.exp(-1.), places=5)
-        self.assertAlmostEqual(float(r[a].real), 1., places=5)
-        self.assertAlmostEqual(float(r[b].real), 1., places=5)
-        self.assertAlmostEqual(float(r.norm().square()), 2. + np.exp(-2.), places=4)
-        self.assertEqual(bc.confirmed_energy, 0.)
+        # With symmetric loading each partner returns 16/17. A pair is
+        # subcritical. Four aligned sites cover their own losses even
+        # with the isolated site's power included in the initial budget.
+        for count, amplitude in ((2, np.exp(-1.)), (4, 1.)):
+            with self.subTest(count=count):
+                bc = BeliefCore(512, seed=0, k_bonds=16)
+                nbr = bc._lat.nbr
+                source = torch.bincount(nbr.flatten()).argmax()
+                rows, slots = (nbr == source).nonzero()[:count].T
+                c = next(x for x in range(bc.n) if x not in (*rows.tolist(), int(source)))
+                bc._MA_tot[rows, slots] = 4*bc._lat.k
+                bc._pending = torch.zeros_like(bc.H)
+                bc._pending[rows] = bc._pending[c] = 1.
+                for _ in range(round(TAU_S/GRAIN_S)):
+                    bc._dissipate()
+                expected = torch.zeros_like(bc.H)
+                expected[rows] = float(amplitude)
+                expected[c] = float(np.exp(-1.))
+                r = bc.expectation()
+                torch.testing.assert_close(r, expected, atol=5e-6, rtol=0.)
+                self.assertAlmostEqual(float(r.norm().square()), count*amplitude**2 + np.exp(-2.), places=4)
+                self.assertEqual(bc.confirmed_energy, 0.)
