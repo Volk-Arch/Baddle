@@ -161,7 +161,7 @@ class Vision:
                 and self._sight.paired == (fr.right is not None))
         saccade = bool(saccade) or not same                       # новая камера — новый вид, как скачок
         verge = self._sight.verge_for(g) if same else 0.0
-        pitch = float(law.get("neck_pitch", 0.0))
+        pitch = float(law["neck_pitch"] if "neck_pitch" in law else 0.0)
         forward = None
         if lives(law):
             # Горизонтальный ход тела в наклонённой камере: фокус расширения лежит на её горизонте.

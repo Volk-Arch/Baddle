@@ -34,9 +34,10 @@ from scripts.mentor_life import ExpectationTrace
 from scripts.table_observer import measure, summarize
 from scripts.table_report import publish
 from scripts.world_life import freeze, write
+from scripts.world_recovery import excitation
 from world.rewind import Rewind
 from world.room import RoomBody, telemetry
-from world.room_link import DT, PHYSICS_HZ, Room
+from world.room_link import DT, DUAL_PORTS, PHYSICS_HZ, Room
 
 
 def on_table(state, side):
@@ -78,6 +79,32 @@ def capture(initial, side, seconds):
                 raise ValueError("The ball did not stay on the familiar table")
             frames.append(sample)
     return frames
+
+
+def practice(count, seed):
+    """A separate continuous session. Opposite pulses, no tables or targets."""
+    if not count:
+        return []
+    pulses = excitation(count, seed)
+    with Room("park", dual=True, effort=True, muscles=True, continuous=True,
+              wall_hz=30, audio_channels=2) as room:
+        frames = [room.drive()]
+        for row in pulses:
+            frames.append(room.drive(dict(zip(DUAL_PORTS, row.tolist(), strict=True))))
+        frames.append(room.drive(dict.fromkeys(DUAL_PORTS, 0.)))
+    return frames
+
+
+def input_hash(frames):
+    """Hash measurements actually delivered to the body, excluding observer data."""
+    digest = sha256()
+    for frame in frames:
+        digest.update(fingerprint(frame.senses).encode())
+        h = frame.history
+        for value in (h.body, h.drive, h.loads, h.force, h.power):
+            if value is not None:
+                digest.update(value.tobytes())
+    return digest.hexdigest()
 
 
 def outcome(rows, moved):
@@ -151,7 +178,8 @@ def jpeg(rgb):
     return buf.getvalue()
 
 
-def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, inside=False):
+def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, inside=False,
+          training=(), open_motor=False):
     seed = pin()
     rt = Runtime(auto_load=False)
     if memory is not None:
@@ -161,10 +189,17 @@ def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, in
     rt.use_text_labels = bc._use_labels = False
     rt.speech_mode = "wave"
     body = RoomBody(rt, dual=True, effort=True)
+    if training:
+        for frame in training:
+            body.respond(frame.senses, frame.history)
+        # No change between two physical sessions can train the last motor copy.
+        bc.wake_at(rt._clock)
+        rt.vision.interrupt()
+        body = RoomBody(rt, dual=True, effort=True)
+    mm_start = float(bc._MM_tot.norm()) if bc.MM is not None else 0.
     inner = FirstPerson(body) if inside else None
     recorder = Rewind(capacity=len(prefix) + int(np.ceil(seconds / DT)) + 2)
     trace = ExpectationTrace()
-    digest = sha256()
     geom = prefix[-1].state["tables"]
     i = geom["ball"]
     rows, angles, exposure = [], [], []
@@ -202,31 +237,35 @@ def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, in
         return command
 
     for frame in prefix:
-        digest.update(fingerprint(frame.senses).encode())
-        digest.update(frame.history.body.tobytes())
-        digest.update(frame.history.drive.tobytes())
-        if frame.history.loads is not None:
-            digest.update(frame.history.loads.tobytes())
         observe(frame, "exposure")
     write(folder/(name+"-prefix.json"), exposure)
     # Equal pixels alone are insufficient. Reject drift in the actual
     # trajectory or the fields that can affect the first released command.
     live = sha256(json.dumps(exposure, sort_keys=True, allow_nan=False).encode())
-    for field in (bc.H, bc.expectation(), bc._motor_wave,
+    for field in (bc.H, bc.expectation(), bc._motor_wave, bc._imprint, bc._MA_tot, bc._ME_tot,
                   bc._MM_tot if bc.MM is not None else None, bc._front[1]):
         if field is not None:
             live.update(field.detach().cpu().numpy().tobytes())
     if reference is not None and live.hexdigest() != reference["live_sha256"]:
         raise RuntimeError("Pre-intervention state diverged. Do not compare these branches.")
+    if open_motor:
+        # Break only the incoming residual after the common history. Leave
+        # existing momentum, delay lines, all afferents and MM learning intact.
+        incident = bc._motor_incident
+        bc._motor_incident = lambda rest, elastic: incident(None, elastic)
     # Same startup procedure in sham and displacement. Preserve gaze,
     # proprioception, H and active memory. No sleep or reset between phases.
     start = place(prefix[-1].state, side)
     intent = None
-    with Room(resume=start, dual=True, continuous=True, effort=True, wall_hz=None) as room:
+    with Room(resume=start, dual=True, continuous=True, effort=True, muscles=True, wall_hz=None) as room:
         while not rows or rows[-1]["seconds"] < seconds:
             frame = room.drive(intent)
             if not rows and not on_table(frame.state, side):
                 raise ValueError("Unexpected ball position at release")
+            if not rows:
+                first = input_hash([frame])
+                if "muscles" not in frame.state["servo"]:
+                    raise RuntimeError("The world did not enable the muscle model")
             intent = observe(frame, "free")
     label = f"Baddle · Столы {familiar.upper()} → {side.upper()} · Свободное движение с кадра {len(prefix)+1}"
     with (folder/(name+".html")).open("wb") as player:
@@ -236,7 +275,8 @@ def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, in
         path = folder/(name+"-inside.json")
         inner.save(path)
         export(path)
-    result = dict(familiar=familiar, released_on=side, prefix_sha256=digest.hexdigest(),
+    result = dict(familiar=familiar, released_on=side, prefix_sha256=input_hash(prefix),
+                  first_senses_sha256=first, mm_start=mm_start,
                   seed=seed, live_sha256=live.hexdigest(),
                   prefix_frames=len(prefix), free_frames=len(rows), seconds=rows[-1]["seconds"],
                   exposure=summarize([r["observation"] for r in exposure]), free=summarize(angles),
@@ -246,33 +286,45 @@ def trial(folder, prefix, familiar, side, seconds, memory, *, reference=None, in
     return result
 
 
-def run(folder, exposure_s, free_s, memory=None, *, inside=False):
+def run(folder, exposure_s, free_s, memory=None, *, inside=False, practice_frames=0, paired=False):
     if min(exposure_s, free_s) <= 0 or not np.isfinite([exposure_s, free_s]).all():
         raise ValueError("Intervals must be finite and positive")
+    if practice_frames < 0 or practice_frames == 1:
+        raise ValueError("Use zero or at least two practice pulses")
     folder.mkdir(parents=True, exist_ok=False)
     folder = folder.resolve()
     source = freeze(folder)
-    with Room("tables", dual=True, velocity=True, continuous=True) as room:
+    training = practice(practice_frames, pin())
+    with Room("tables", dual=True, velocity=True, continuous=True, audio_channels=2) as room:
         initial = room.drive().state
-    write(folder/"initial.json", initial)
-    results = {}
-    manifest = dict(source=source, exposure_s=exposure_s, free_s=free_s,
-                    memory=None if memory is None else sha256(memory.read_bytes()).hexdigest(),
-                    results=results, complete=False)
-    write(folder/"report.json", manifest)
+    runs = {}
+    for dest in ([folder, folder/"open"] if paired else [folder]):
+        dest.mkdir(exist_ok=True)
+        write(dest/"initial.json", initial)
+        runs[dest] = dict(source=source, exposure_s=exposure_s, free_s=free_s,
+                          memory=None if memory is None else sha256(memory.read_bytes()).hexdigest(),
+                          muscles=True, audio_channels=2, practice_frames=practice_frames,
+                          practice_sha256=input_hash(training), open_motor=dest != folder,
+                          results={}, complete=False)
+        write(dest/"report.json", runs[dest])
     for familiar in ("a", "b"):
         prefix = capture(initial, familiar, exposure_s)
         print("Exposure", familiar, len(prefix), flush=True)
-        for side in ("a", "b"):
-            results[familiar+"-"+side] = trial(folder, prefix, familiar, side, free_s, memory,
-                                              reference=results.get(familiar+"-a"), inside=inside)
-            gc.collect()
-            write(folder/"report.json", manifest)
-        if results[familiar+"-a"]["prefix_sha256"] != results[familiar+"-b"]["prefix_sha256"]:
-            raise ValueError("Different habituation signals in the two branches")
-    manifest["complete"] = True
-    write(folder/"report.json", manifest)
-    publish(folder)
+        for dest, manifest in runs.items():
+            results = manifest["results"]
+            for side in ("a", "b"):
+                reference = runs[folder]["results"].get(familiar+"-a")
+                results[familiar+"-"+side] = trial(
+                    dest, prefix, familiar, side, free_s, memory, reference=reference,
+                    inside=inside, training=training, open_motor=manifest["open_motor"])
+                gc.collect()
+                write(dest/"report.json", manifest)
+            if results[familiar+"-a"]["prefix_sha256"] != results[familiar+"-b"]["prefix_sha256"]:
+                raise ValueError("Different habituation signals in the two branches")
+    for dest, manifest in runs.items():
+        manifest["complete"] = True
+        write(dest/"report.json", manifest)
+        publish(dest)
 
 
 if __name__ == "__main__":
@@ -282,5 +334,8 @@ if __name__ == "__main__":
     parser.add_argument("--exposure", type=float, default=6.)
     parser.add_argument("--free", type=float, default=6.)
     parser.add_argument("--inside", action="store_true", help="Record binocular and body readouts")
+    parser.add_argument("--practice", type=int, default=0, help="Balanced drive exposures in the park")
+    parser.add_argument("--paired", action="store_true", help="Repeat from identical history with motor return open")
     args = parser.parse_args()
-    run(args.folder, args.exposure, args.free, args.memory, inside=args.inside)
+    run(args.folder, args.exposure, args.free, args.memory, inside=args.inside,
+        practice_frames=args.practice, paired=args.paired)

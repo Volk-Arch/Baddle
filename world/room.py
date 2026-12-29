@@ -350,6 +350,7 @@ class RoomRun(_RunBase):
 
     def _actuate(self, frame, action, *, elapsed):
         """External rigs may intervene at the cable, after the organism has responded."""
+        del frame
         return self.room.actuate(action, elapsed=elapsed)
 
     def _loop(self):

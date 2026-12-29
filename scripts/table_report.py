@@ -124,7 +124,21 @@ def compose(folder):
         <p>Остаток ожидания восстановлен через зрительную память. Яркость изображения сама по себе
         не показывает, как сильно Baddle хочет что-то сделать.</p></details></article>"""
 
-    count = sum(trials[k]["placed"] for k in ("a-b", "b-a"))
+    count = sum(t["placed"] and any(e["source"] == t["released_on"] and e["target"] == t["familiar"]
+                                    for e in t.get("transfers", ()))
+                for t in (trials["a-b"], trials["b-a"]))
+    mode = ""
+    if "open_motor" in study:
+        if study["open_motor"]:
+            mode = ('<b>Контроль</b> · После знакомства прервана передача остатка ожидания к приводам. '
+                    '<a href="../index.html">С подключённым ожиданием →</a>')
+        else:
+            mode = "<b>Ожидание подключено к приводам</b>"
+            if (folder / "open" / "report.json").is_file():
+                mode += ' · <a href="open/index.html">Контроль с разомкнутой связью →</a>'
+        if study.get("practice_frames"):
+            mode += f'<br>До знакомства в парке подано {study["practice_frames"]} пробных воздействий.'
+        mode = f"<p>{mode}</p>"
     return f"""<!doctype html><html lang="ru"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Baddle · Два стола и шар</title><style>
@@ -136,7 +150,7 @@ def compose(folder):
     .line,details,footer{{font-size:14px;color:#57544f}}.line{{margin-top:4px}}
     img,svg{{width:100%;display:block}}summary{{cursor:pointer}}a,summary{{color:#00685f}}
     footer{{margin-top:20px}}@media(max-width:780px){{main{{grid-template-columns:1fr}}}}
-    </style><h1>Два стола и шар</h1><p>Шар возвращён с захватом в <b>{count} из 2</b> перестановок.
+    </style><h1>Два стола и шар</h1>{mode}<p>Полный перенос с возвратом на прежний стол в <b>{count} из 2</b> перестановок.
     В каждой паре проверено совпадение ощущений, взгляда, команд и полей перед вмешательством.</p>
     <p>На снимках слева последний кадр знакомства, справа первый кадр после освобождения приводов.
     Точки показывают, когда в область фовеи попадали <b style="color:#ae3420">● шар</b> или
@@ -151,7 +165,7 @@ def compose(folder):
     <footer>Время отсчитывается от освобождения приводов. Прочерк означает отсутствие наблюдения.
     Взгляд обратно учитывается только после отдельного попадания нового положения шара в фовею.
     Измеряется геометрия проекции, возможные перекрытия не проверяются. Расстояние измерено от ближайшей точки
-    захвата до центра шара. Успех требует захвата, отпускания и устойчивого положения на исходном столе
+    захвата до центра шара. Успех требует захвата, удержания над обоими столами, отпускания и устойчивого положения на исходном столе
     в течение последней секунды. <a href="report.json">Данные опыта</a></footer></html>"""
 
 

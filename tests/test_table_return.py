@@ -91,12 +91,14 @@ class TablesTests(TestCase):
 class TablesWorldTests(TestCase):
     def test_live_restart_changes_the_ball_in_pixels_and_keeps_the_body(self):
         import numpy as np
-        with Room("tables", dual=True, continuous=True, velocity=True) as room:
+        with Room("tables", dual=True, continuous=True, velocity=True, audio_channels=2) as room:
             start = room.drive().state
         pair = []
         for side in ("a", "b"):
-            with Room(resume=place(start, side), dual=True, continuous=True, effort=True) as room:
+            with Room(resume=place(start, side), dual=True, continuous=True, effort=True, muscles=True) as room:
                 first = room.drive()
+                self.assertIn("muscles", first.state["servo"])
+                self.assertEqual(first.state["audio_channels"], 2)
                 self.assertTrue(on_table(first.state, side))
                 self.assertNotIn("tables", first.senses.body)
                 self.assertNotIn("ball", first.senses.body)

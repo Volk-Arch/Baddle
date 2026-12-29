@@ -80,25 +80,42 @@ class CoupledCueTests(TestCase):
         self.assertFalse(b.MA.any())
         self.assertFalse(b.ME.any())
         self.assertFalse(b.expectation().any())
-        saved = b._imprint[0].clone()
+        saved_tot = b._imprint_tot.clone()
         b.wake_at(b.lived_to + 7200., slept=7200.)
-        self.assertTrue(torch.equal(b._imprint[0], saved))
+        # Лестница Бенна–Фузи переносит равновесие в глубокие слои, сохраняя >99% суммарного следа.
+        self.assertGreater(float(b._imprint_ladder[1:].norm()), float(b._imprint_ladder[0].norm()))
+        torch.testing.assert_close(b._imprint_tot, saved_tot, rtol=2.e-3, atol=1.e-4)
         self.assertFalse(b._imprint[1:].any())
         z = b._eye_contact(self.cue, False)
         a = np.linalg.norm(self.cue)
         before = b.spatial_return(a*z, a*b._eye_mode(z))
-        self.assertTrue(torch.equal(b._imprint[0], saved))
+        self.assertTrue(torch.equal(b._imprint_tot, b._water(b._imprint_ladder)))
         self.show(self.cue, 1)
         f = b._front
         torch.testing.assert_close(f.observed, a*z)
         torch.testing.assert_close(f.diffracted, before)
         self.assertLess(float(abs(f.observed.conj() @ before))/b.n, 1.e-6)
         self.assertTrue(b.orienting())
-        expected = b._reflection(f.source, 1., 1. - _KEEP, before)
+        # MA and ME are empty. Only the incident pulse reaches the port.
+        transmitted = np.sqrt(1. - _KEEP**2)
+        expected = transmitted * before / (1. + before.abs().square()).sqrt()
         torch.testing.assert_close(b.expectation(), expected)
-        self.assertLessEqual(float(expected.abs().max()), 1. - _KEEP)
+        self.assertLessEqual(float(expected.abs().max()), transmitted)
         self.show(self.cue, 1)
         torch.testing.assert_close(b.expectation(), expected * _KEEP)
+
+    def test_spatial_coupling_preserves_scale_and_rejects_incoherent_return(self):
+        b = self.b
+        z = b._eye_contact(self.frame, False)
+        other = b._eye_contact(self.cue, False)
+        side = other - z * ((z.conj() @ other) / z.norm().square())
+        y = z + side
+        returned = b._diffracted(z, y)
+        self.assertGreater(float(returned.norm()), 0.)
+        for a in (0., .01, .1, 1., 10.):
+            torch.testing.assert_close(b._diffracted(a*z, a*y), a*returned)
+        self.assertFalse(b._diffracted(z, side).any())
+        self.assertFalse(b._diffracted(z, -y).any())
 
     def test_silence_binary_json_and_legacy(self):
         b = self.b

@@ -82,9 +82,9 @@ def trial(seed, units=16384, bonds=96, repeats=4, pause=7200., *, meetings=None)
             measure("eye_only", f.observed)
             measure("paused", f.diffracted)
             measure("order_only", b._reflection(f.source, 1., 1.))
+            measure("order_first_grain", b._reflection(f.source, 1., 1. - _KEEP))
+            # Read the actual impulse. No rescaling by a continuous current's duty cycle.
             measure("first_grain", b.expectation())
-            # A single grain admits only this fraction of a continuous current.
-            measure("expectation", b.expectation() / (1 - _KEEP))
     return {key: scores(torch.stack(y).reshape(1, 2, 2, -1), target)[0].cpu().numpy()
             for key, y in outputs.items()}
 
@@ -123,7 +123,7 @@ def main():
             rows.append(row)
             (args.out / f"{seed}.json").write_text(json.dumps({k: x.tolist() for k, x in row.items()},
                                                               allow_nan=False))
-            print(seed, report_rows(rows)["expectation"], flush=True)
+            print(seed, report_rows(rows)["first_grain"], flush=True)
     stats = report_rows(rows)
     if meetings:
         (args.out / "meetings.json").write_text(json.dumps(meetings, indent=2, allow_nan=False))

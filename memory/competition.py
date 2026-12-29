@@ -32,7 +32,7 @@ def compete(solve, z, drive, lam, steps, u, *, feedback):
     # stream ever replays graphs into this pool and the results leave by value.
     key = (torch.cuda.current_stream().cuda_stream, z.device, z.dtype, drive.dtype, solve.__func__,
            n, steps, torch.are_deterministic_algorithms_enabled(), torch.is_inference_mode_enabled())
-    work = getattr(_local, "work", None)
+    work = _local.work if hasattr(_local, "work") else None
     if work is None or work.key != key:
         work = _local.work = SimpleNamespace(
             key=key, pool=torch.cuda.graph_pool_handle(), graphs={},

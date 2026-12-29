@@ -89,6 +89,7 @@ class BeliefCore(Core):
         self.release_motion()
         self._front = None
         self._imprint = None
+        self._imprint_ladder = self._imprint_tot = None
         self._optical_range = slice(0, 0)
         self._rp_cache: dict = {}
         self.Z = None
@@ -304,6 +305,7 @@ class BeliefCore(Core):
         if slept > 0.0:
             self._fold_views(list(self._views))
             self._age(slept)
+            self._consolidate_imprint(slept)
             timewaves.relax_imprint(self._imprint, slept / TAU_S)
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
@@ -630,6 +632,11 @@ class BeliefCore(Core):
             "crystal_MG": self._att_gate.to("cpu", copy=True).numpy(),
             "crystal_area": self.medium.area.to("cpu", copy=True).numpy(),
             "crystal_imprint": None if self._imprint is None else self._imprint.to("cpu", copy=True).numpy(),
+            "crystal_imprint_ladder": (
+                None if (self._imprint is None or self._imprint_ladder is None
+                         or not bool(self._imprint_ladder[1:].any()))
+                else self._imprint_ladder.to("cpu", copy=True).numpy()
+            ),
         }
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
@@ -669,7 +676,7 @@ class BeliefCore(Core):
         basis = d["contact_basis"] if "contact_basis" in d else 0
         if basis not in (0, 1) or (basis and "contact_sites" not in d):
             raise ValueError("Unknown or incomplete contact basis")
-        polar = d.get("polar_optics", 0)
+        polar = d["polar_optics"] if "polar_optics" in d else 0
         if polar not in (0, 1):
             raise ValueError("Unknown retinal basis")
         inst = cls(n_units=int(d["n_units"]), seed=int(d["seed"]),
@@ -695,7 +702,8 @@ class BeliefCore(Core):
         inst._born = int(d["born"])
         for cname, attr in (("crystal_views", "_views"), ("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
                             ("crystal_MC", "MC"), ("crystal_MP", "MP"), ("crystal_MM", "MM"), ("crystal_MR", "MR"),
-                            ("crystal_MG", "_att_gate"), ("crystal_imprint", "_imprint")):
+                            ("crystal_MG", "_att_gate"), ("crystal_imprint", "_imprint"),
+                            ("crystal_imprint_ladder", "_imprint_ladder")):
             if cname in d and d[cname] is not None:
                 arr = d[cname]
                 if isinstance(arr, dict) and "__z16__" in arr:
@@ -713,6 +721,19 @@ class BeliefCore(Core):
                             or not np.iscomplexobj(arr) or not np.isfinite(arr).all()):
                         raise ValueError("Invalid crystal_imprint")
                     inst._imprint = torch.tensor(arr, dtype=torch.complex64, device=dev)
+                    inst._imprint_ladder, inst._imprint_tot = inst._new_trace()
+                    inst._imprint_ladder[0].copy_(inst._imprint[0])
+                    inst._imprint_tot.copy_(inst._imprint[0])
+                elif attr == "_imprint_ladder":
+                    if inst._imprint is None:
+                        continue
+                    arr = np.asarray(arr)
+                    if (arr.shape != inst.ME.shape
+                            or not np.iscomplexobj(arr) or not np.isfinite(arr).all()):
+                        raise ValueError("Invalid crystal_imprint_ladder")
+                    inst._imprint_ladder.copy_(torch.as_tensor(arr, dtype=torch.complex64, device=dev))
+                    inst._imprint_ladder[0].copy_(inst._imprint[0])
+                    inst._imprint_tot.copy_(inst._water(inst._imprint_ladder))
                 elif attr == "MM":
                     arr = np.asarray(arr)
                     if (arr.shape not in (inst.ME.shape, inst.ME.shape[1:])

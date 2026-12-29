@@ -31,6 +31,7 @@ _M_STEPS = int(round(GRAIN_S / (0.25 * 0.01)))
 LADDER = 5
 TAU_PTP_S = 60.0
 _KEEP = float(np.exp(-GRAIN_S / TAU_S))
+_TRANSMIT = float(np.sqrt(1. - _KEEP**2))
 _RECOVER = float(np.exp(-GRAIN_S / TAU_REC_S))
 AGE_GRAINS = int(round(1.0 / GRAIN_S))   # старение 5-ступенчатой лестницы раз в 1 с мира (τ_PTP=60 с → точность 99.98%, в 5× быстрее!)
 _R: dict = {}
@@ -966,7 +967,23 @@ class Core:
         reference = 1. if binding is None else binding.reference_power
         if self.MM is not None:
             response = self._motor_recall(field)
-            expected = self.H.new_zeros(self.n) if rest is None else self._motor_recall(rest)
+            if rest is None:
+                expected = self.H.new_zeros(self.n)
+            else:
+                # Единая точка чтения ожидания: событийный остаток `rest = P − A`
+                # и совершаемая вдоль него работа живого геометрического склона `_imprint_tot`.
+                # Проекция `max(0, Re⟨r̂, live⟩) · r̂` не может сменить знак уже выбранного
+                # ожидания при конкуренции и мгновенно гаснет при подтверждении (`rest → 0`).
+                tension = rest
+                if self._front is not None and self._front.diffracted is not None:
+                    r_norm = rest.norm()
+                    if float(r_norm) > 1e-12:
+                        live = self._front.diffracted
+                        if self._absorbed is not None:
+                            live = live - self._cancelled(self._absorbed, live)
+                        r_hat = rest / r_norm
+                        tension = rest + r_hat * (r_hat.conj() @ live).real.clamp_min(0.)
+                expected = self._motor_recall(tension)
             if self._absorbed is not None:
                 # Ортогональные ощущения могут вести на одну обмотку.
                 # Нагрузку от подтверждения видят оба тока MM на выходе
@@ -1129,6 +1146,15 @@ class Core:
                 total.copy_(self._water(layers))
         self._mk_active = bool((self._MK_tot.abs() > 0).any())
         self._deep = None
+
+    def _consolidate_imprint(self, slept: float) -> None:
+        """Ночной перенос равновесия `_imprint` по той же лестнице Бенна–Фузи, что MA/ME/MK/MM."""
+        if self._imprint is None or self._imprint_ladder is None or slept <= 0.0:
+            return
+        self._imprint_ladder[0].copy_(self._imprint[0])
+        self._imprint_ladder.copy_(self._mix(self._ladder(slept), self._imprint_ladder))
+        self._imprint_tot.copy_(self._water(self._imprint_ladder))
+        self._imprint[0].copy_(self._imprint_ladder[0])
 
     # ── L1 волна ──
     def _z(self, phases):
@@ -1620,17 +1646,11 @@ class Core:
         работы после нагрева и давления. При равенстве мощностей направление
         всё ещё может меняться за счёт ME. См. scripts.expectation_modes.
         """
-        # Нагрузка узла — мощность его рёбер при независимых фазах.
-        # Единичный свободный канал остаётся и в пустом кристалле.
-        # Один коэффициент передачи на выходе и при обратном приёме.
         bonds = self._MA_tot + self._ME_tot
         transmission = (1. + self._bond_power(bonds)).rsqrt()
         _, echo = self._round_trip(bonds, transmission * rest)
         echo = transmission * echo
         power = rest.norm().square()
-        # Для B = transmission · (MA + ME)/k это интерференционная часть
-        # ‖B†R‖² − Σᵢⱼ|Bᵢⱼ Rᵢ|². Мода эха, ортогональная R, работы
-        # не совершает. Её мощность в общий знаменатель не входит.
         returned = (rest.conj() @ echo).real
         excess = (returned - power).clamp(0., float(self.n))
         available = excess / ((1. + self._heat) * (1. + pressure))
@@ -1701,7 +1721,10 @@ class Core:
         вычитаются. До записи текущего перехода ME ещё не знает его исход.
         Ни собственное движение в MM, ни воспроизведение не служат уликой.
         """
-        ahead = self._reflection(source, 1., 1. - _KEEP, diffracted)
+        # Уровень источника заряжает резонатор за зерно на (1−κ).
+        # Для отдельного падающего импульса передача по амплитуде t
+        # задаётся балансом порта κ² + t² = 1.
+        ahead = self._reflection(source, 1., 1. - _KEEP, diffracted, impulse=_TRANSMIT)
         self._expect(incoming + ahead)
         rest = self.expectation()
         match = self._resonance(rest, contacts, observed, absorbed=self._absorbed)
@@ -2053,39 +2076,44 @@ class Core:
         source = self.return_front() * self._front.scatter
         return _KEEP * wave + self._reflection(source, 1., (1 - _KEEP) * wave.abs())
 
-    def _reflection(self, source, level, amplitude, diffracted=None):
+    def _reflection(self, source, level, amplitude, diffracted=None, *, impulse=None):
         """Отклик прежнего порядка без записи следующего фронта."""
         bonds = self._ME_tot
         # По Коши |ответ|² ≤ среднему |связь|² × среднему |вход|².
         # Сумма нескольких рецепторов может превышать единичную волну.
-        # На узел возвращается не больше того, что он потерял за зерно.
-        reply = self._read_hop(bonds, source)
+        reply = amplitude * self._read_hop(bonds, source)
         power = bonds.norm(dim=1).square() / self._lat.k
         power = power * source.abs().square()[self._lat.nbr].mean(1)
         if diffracted is not None:
-            # Два отклика делят одну потерю поля. Верхняя граница модуля
-            # их суммы по неравенству треугольника.
+            # Общее сопротивление ограничивает модуль суммы на узле
+            # большей из двух амплитуд передачи.
             power = (power.sqrt() + diffracted.abs()).square()
-            reply = reply + diffracted
+            reply = reply + (amplitude if impulse is None else impulse) * diffracted
         gain = level * (1 + level**2 * power).rsqrt()
-        return amplitude * gain * reply
+        return gain * reply
 
     def _diffracted(self, z, reply):
         """Вход возбуждает отклик только своей разрешимой синфазной долей.
 
-        Предел различимости одной квадратуры тот же, что в _projection.
+        Измеряем коэффициент передачи в единицах падающей волны.
         Саму падающую волну вычитаем со всей её комплексной фазой.
         """
-        power = z.abs().square().sum()
-        overlap = z.conj() @ reply
-        resolved = cancellation_gain(overlap.real - self.n * self._floor(z), overlap.real)
-        return resolved * (reply - z * (overlap / power.clamp_min(1.e-30)))
+        power = z.norm().square().clamp_min(1.e-30)
+        transfer = (z.conj() @ reply) / power
+        # Проекция на вход и обратно. Для согласованных единичных
+        # направлений каждый ход даёт cos θ. Вычитаем шум одной
+        # квадратуры в тех же относительных единицах до обоих ходов.
+        coherent = (transfer.real - TWO_SIGMA / np.sqrt(2 * self.n)).clamp_min(0.)
+        share = coherent.square() * power / reply.norm().square().clamp_min(1.e-30)
+        return share * (reply - z * transfer)
 
     def spatial_return(self, z, source):
         """Чтение рисунка по физическому току и его проекции, без записи."""
         if self._imprint is None:
             return z * 0
         rest, x, p = self._imprint.unbind()
+        if self._imprint_tot is not None:
+            rest = self._imprint_tot
         return self._diffracted(z, self._read_hop(rest + x - p, source))
 
     def recall_front(self, z):
@@ -2101,6 +2129,7 @@ class Core:
 
     def _turn(self, waves, strength, incoming=None, carried=None, words=0., *, optical=0, association=None):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
+        del strength
         prev = self._front
         # Ухо отдаёт приток за действительное время контакта. Только для
         # источников с одним R восстанавливаем его на часах кристалла.
@@ -2143,7 +2172,12 @@ class Core:
             order = turn * (GRAIN_S / TAU_S)
         if self._imprint is None:
             self._imprint = self.H.new_zeros((3, self.n, self._lat.k))
-        reply = timewaves.step_imprint(self._imprint, z, u, self._lat.nbr, GRAIN_S / TAU_S, order)
+            self._imprint_ladder, self._imprint_tot = self._new_trace()
+        old_r0 = self._imprint[0].clone()
+        fast_reply = timewaves.step_imprint(self._imprint, z, u, self._lat.nbr, GRAIN_S / TAU_S, order)
+        deep = self._imprint_tot - old_r0
+        self._imprint_tot.add_(self._imprint[0] - old_r0)
+        reply = fast_reply + self._read_hop(deep, u) if bool(deep.any()) else fast_reply
         diffracted = self._diffracted(z, reply)
         if incoming is not None:
             fraction = 0.
@@ -2155,7 +2189,8 @@ class Core:
             # Для порядка ME существенен только приток в пришедших модах.
             # Изменение одного рецептора не возобновляет все соседние.
             flux = u if prev is None else self._resonance(u - prev.source, modes, u)
-            # Удержание одного уровня не подаёт второй импульс ожидания.
+            # Удержание одного уровня не подаёт второй импульс ожидания:
+            # удержание уже возникшего ожидания обеспечивает `_recurrent_current`.
             self._anticipate(contacts, self._induced(incoming, fraction) + words, flux * scatter, z,
                              diffracted * self._gain(flux, u))
         # Ухо объединено в одну моду. Затем идут измеренный свет и кожа.

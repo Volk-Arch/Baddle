@@ -39,7 +39,7 @@ def eye_moment(rt, frame, frame_right, law: dict, dt: float, *, defer_gaze=False
         want = rt.place.next_layout()                                  # что ждёт место — до шага мира
     took = rt.body.take(law)                                           # одно чтение интегралов тела на шаг
     own = rt.head.feel(took, law, rt.body.flow)                        # своё движение головы — прежде, чем глаз двинется
-    gaze, eye, saccade = rt.gaze.now(own["turn"], own["flip"], dt, pitch=law.get("neck_pitch", 0.))
+    gaze, eye, saccade = rt.gaze.now(own["turn"], own["flip"], dt, pitch=law["neck_pitch"] if "neck_pitch" in law else 0.0)
     # Стенд автомобиля и чтение его записей могут подключить наблюдатель дороги.
     rider = route = going = None
     if path is not None:

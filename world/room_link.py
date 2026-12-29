@@ -163,7 +163,7 @@ class Room:
             raise ValueError("Unknown starting site")
         self.startup = dict(spawn=spawn, network=network, continuous=continuous)
         if audio_channels is None:
-            audio_channels = (resume or {}).get("audio_channels", 1)
+            audio_channels = resume["audio_channels"] if (resume is not None and "audio_channels" in resume) else 1
         if type(audio_channels) is not int or audio_channels not in (1, 2):
             raise ValueError("Expected one or two audio channels")
         if audio_channels == 2:
@@ -348,8 +348,8 @@ class Room:
         if len(line) == HEADER_LIMIT and not line.endswith(b"\n"):
             raise ValueError("Oversized room header")
         seq, values, a, b, audio, state, query = json.loads(line)
-        channels = state.get("audio_channels", 1)
-        if (type(channels) is not int or not 1 <= channels <= self.startup.get("audio_channels", 1)
+        channels = state["audio_channels"] if "audio_channels" in state else 1
+        if (type(channels) is not int or not 1 <= channels <= (self.startup["audio_channels"] if "audio_channels" in self.startup else 1)
                 or self.audio_channels is not None and channels != self.audio_channels):
             raise ValueError("Invalid or changed audio channel count")
         block = PCM_BLOCK_BYTES * channels
@@ -519,7 +519,7 @@ class Room:
             try:
                 self.conn.shutdown(socket.SHUT_RDWR)
             except OSError:
-                pass
+                pass  # ⊙молчит: peer already closed during teardown
             self._reader.join()
         if self.stream:
             self.stream.close()
