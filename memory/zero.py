@@ -14,7 +14,7 @@ import numpy as np
 import torch
 
 from house.device import torch_device
-from memory.crystal import lattice
+from memory.crystal import K_BONDS, N_UNITS, lattice
 from memory.timewaves import bond_current
 
 LADDER = 5
@@ -26,18 +26,29 @@ TWO_SIGMA = 2.0
 class ZeroCore:
     """Single plastic 10D quasicrystal: inputs -> order & plasticity -> outputs."""
 
-    def __init__(self, n: int = 512, k: int = 16, seed: int = 42):
+    def __init__(self, n: int = N_UNITS, k: int = K_BONDS, seed: int = 42):
         _, dev = torch_device()
         self.n, self.k, self.seed, self.dev = int(n), int(k), int(seed), dev
         self.lat = lattice(self.n, self.k, 0.03)
         self.W = torch.zeros((LADDER, self.n, self.k), dtype=torch.complex64, device=dev)
         self.W_tot = torch.zeros((self.n, self.k), dtype=torch.complex64, device=dev)
         self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.mismatch = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.motor_wave = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.prev_z = self.prev_u = None
+        self.lived_to: float = 0.0
+        self.steps: int = 0
         self._cap = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=dev)
         self._ports: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
         self._proj: dict[tuple, torch.Tensor] = {}
+
+    @property
+    def x_min(self) -> float:
+        return float(1.0 / np.sqrt(self.n))
+
+    def mass(self) -> float:
+        """Synaptic mass of fast layer for sleep pressure."""
+        return float(self.W[0].abs().mean().item())
 
     def project(self, raw: np.ndarray, *, tag: str = "eye") -> torch.Tensor:
         arr = np.asarray(raw).reshape(-1)
@@ -69,6 +80,13 @@ class ZeroCore:
         return torch.stack(poles)
 
 
+    def motor_copy_wave(self, channels: list[str], values) -> torch.Tensor | None:
+        arr = np.asarray(values, dtype=np.float32).reshape(-1)
+        if not np.any(arr):
+            return None
+        poles = self.motor_poles(channels)
+        return torch.as_tensor(arr, dtype=poles.dtype, device=self.dev) @ poles
+
     def forward_read(self, bonds: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
         return (bonds * u[self.lat.nbr]).mean(1)
 
@@ -85,14 +103,15 @@ class ZeroCore:
         return share * (y - z * a)
 
     def step(self, z_in: torch.Tensor, dt: float, *, motor_copy: torch.Tensor | None = None,
-             learn: bool = True) -> dict[str, torch.Tensor]:
+             learn: bool = True, explore: bool = False) -> dict[str, torch.Tensor]:
+        dt = max(0.0, float(dt))
         u = self.lat.hop(z_in) * (z_in.norm() / np.sqrt(self.n))
         reply = self.forward_read(self.W_tot, u)
         mismatch = self.diffract(z_in, reply)
         pred_delta = self.forward_read(self.W_tot, motor_copy) if motor_copy is not None else z_in * 0
 
         if learn and dt > 0.0:
-            ds = float(dt) / TAU_S
+            ds = dt / TAU_S
             fast_y = self.forward_read(self.W[0], u)
             u_pow = u.abs().square()[self.lat.nbr].mean(1)
             dW = bond_current(u, (z_in - fast_y) / (1.0 + ds * u_pow), self.lat.nbr) * ds
@@ -109,14 +128,22 @@ class ZeroCore:
 
         keep = float(np.exp(-dt / TAU_S))
         self.H = keep * self.H + (1.0 - keep) * z_in
+        self.mismatch = mismatch
+        self.lived_to += dt
+        self.steps += 1
         drive = self.adjoint_read(self.W_tot, mismatch)
+        if explore and float(self.H.norm()) > 1e-9:
+            d_pow = drive.norm().square()
+            spont = float(1.0 / np.sqrt(1.0 + (self.k - 1.0) * float(d_pow / (d_pow + self.n))))
+            phase = complex(np.exp(1j * (self.lived_to / TAU_S)))
+            drive = drive + self.H * (spont * phase)
         m_keep = float(np.exp(-dt / 0.25))
         self.motor_wave = m_keep * self.motor_wave + (1.0 - m_keep) * drive
         self.prev_z, self.prev_u = z_in.detach(), u.detach()
         return {"reply": reply, "mismatch": mismatch, "predicted_delta": pred_delta, "drive": drive}
 
     def act(self, channels: list[str], *, open_loop: bool = False) -> list[float]:
-        if open_loop:
+        if open_loop or not channels:
             return [0.0] * len(channels)
         poles = self.motor_poles(channels)
         raw = (poles.conj() @ self.motor_wave).real / np.sqrt(self.n)
@@ -132,5 +159,30 @@ class ZeroCore:
             self.W.copy_(torch.view_as_complex(torch.tensordot(phi, torch.view_as_real(self.W), dims=([-1], [0]))))
             self.W_tot.copy_(torch.view_as_complex(torch.tensordot(self._cap, torch.view_as_real(self.W), dims=([-1], [0]))))
         self.H.zero_()
+        self.mismatch.zero_()
         self.motor_wave.zero_()
         self.prev_z = self.prev_u = None
+
+    def to_dict(self) -> dict:
+        return {
+            "kind": "zero_core",
+            "n_units": self.n,
+            "k_bonds": self.k,
+            "seed": self.seed,
+            "lived_to": float(self.lived_to),
+            "steps": int(self.steps),
+            "crystal_W": self.W.to("cpu", copy=True).numpy(),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ZeroCore":
+        inst = cls(n=int(d["n_units"]), k=int(d["k_bonds"]), seed=int(d["seed"]))
+        inst.lived_to = float(d["lived_to"]) if "lived_to" in d else 0.0
+        inst.steps = int(d["steps"]) if "steps" in d else 0
+        if "crystal_W" in d and d["crystal_W"] is not None:
+            arr = np.asarray(d["crystal_W"])
+            if arr.shape != inst.W.shape or not np.iscomplexobj(arr) or not np.isfinite(arr).all():
+                raise ValueError("Invalid crystal_W")
+            inst.W.copy_(torch.as_tensor(arr, dtype=torch.complex64, device=inst.dev))
+            inst.W_tot.copy_(torch.view_as_complex(torch.tensordot(inst._cap, torch.view_as_real(inst.W), dims=([-1], [0]))))
+        return inst

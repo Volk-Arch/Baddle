@@ -12,7 +12,35 @@ from math import asin, degrees, dist, hypot, isfinite
 
 import numpy as np
 
-from scripts.mentor_coordination import FOVEA_DEG, project, stereo, to_local
+FOVEA_DEG = 2.5
+
+
+def to_local(pose, yaw, point):
+    from math import cos, sin
+    x, y, z = (a - b for a, b in zip(point, pose, strict=True))
+    return x * cos(yaw) - z * sin(yaw), y, x * sin(yaw) + z * cos(yaw)
+
+
+def stereo(local, head):
+    yaw, tilt = head[:, :2].T[:, :, None]
+    dx, dy, dz = np.moveaxis(local, -1, 0)
+    dy = dy - 1.36
+    x = dx * np.cos(yaw) - dz * np.sin(yaw)
+    forward = -dx * np.sin(yaw) - dz * np.cos(yaw)
+    z = forward * np.cos(tilt) + dy * np.sin(tilt) - 0.22
+    y = dy * np.cos(tilt) - forward * np.sin(tilt)
+    left, right = x + 0.034, x - 0.034
+    valid = (z >= 0.03) & (np.abs(y) <= z * 9 / 16)
+    eyes = np.stack((valid & (np.abs(left) <= z), valid & (np.abs(right) <= z)), axis=-1)
+    return eyes, left, right, y, z
+
+
+def project(local, head):
+    eyes, left, right, y, z = stereo(local, head)
+    gx, gy = head[:, 2:].T[:, :, None]
+    ax = 0.5 * (np.arctan2(left, z) + np.arctan2(right, z))
+    error = np.degrees(np.hypot(ax - gx, np.arctan2(y, z) - gy))
+    return eyes, error
 
 
 PINCH_M = .175  # arm.gd, along the chassis -Z axis from each wrist

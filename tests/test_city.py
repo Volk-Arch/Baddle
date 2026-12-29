@@ -107,8 +107,7 @@ class CityPhysicsTests(TestCase):
             sunset = scene.step().state
         # Put the clock two samples before 23:00, leaving all motors to the learner.
         sunset.update(ticks=38988, hour=22.996)
-        rt.world_state = dict(physics=sunset, nights=0, baseline=0., error=1.,
-                              rng=rt.substrate.belief_core._motor_rng.bit_generator.state)
+        rt.world_state = dict(physics=sunset, nights=0)
         active = RoomRun(rt)
         with patch.object(rt, "sleep", wraps=rt.sleep) as consolidate:
             active.start()

@@ -87,17 +87,7 @@ async function refreshMindVisuals() {
       const st = await (await fetch('/api/mind/state')).json();
       if (st && st.ok) {
         const meta = document.getElementById('mind-meta-asm');
-        if (meta) meta.textContent = `${st.assemblies} сб. · V1: ${st.visual_traces} · сон: ${st.sleep_pressure.toFixed(2)}`;
-        const th = document.getElementById('mind-theme-text');
-        if (th) th.textContent = (st.theme && st.theme.length) ? st.theme.join(' · ') : '—';
-        const bars = document.getElementById('mind-held-bars');
-        if (bars) {
-          bars.innerHTML = (st.held || []).slice(0, 6).map((it) =>
-            `<div class="mh-row"><span class="mh-lbl">${escapeHtml(it.label)}</span>` +
-            `<div class="mh-track"><div class="mh-fill" style="width:${Math.min(100, Math.max(4, Math.round(it.val * 100)))}%"></div></div>` +
-            `<span class="mh-val">${it.val.toFixed(2)}</span></div>`
-          ).join('') || '<div class="muted" style="font-size:11px">покой — поле ждёт стимул</div>';
-        }
+        if (meta) meta.textContent = `шагов: ${st.steps || 0} · V1: ${st.visual_traces || 0} · звук: ${st.audio_traces || 0} · сон: ${(st.sleep_pressure || 0).toFixed(2)}`;
       }
     } catch (e) { /* idle */ }
   } else if (currentTab === 'drive') {

@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 
 from house.device import torch_device
-from memory.core import N_UNITS
+from memory.crystal import N_UNITS
 from vision.eye import default_eye, parvo_eye
 from vision.optics import CAM, focal
 
@@ -163,20 +163,26 @@ class VisualCortex:
     def to_dict(self) -> dict:
         return {"n": self.n, "seen": sorted(self._seen_keys), "M_vis": self.M_vis.cpu().numpy() if self._has_vis else None}
 
+    @classmethod
+    def from_dict(cls, d: dict) -> "VisualCortex":
+        inst = cls(n=int(d["n"]))
+        inst.load(d)
+        return inst
+
     def load(self, d: "dict | None") -> None:
         if not d:
             return
-        from hearing.cortex import AuditoryCortex
         torch, dev = torch_device()
         self._seen_keys = set(d["seen"]) if "seen" in d else set()
-        mv = AuditoryCortex._unpack_complex(d["M_vis"] if "M_vis" in d else None)
-        if mv is not None and mv.shape in ((self.D, self.n), (self.D, min(1024, self.n))):
-            matrix = torch.as_tensor(mv, dtype=torch.complex64, device=dev)
-            if matrix.shape[1] != self.n:
-                # Preserve the exact terminals used by older strided files.
-                step = self.n // matrix.shape[1]
-                self.M_vis = matrix.new_zeros((self.D, self.n))
-                self.M_vis[:, :step * matrix.shape[1]:step] = matrix
-            else:
-                self.M_vis = matrix
-            self._has_vis = bool(torch.any(self.M_vis != 0))
+        mv = d["M_vis"] if "M_vis" in d else None
+        if mv is not None:
+            mv = np.asarray(mv)
+            if mv.shape in ((self.D, self.n), (self.D, min(1024, self.n))):
+                matrix = torch.as_tensor(mv, dtype=torch.complex64, device=dev)
+                if matrix.shape[1] != self.n:
+                    step = self.n // matrix.shape[1]
+                    self.M_vis = matrix.new_zeros((self.D, self.n))
+                    self.M_vis[:, :step * matrix.shape[1]:step] = matrix
+                else:
+                    self.M_vis = matrix
+                self._has_vis = bool(torch.any(self.M_vis != 0))

@@ -1,216 +1,112 @@
-"""Зрение (`rt.vision`): глаз ⊕ стоячее поле — что видит миг (`see`): взгляд ⊕ шаг стоячего поля ⊕ клетки пути одной записью
-на устройстве (путь едет в ней седоком — `Cone.rider`), неожиданность шага и событие мира, вид вещи под фовеей, карта головы
-для места. Взгляд один на всякий миг: первый взгляд источника — тот же шаг (новой камере магно сравнить нечего —
-`InnerEye.step`). Что едет с миром (путь тела, торможение возврата), ставит дом по снимку мига (`house/moment`). Держит
-прошлый взгляд и стоячее поле."""
+"""Зрение Baddle-Zero: лог-полярная сетчатка (`vision.eye` + `vision.optics`) + ток движения Рейхардта."""
 from __future__ import annotations
 
 from types import SimpleNamespace
-
 import numpy as np
 
-
-def head_contrast(out, gaze):
-    """Measured parvo light in fixed head directions, before the standing field.
-
-    Integrate solid angles, not cell counts. A fixation increases sampling
-    density, but does not make that portion of the image brighter. No light
-    is carried forward from a previous fixation or filled in from memory.
-    """
-    from vision.eye import cell_dirs, cell_of, default_eye, parvo_eye
-    fine, coarse = parvo_eye(), default_eye()
-    r, s, inside = cell_of(coarse, *cell_dirs(fine.ecc_of(), fine.alpha, gaze))
-    visible = inside & out["fseen"].cpu().numpy()
-    at = (r[visible] * coarse.spokes + s[visible])
-    weights = fine.area()[np.where(visible)[0]]
-    shape = (coarse.rings, coarse.spokes)
-
-    def pool(values):
-        return np.bincount(at, weights=weights * values, minlength=np.prod(shape)).reshape(shape)
-
-    area = pool(1.)
-    valid = area > 0.
-    light = np.zeros((*shape, 2), np.complex64)
-    if not valid.any():
-        return light, valid
-    y = out["flum"].cpu().numpy()[visible]
-    chroma = out["fcol"]
-    if chroma is not None:
-        c = np.nan_to_num(chroma.cpu().numpy()[visible])
-        light[..., 1] = pool(c.real) + 1j * pool(c.imag)
-    # Remove spatially uniform illumination. A one-count dark floor keeps
-    # quantisation noise in near darkness from becoming a full-strength cue.
-    mean = y[0] + np.average(y - y[0], weights=weights)
-    light[..., 0] = pool(y - mean)
-    if out.get("fodd") is not None:
-        delta, overlap = (x.cpu().numpy()[visible] for x in out["fodd"])
-        if overlap.any():
-            bias = np.average(delta, weights=weights * overlap)
-            light[..., 0].imag = pool((delta - bias) * overlap)
-    light[valid] /= area[valid, None]
-    aperture = np.minimum(area, coarse.area()[:, None])
-    light *= np.sqrt(aperture[..., None] / aperture.sum())
-    light /= np.sqrt(1. + mean**2 + np.vdot(light, light).real)
-    return light, valid
+from house.device import torch_device
+from vision.eye import (
+    EYE_ORBIT_DEG,
+    EYE_REST_DEG,
+    ORIENTS,
+    cell_dirs,
+    default_eye,
+    parvo_eye,
+    source_of,
+)
+from vision.optics import frames, optics_of
 
 
-def retinal_current(before, after):
-    """Ориентированная площадь между двумя отсчётами тех же клеток ⊕ межклеточный ток Рейхардта.
+def retinal_current(previous, current) -> np.ndarray:
+    """Знаковый двухмасштабный ток движения на общей апертуре (фаза Габоров + огибающая Рейхардта)."""
+    common = previous.seen & current.seen
+    z0, z1 = previous.z, current.z
+    area = z0.real * z1.imag - z0.imag * z1.real
+    phase_flow = (area * np.exp(-1j * np.arange(ORIENTS) * np.pi / ORIENTS)).sum(-1)
 
-    Фазовое биение внутри клетки (`Im(conj(a)·b)`) точно меряет тонкие сдвиги (1–4 пкс),
-    а антисимметричный ток огибающей между соседними клетками (`E_i(t₀)·E_j(t₁) − E_j(t₀)·E_i(t₁)`)
-    устраняет заворот фазы (алиасинг знака) при быстрых движениях центра и поворотах камеры.
-    Оба члена строго антисимметричны, обнуляются на покое/ровном свете и живут на общей апертуре.
-    """
-    from vision.eye import cell_dirs, default_eye
-    eye = default_eye()
-    area = eye.area()[:, None]
-    aperture = (area * (before.seen | after.seen)).sum()
-    if not aperture:
-        return None
-    common = before.seen & after.seen
-    a, b = before.z, after.z
-    # Im(conj(a) b). Явный определитель даёт точный ноль при a == b.
-    turn = a.real * b.imag - a.imag * b.real
-    phase_cur = (turn @ np.exp(-1j * eye.theta)) * common
+    env0 = np.abs(z0).sum(-1) * common
+    env1 = np.abs(z1).sum(-1) * common
+    ux, uy = cell_dirs(current.ecc, current.alpha)
+    reach = np.zeros_like(phase_flow)
+    for step in (1, 2):
+        c_r = common[:-step, :] & common[step:, :]
+        j_r = (env0[:-step, :] * env1[step:, :] - env1[:-step, :] * env0[step:, :]) * c_r
+        dir_r = (ux[step:, :] - ux[:-step, :]) + 1j * (uy[step:, :] - uy[:-step, :])
+        dir_r = dir_r / np.maximum(np.abs(dir_r), 1e-9)
+        reach[:-step, :] += 0.5 * j_r * dir_r
+        reach[step:, :] += 0.5 * j_r * dir_r
 
-    # Межклеточный антисимметричный коррелятор Рейхардта по амплитудной огибающей |z|
-    # (1 и 2 шага по кольцам и спицам; деление на число шагов 2 оставляет масштаб без свободных констант).
-    ea = np.sqrt((a.real * a.real + a.imag * a.imag).sum(axis=-1))
-    eb = np.sqrt((b.real * b.real + b.imag * b.imag).sum(axis=-1))
-    cx, cy = cell_dirs(eye.ecc_of(), eye.alpha)
-    pos = cx + 1j * cy
-    rings = eye.rings
-    env_cur = np.zeros_like(phase_cur)
-    for dr, ds in ((-1, 0), (1, 0), (0, -1), (0, 1), (-2, 0), (2, 0), (0, -2), (0, 2)):
-        r0 = slice(max(0, -dr), rings - max(0, dr))
-        r1 = slice(max(0, dr), rings - max(0, -dr))
-        ea_n = np.roll(ea[r1], -ds, axis=1)
-        eb_n = np.roll(eb[r1], -ds, axis=1)
-        ok = common[r0] & np.roll(common[r1], -ds, axis=1)
-        dpos = np.roll(pos[r1], -ds, axis=1) - pos[r0]
-        u = dpos / np.maximum(np.abs(dpos), 1e-9)
-        env_cur[r0] += (ea[r0] * eb_n - eb[r0] * ea_n) * ok * u
-    return (phase_cur + 0.5 * env_cur) * np.sqrt(area / aperture)
+        c_s = common & np.roll(common, -step, axis=1)
+        j_s = (env0 * np.roll(env1, -step, axis=1) - env1 * np.roll(env0, -step, axis=1)) * c_s
+        dir_s = (np.roll(ux, -step, axis=1) - ux) + 1j * (np.roll(uy, -step, axis=1) - uy)
+        dir_s = dir_s / np.maximum(np.abs(dir_s), 1e-9)
+        reach += 0.5 * j_s * dir_s
+        reach += 0.5 * np.roll(j_s * dir_s, step, axis=1)
 
-
-def head_view(sight, amp, col) -> SimpleNamespace:
-    """КАРТА ГОЛОВЫ: клетки головы берут громкость мод `amp` (R, S, O) и цвет поля `col` (R, S) у покрывающей клетки
-    взгляда — куда бы ни смотрел глаз, место одно; сцену узнают по грубой периферии (Larson & Loschky 2009).
-    → (amp, hue, back — клетка головы под каждой клеткой взгляда, −1 вне поля)."""
-    from vision.eye import cell_dirs, cell_of, default_eye
-    eye = default_eye()
-    ecc, alpha = np.asarray(eye.ecc_of(), dtype=float), np.asarray(eye.alpha, dtype=float)
-    g = (float(sight.gaze[0]), float(sight.gaze[1]))
-    hx, hy = cell_dirs(ecc, alpha)                                  # центры клеток головы
-    r, k, ok = cell_of(eye, hx - g[0], hy - g[1])                   # клетка взгляда, что их вмещает
-    idx = r * eye.spokes + k
-    a = np.asarray(amp)
-    amp = np.where(ok[..., None], a.reshape(-1, a.shape[2])[idx], 0.0)
-    hue = np.where(ok, np.asarray(col).reshape(-1)[idx], 0.0)
-    br, bk, bok = cell_of(eye, *cell_dirs(ecc, alpha, g))          # клетки взгляда в системе головы
-    return SimpleNamespace(amp=amp, hue=hue, back=np.where(bok, br * eye.spokes + bk, -1))
+    out = np.where(common, phase_flow + 0.5 * reach, 0.0)
+    edge = current.edge
+    ring_area = np.pi * (edge[1:] ** 2 - edge[:-1] ** 2) / current.z.shape[1]
+    weight = np.where(common, ring_area[:, None], 0.0)
+    total = float(weight.sum())
+    if total <= 1e-12:
+        return np.zeros_like(out, dtype=np.complex64)
+    return (out * np.sqrt(weight / total)).astype(np.complex64)
 
 
 class Vision:
-    """От света до снимка мига."""
+    """Чистая лог-полярная сетчатка: стереопара → Габоры + цвет + ток Рейхардта → `ZeroCore`."""
 
     def __init__(self):
-        self.interrupt()
-        from vision.standing_field import InnerEye
-        self._inner = InnerEye()         # стоячее поле
-
-    def interrupt(self):
-        """Через разрыв наблюдения нет пары ни для движения, ни для сведения."""
         self._sight = None
-        self._current = None
-        self._aperture = None
-        self._contrast = None
+        self.eye = (0.0, -float(np.radians(EYE_REST_DEG)))
 
-    def prepare_stereo(self, shape, fov_deg):
-        """Записать граф глаза и поля на пустых буферах без взгляда, переноса и входа в память."""
-        from vision.eye import default_eye, parvo_eye
-        from vision.optics import stereo_buffers
-        fr = stereo_buffers(shape, fov_deg)
-        if fr is None:
-            return
-        eye = default_eye()
-        spec = eye.look_spec(fr, fine=parvo_eye())
-        self._inner.prepare(fr.geo, spec, None, None, None)
+    def interrupt(self) -> None:
+        self._sight = None
 
-    # ── что видит миг ──
-    def see(self, frame, frame_right, gaze, eye, saccade: bool, own, law, rider=None) -> dict:
-        """Один взгляд в `gaze` (рад, система головы), ШАГОМ ПОЛЯ: глаз читает кадр, поле шагает прочитанным, путь едет
-        седоком (`rider`: источник, есть ли пара, шаг → его читатель или (None, None)) — одной записью на устройстве. Сведение —
-        диспаритет прошлого взгляда там, куда глаз пришёл (у зверя вергенция идёт с саккадой; остаток меряет фовея); новый
-        источник — новый вид: прошлого взгляда нет, сведения нет. `saccade` — копия команды скачка глаза (`Gaze.now`): с
-        новым источником она в снимке тем, кто учится видом. `own` — своё движение головы (`Head.feel`: поворот — приор
-        хода, `ahead` — куда идёт тело в голове, фокус расширения); набегает только на идущее тело — без отолитов (`g_lat`
-        закона `law`) тела нет. Вещь — докуда от фовеи дошла волна группировки (`InnerEye.grouping`). → снимок мига: всё,
-        что нужно пути, памяти, акту и взгляду, не заглядывая в живые органы."""
-        from body.self_motion import lives
-        from memory.places import layout
-        from vision.eye import VIEW_PARTS, default_eye, parvo_eye, source_of, view_at
-        from vision.optics import frames, optics_of
-        # раскладка кадра пары — каждый кадр новый миг света; оптика — закона источника (`optics_of`: чего закон не
-        #   объявил — глаз тела `CAM`); сетка размечена в углах (`docs/eye.md` §4)
+    def see(self, frame, frame_right=None, law: dict | None = None, *, gaze=None) -> dict:
+        torch, dev = torch_device()
+        law = law or {"fov_deg": 90.0, "toe": 0.0}
         fr = frames(np.asarray(frame), None if frame_right is None else np.asarray(frame_right), **optics_of(law))
         src = source_of(fr)
-        g = (float(gaze[0]), float(gaze[1]))
-        same = (self._sight is not None and self._sight.source == src
-                and self._sight.paired == (fr.right is not None))
-        saccade = bool(saccade) or not same                       # новая камера — новый вид, как скачок
+        g = self.eye if gaze is None else (float(gaze[0]), float(gaze[1]))
+        same = self._sight is not None and self._sight.source == src and self._sight.paired == (fr.right is not None)
         verge = self._sight.verge_for(g) if same else 0.0
-        pitch = float(law["neck_pitch"] if "neck_pitch" in law else 0.0)
-        forward = None
-        if lives(law):
-            # Горизонтальный ход тела в наклонённой камере: фокус расширения лежит на её горизонте.
-            ahead = float(own["ahead"])
-            forward = (float(np.arctan2(np.sin(ahead), np.cos(ahead) * np.cos(pitch))), -pitch)
-        reader, rargs = rider(src, fr.right is not None, own["step_s"]) if rider else (None, None)
-        fld = self._inner
-        spec = default_eye().look_spec(fr, fine=parvo_eye())
-        exposure_s = law.get("exposure_s")
-        surprise, cells = fld.step(fr.geo, spec, g, verge, own["turn"], eye, saccade,
-                                   forward, reader, rargs, self._sight.seen if same else None, own["step_s"],
-                                   pitch=pitch, exposure_s=exposure_s)
-        sight = default_eye().sight_of(SimpleNamespace(out=fld.look_out, fr=fr, g=g, v=verge, source=src))
-        light, visible = head_contrast(fld.look_out, g)
-        delta = None
-        if same and self._contrast is not None:
-            prior, was = self._contrast
-            delta = (light - prior) * (visible & was)[..., None]
-        self._contrast = light, visible
-        # A gap spans more time than one exposure. There is still a new
-        # contrast image, but no adjacent samples for a retinal current.
-        step = own["step_s"]
-        gap = exposure_s is not None and step > exposure_s and not np.isclose(step, exposure_s)
-        current = None if saccade or gap else retinal_current(self._sight, sight)
-        aperture = None if current is None else self._sight.seen & sight.seen
-        change = None
-        if current is not None and self._current is not None:
-            change = (current - self._current) * (aperture & self._aperture)
-        self._aperture = aperture
-        self._current = current
+
+        coarse, fine = default_eye(), parvo_eye()
+        inp = torch.tensor([g[0], g[1], verge], dtype=torch.float64, device=dev)
+        out = coarse.look_spec(fr, fine).fn(inp)
+        sight = coarse.sight_of(SimpleNamespace(out=out, fr=fr, g=g, v=verge, source=src))
+        current = retinal_current(self._sight, sight) if same else np.zeros((coarse.rings, coarse.spokes), dtype=np.complex64)
         self._sight = sight
-        # личность вещи — вид у взгляда в маске волны группировки, парво (вентральный путь) с плотного слоя поля: тот же закон
-        #   и то же чтение, что у кандидатов шаблона
-        mask = fld.grouping()
-        head = head_view(sight, np.abs(fld.V.detach().cpu().numpy()), fld.coarse_col())   # громкость мод ⊕ цвет
-        # `paired` — у глаза, не у передавшего кадры; без пары дальность nan, сведение 0
-        return {"sight": sight,
-                "exposure_s": exposure_s,
-                "contrast": light, "contrast_change": delta,
-                "current_change": change,
-                "current": current,                # локальное биение до переноса и узнавания
-                "field": fld,                     # стоячее поле, как его оставил шаг: его чтения — взгляду, акту, пути
-                "surprise": surprise,             # неожиданность шага, доля энергии вида в мере магно (от `TORN` — разрыв)
-                "saccade": saccade,               # копия скачка глаза (и первый шаг источника)
-                "cells": cells,                   # клетки пути, записанные шагом (`Cone.read`)
-                "view": view_at(sight, [sight.gaze], mask, fld, VIEW_PARTS)[0],
-                "view_mask": mask,
-                # где вещь: направление взгляда, рад (та же вещь — по непрерывности взгляда)
-                "at": (float(sight.gaze[0]), float(sight.gaze[1])),
-                "head": head,                     # карта головы: ожидание места — взгляду
-                "layout": layout(head),           # раскладка — месту
-                "paired": bool(sight.paired)}
+
+        mag = np.abs(sight.z).sum(-1).astype(np.float32) * sight.seen
+        fhue = sight.fine.hue.detach().cpu().numpy() if sight.fine is not None and sight.fine.hue is not None else None
+        if fhue is not None:
+            pr = coarse.parent_of(fine).cpu().numpy()
+            hue_c = np.zeros(coarse.rings * coarse.spokes, dtype=np.complex64)
+            cnt = np.maximum(np.bincount(pr, minlength=hue_c.size), 1)
+            hue_c.real = np.bincount(pr, weights=fhue.real.ravel(), minlength=hue_c.size) / cnt
+            hue_c.imag = np.bincount(pr, weights=fhue.imag.ravel(), minlength=hue_c.size) / cnt
+            hue = hue_c.reshape(coarse.rings, coarse.spokes)
+        else:
+            hue = np.zeros((coarse.rings, coarse.spokes), dtype=np.complex64)
+
+        sal = mag + 2.0 * np.abs(current) + np.abs(hue)
+        if np.any(sal > 0.0):
+            ux, uy = cell_dirs(sight.ecc, sight.alpha, g)
+            w = sal * sight.seen
+            ws = float(w.sum())
+            if ws > 1e-9:
+                tx, ty = float((w * ux).sum() / ws), float((w * uy).sum() / ws)
+                lim = float(np.radians(EYE_ORBIT_DEG))
+                self.eye = (
+                    float(np.clip(0.75 * g[0] + 0.25 * tx, -lim, lim)),
+                    float(np.clip(0.75 * g[1] + 0.25 * ty, -lim, lim)),
+                )
+
+        features = np.concatenate([
+            (mag / (float(np.linalg.norm(mag)) + 1e-6)).astype(np.complex64).ravel(),
+            (hue / (float(np.linalg.norm(hue)) + 1e-6)).ravel(),
+            (current / (float(np.linalg.norm(current)) + 1e-6)).ravel(),
+        ])
+        return {"sight": sight, "current": current, "features": features, "paired": bool(sight.paired), "gaze": self.eye}

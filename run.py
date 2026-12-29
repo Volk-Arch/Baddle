@@ -41,14 +41,12 @@ if __name__ == "__main__":
     if args.room or args.world:
         from world.room import RoomRun
         RoomRun(rt, spawn=args.world or "home").start()
-    rt.start_wall_clock()
     if args.save_interval > 0:
         rt.start_auto_save(interval_seconds=args.save_interval)
 
     try:
         app.run(host=args.host, port=args.port, debug=False, use_reloader=False)
     finally:
-        rt.stop_wall_clock()
         rt.stop_auto_save()
         if rt.drive_run is not None and rt.drive_run.is_alive():
             rt.drive_run.stop()

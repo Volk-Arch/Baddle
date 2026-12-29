@@ -37,20 +37,20 @@ class WorkshopTests(TestCase):
         from house.runtime import Runtime
         from world.room import RoomBody
         from world.room_link import PORTS, DriveHistory, Observation, SHAPE
-        rt = Runtime(auto_load=False)
-        body = RoomBody(rt)
+        rt = Runtime(auto_load=False, n=512, k=16)
+        body = RoomBody(rt, dual=False)
         skin = np.zeros((6, len(SENSES)))
         skin[:, -2] = .9
         skin[0, -2] = 0.
         h = DriveHistory(np.zeros((6, len(PORTS))), skin, 6)
         image = np.zeros(SHAPE, np.uint8)
         obs = Observation(image, image, dict(zip(SENSES, skin[-1])), np.zeros(2205))
-        with patch.object(rt, "see", return_value={"paired": True}):
+        with patch.object(rt, "see", return_value={"paired": True, "mismatch": rt.core.mismatch}):
             for _ in range(4):
                 body.respond(obs, h)
                 skin[0, -2] = .9
-        self.assertEqual((body.touches, body.updates), (1, 0))
-        self.assertIsNone(rt.substrate.belief_core.MM)
+        self.assertEqual(body.touches, 1)
+        self.assertFalse(bool(rt.core.W_tot.any()))
 
     def test_one_camera_archive_contains_no_robot_or_duplicate_jpeg(self):
         from scripts.rewind_video import sheet

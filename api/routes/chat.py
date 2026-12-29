@@ -1,4 +1,4 @@
-"""chat routes — разговор."""
+"""Chat routes — text -> Piper TTS WAV -> cochlea -> ZeroCore -> raw wave audio (no LLM)."""
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
@@ -16,19 +16,16 @@ def api_chat():
         return jsonify({"error": "empty text"}), 400
     rt = get_runtime()
     try:
-        from speech.conversation import execute
-        response, _lines, mode, audio = execute(rt, text)
-    except RuntimeError as e:
-        return jsonify({"error": str(e)}), 503
-    return jsonify({"response": response, "speech_mode": mode, "audio": audio, "use_text_labels": bool(rt.use_text_labels)})
+        note, audio = rt.chat(text)
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 503
+    return jsonify({"response": note, "speech_mode": "wave", "audio": audio})
 
 
 @bp.route("/api/chat-history")
 def api_chat_history():
     rt = get_runtime()
     limit = int(request.args.get("limit", 50))
-    turns = rt.talk.turns
-    start = max(0, len(turns) - limit)
-    msgs = [{"role": t["role"], "text": str(t["text"]), "ts": float(t["ts"]), "via": str(t["via"])}
-            for t in turns[start:]]
+    turns = rt.turns[-limit:]
+    msgs = [{"role": t["role"], "text": str(t["text"]), "ts": float(t["ts"]), "via": str(t["via"])} for t in turns]
     return jsonify({"messages": msgs})

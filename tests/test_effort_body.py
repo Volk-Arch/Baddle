@@ -88,15 +88,17 @@ class EffortBodyTests(TestCase):
             self.assertAlmostEqual(dropped.senses.body["pan"], .35, delta=.005)
             # Positive control for the external observer. Can the same body
             # physically bring both wrists into view under a sustained load?
-            from scripts.mentor_report import in_view
+            from scripts.table_observer import stereo, to_local
             load = dict.fromkeys(DUAL_PORTS, 0.)
             load.update(lift=.62, left_lift=.62, reach=.75, left_reach=.75, tilt=-.55)
             room.drive(load, transmission={})
             for _ in range(42):
                 raised = room.drive()
-            geometry = dict(raised.state, body=raised.senses.body)
+            b = raised.senses.body
+            head = np.array([[-1.4 * b["pan"], 1.32 * b["tilt"]]])
             for name in ("hand", "left_hand"):
-                self.assertTrue(in_view(geometry, raised.state[name], either_eye=True))
+                loc = np.array([[to_local(raised.state["pose"], raised.state["yaw"], raised.state[name])]])
+                self.assertTrue(bool(stereo(loc, head)[0].any()))
         with Room(dual=True, resume=snapshot) as room:
             self.assertTrue(room.effort)
             replay = room.drive()

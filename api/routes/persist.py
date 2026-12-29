@@ -1,4 +1,4 @@
-"""persist routes — сохранить, загрузить, очистить память."""
+"""Persist routes — save, load, reset ZeroCore memory."""
 from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
@@ -23,6 +23,7 @@ def api_save():
 @bp.route("/api/load", methods=["POST"])
 def api_load():
     from world.branches import session_lock
+
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     with session_lock:
@@ -34,6 +35,5 @@ def api_load():
 
 @bp.route("/api/memory/clear", methods=["POST"])
 def api_memory_clear():
-    """Только адреса речевых эпизодов и очередь их закрепления; целые и синапсы среды остаются."""
-    get_runtime().forget_episodes()
+    get_runtime().reset_memory()
     return jsonify({"ok": True})

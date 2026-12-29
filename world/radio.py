@@ -56,7 +56,6 @@ class RadioFeed:
         self.rt = rt
         self.source = str(source).strip()
         self.chunk_s = max(0.03, float(chunk_s))
-        self._stream = None
         self.realtime = bool(realtime)
         self.loop = bool(loop)
         self._stop = threading.Event()
@@ -82,30 +81,19 @@ class RadioFeed:
             self._thread.join(timeout=3.0)
 
     def _play(self, seg):
-        # Стенка просыпается реже, чем приходят пакеты. Держим в очереди
-        # текущий и следующий миг дома, без ожидания конца каждого пакета.
-        owned = self.rt._clock_owned()
-        res = self.rt.hear_stream(self._stream, seg, live_out=not owned)
+        res = self.rt.hear_audio(seg, sr=SR, source="radio")
         self.chunks_fed += 1
-        self.events_heard += int(res["events"])
-        if owned:
-            self.rt.hear_out(res["end"] - 2*self.rt.MOMENT_S)
+        self.events_heard += int(res["frames"] > 0)
 
     def _run(self) -> None:
         try:
-            from hearing.stream import SoundStream
-            self._stream = SoundStream(self.rt.substrate.belief_core, SR)
             if self.source.startswith(("http://", "https://")):
                 self._run_url_stream()
             else:
                 self._run_file()
-            last = self.rt.hear_stream(self._stream, [], final=True)
-            self.events_heard += last["events"]
         except Exception as e:
             self.error = str(e)
             swallowed()
-        finally:
-            self._stream = None
 
     def _run_file(self) -> None:
         sr, pcm = load_audio(self.source, target_sr=SR)

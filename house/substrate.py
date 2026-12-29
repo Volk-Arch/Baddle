@@ -1,29 +1,28 @@
-"""Медленное состояние дома, что переживает сон (ключ связки «soul»): среда мысли, гиппокамп, имя."""
-
+"""Медленное состояние дома, что переживает сон: единый 10D кристалл `ZeroCore`."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from memory.field import BeliefCore
-from memory.hippocampus import Hippocampus
+from memory.zero import ZeroCore
 
 
 @dataclass
 class Substrate:
-    hippocampus: Hippocampus
-    belief_core: BeliefCore
-    name: str = "baddle"
+    core: ZeroCore
+    name: str = "Baddle"
 
     @classmethod
-    def fresh(cls, seed: int = 42) -> "Substrate":
-        bc = BeliefCore(seed=seed)
-        return cls(hippocampus=Hippocampus(), belief_core=bc)
+    def fresh(cls, seed: int = 42, n: int | None = None, k: int | None = None) -> "Substrate":
+        kwargs = {"seed": int(seed)}
+        if n is not None:
+            kwargs["n"] = int(n)
+        if k is not None:
+            kwargs["k"] = int(k)
+        return cls(core=ZeroCore(**kwargs))
 
     def to_dict(self) -> dict:
-        return {"hippocampus": self.hippocampus.to_dict(self.belief_core), "belief_core": self.belief_core.to_dict(),
-                "name": self.name}
+        return {"name": self.name, "zero_core": self.core.to_dict()}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Substrate":
-        bc = BeliefCore.from_dict(d["belief_core"])
-        return cls(hippocampus=Hippocampus.from_dict(d["hippocampus"]), belief_core=bc, name=str(d["name"]))
+        return cls(core=ZeroCore.from_dict(d["zero_core"]), name=str(d["name"]) if "name" in d else "Baddle")
