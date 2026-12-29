@@ -70,9 +70,11 @@ class Runtime(PersistenceMixin):
             zc = self.core
             for i in range(0, env.shape[0], chunk):
                 seg = env[i : i + chunk]
-                vec = seg.mean(axis=0).astype(np.float32)
-                if float(np.linalg.norm(vec)) <= 1e-6:
+                vec = np.log1p(20.0 * seg.mean(axis=0)).astype(np.float32)
+                nrm = float(np.linalg.norm(vec))
+                if nrm <= 1e-6:
                     continue
+                vec = vec / (0.25 + nrm)
                 dt = float(len(seg)) * FRAME_S
                 zc.step(zc.project(vec, tag="ear"), dt)
                 self._clock += dt
