@@ -132,12 +132,15 @@ class ZeroCore:
         self.lived_to += dt
         self.steps += 1
         drive = self.adjoint_read(self.W_tot, mismatch)
+        # Единый физический масштаб обмотки кристалла (n, k): когерентный отклик
+        # `W† Δ` имеет масштаб n/(2√k), а единичная случайная волна `h_dir` с `poles` даёт O(1).
+        scale_c = self.n / (2.0 * np.sqrt(self.k))
         if explore and float(self.H.norm()) > 1e-9:
             d_pow = drive.norm().square()
             spont = float(1.0 / np.sqrt(1.0 + (self.k - 1.0) * float(d_pow / (d_pow + self.n))))
             phase = complex(np.exp(1j * (self.lived_to / TAU_S)))
             h_dir = self.H / (self.n + self.H.norm().square()).sqrt()
-            drive = drive + h_dir * (0.5 * spont * phase * np.sqrt(self.n))
+            drive = drive + h_dir * (0.45 * spont * phase * scale_c)
         m_keep = float(np.exp(-dt / 0.25))
         self.motor_wave = m_keep * self.motor_wave + (1.0 - m_keep) * drive
         self.prev_z, self.prev_u = z_in.detach(), u.detach()
@@ -147,10 +150,8 @@ class ZeroCore:
         if open_loop or not channels:
             return [0.0] * len(channels)
         poles = self.motor_poles(channels)
-        # При малом токе scale ≈ √n (сохраняет точную чувствительность); при большом —
-        # импеданс √(n + ‖w‖²) мягко не даёт приводам залипнуть в ±1.0 на долгой жизни.
-        scale = (self.n + self.motor_wave.norm().square()).sqrt()
-        raw = (poles.conj() @ self.motor_wave).real / scale
+        scale_c = self.n / (2.0 * np.sqrt(self.k))
+        raw = (poles.conj() @ self.motor_wave).real / scale_c
         return torch.tanh(raw).tolist()
 
     def sleep(self, slept_s: float) -> None:
