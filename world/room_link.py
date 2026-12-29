@@ -10,6 +10,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -209,6 +210,7 @@ class Room:
         self.visitor = visitor
         self.root, self.exe = installation()
         self.proc = self.conn = self.stream = None
+        self._logs = None
         self.seq = 0
         self._reader = None
         self._closing = threading.Event()
@@ -227,7 +229,11 @@ class Room:
                 listener.listen(1)
                 listener.settimeout(0.25)
                 token = secrets.token_hex(24)
-                args = [self.exe, "--path", str(self.root)]
+                # Godot 4.5 can crash rotating user://logs when that directory
+                # is read-only or shared by multiple runners.
+                self._logs = tempfile.TemporaryDirectory(prefix="baddle-room-")
+                log = Path(self._logs.name) / "godot.log"
+                args = [self.exe, "--path", str(self.root), "--log-file", str(log)]
                 if not self.visitor:
                     args.extend(["--audio-driver", "Dummy", "--minimized"])
                 args.extend(["--", str(listener.getsockname()[1]), token])
@@ -531,6 +537,9 @@ class Room:
             except subprocess.TimeoutExpired:
                 self.proc.terminate()
                 self.proc.wait(timeout=2)
+        if self._logs is not None:
+            self._logs.cleanup()
+            self._logs = None
 
     def __exit__(self, *exc):
         self.close()

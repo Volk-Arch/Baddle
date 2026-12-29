@@ -59,6 +59,7 @@ class RoomBody:
         self.elapsed = 0.0
         self.load_s = 0.0
         self.last_mismatch_rms = 0.0
+        self.last_pcm = None
 
     def _body_vector(self, obs: Observation, history: DriveHistory | None) -> tuple[np.ndarray, float, dict]:
         if history is not None:
@@ -97,13 +98,13 @@ class RoomBody:
     def respond(self, obs: Observation, history: DriveHistory | None = None) -> tuple[dict[str, float], bool]:
         body_vec, dt, law = self._body_vector(obs, history)
         zc = self.rt.core
-        if obs.pcm is not None and np.any(obs.pcm):
-            self.rt.hear_audio(obs.pcm, source="room")
         m_copy = None
         if history is not None:
             mean_drive = history.drive.mean(axis=0).astype(np.float32)
             m_copy = zc.motor_copy_wave(self.channels, mean_drive)
-        res = self.rt.see(obs.left, obs.right, law, dt, body_vec=body_vec, motor_copy=m_copy, explore=self.explore)
+        res = self.rt.see(obs.left, obs.right, law, dt, body_vec=body_vec, motor_copy=m_copy,
+                          explore=self.explore, pcm=obs.pcm)
+        self.last_pcm = res["pcm"]
         self.last_mismatch_rms = float(res["mismatch"].norm().item()) * zc.x_min
         self.steps += 1
         pulls = zc.act(self.channels)
@@ -202,7 +203,7 @@ class RoomRun(_RunBase):
                     interval = ticks / PHYSICS_HZ
                     self.stats = dict(telemetry(frame, applied, self.learner), nights=nights, ticks=ticks,
                                       interval_s=interval, intent=frame.state["servo"]["intent"])
-                    self.rewind.push(frame.seq, frame.views, self.stats, pcm=heard.pcm)
+                    self.rewind.push(frame.seq, frame.views, self.stats, pcm=self.learner.last_pcm)
                     self._tick_done(frame.senses.left, interval)
                     if self.continuous:
                         overhead = time.monotonic() - processed

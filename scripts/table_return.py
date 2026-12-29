@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT))
 
 from api.rewind_export import export_html
 from house.runtime import Runtime
-from scripts.table_observer import measure, summarize
+from scripts.table_observer import measure, revisit, summarize
+from scripts.table_report import publish
 from world.rewind import Rewind
 from world.room import RoomBody, telemetry
 from world.room_link import DT, PHYSICS_HZ, Room
@@ -54,13 +55,17 @@ def _jpg(rgb) -> bytes:
 
 
 def run_tables(folder: Path, exposure_s: float = 4.0, free_s: float = 6.0, memory: Path | None = None) -> dict:
+    if not all(np.isfinite(s) and s > 0 for s in (exposure_s, free_s)):
+        raise ValueError("Expected finite positive exposure and response times")
+    # Preserve receptor dimensions and muscle state across the intervention.
+    physics = dict(dual=True, continuous=True, effort=True, muscles=True, audio_channels=2)
     folder.mkdir(parents=True, exist_ok=True)
-    with Room("tables", dual=True, velocity=True, continuous=True) as room:
+    with Room("tables", **physics) as room:
         initial = room.drive().state
     results = {}
     for familiar in ("a", "b"):
         prefix = []
-        with Room(resume=place(initial, familiar), dual=True, continuous=True, velocity=True) as room:
+        with Room(resume=place(initial, familiar), **physics) as room:
             ticks = 0
             while ticks < exposure_s * PHYSICS_HZ:
                 sample = room.drive()
@@ -70,18 +75,22 @@ def run_tables(folder: Path, exposure_s: float = 4.0, free_s: float = 6.0, memor
             name = f"{familiar}-{side}"
             rt = Runtime(auto_load=False)
             if memory is not None:
-                rt.load(memory)
+                loaded = rt.load(memory)
+                if not loaded["ok"]:
+                    raise RuntimeError(f"Cannot load {memory}: {loaded['error']}")
+            born = rt.core.lived_to
             body = RoomBody(rt, dual=True, effort=True, explore=True)
             rec = Rewind(capacity=len(prefix) + int(np.ceil(free_s / DT)) + 4)
             geom = prefix[-1].state["tables"]
             bi = geom["ball"]
             for frame in prefix:
-                cmd, _ = body.respond(frame.senses, frame.history)
+                body.respond(frame.senses, frame.history)
                 rec.push(body.steps, (frame.views[0], _jpg(frame.senses.left)),
-                         telemetry(frame, dict(zip(body.ports, frame.history.drive.mean(0).tolist())), body))
+                         telemetry(frame, dict(zip(body.ports, frame.history.drive.mean(0).tolist())), body),
+                         pcm=body.last_pcm)
             rows, angles = [], []
             intent = None
-            with Room(resume=place(prefix[-1].state, side), dual=True, continuous=True, effort=True, wall_hz=None) as room:
+            with Room(resume=place(prefix[-1].state, side), wall_hz=None, **physics) as room:
                 t0 = body.elapsed
                 while not rows or (body.elapsed - t0) < free_s:
                     frame = room.drive(intent)
@@ -90,13 +99,22 @@ def run_tables(folder: Path, exposure_s: float = 4.0, free_s: float = 6.0, memor
                     ang = measure(frame.state, rt.vision.eye, pos, geom[familiar], radius=geom["radius"])
                     angles.append(ang)
                     held = bi in (frame.state["held"], frame.state["left_held"])
-                    rows.append({"t": body.elapsed - t0, "held": held, "settled": on_table(frame.state, familiar)})
+                    rows.append({"seconds": body.elapsed - t0, "held": held, "settled": on_table(frame.state, familiar),
+                                 "observation": ang, "gaze": rt.vision.eye})
                     rec.push(body.steps, (frame.views[0], _jpg(frame.senses.left)),
-                             telemetry(frame, dict(zip(body.ports, frame.history.drive.mean(0).tolist())), body))
+                             telemetry(frame, dict(zip(body.ports, frame.history.drive.mean(0).tolist())), body),
+                             pcm=body.last_pcm)
+            if abs(rt.core.lived_to - born - body.elapsed) > 1e-6:
+                raise RuntimeError("Exposure clock drifted from physics")
+            (folder / f"{name}.json").write_text(json.dumps(rows), encoding="utf-8")
             with (folder / f"{name}.html").open("wb") as fh:
                 fh.writelines(export_html(rec.snapshot(), caption=f"Baddle-Zero · {name.upper()}", eye=True))
+            seen, back = revisit(rows)
             results[name] = {
                 "frames": len(rows),
+                "seconds": rows[-1]["seconds"],
+                "ball_alone_s": seen,
+                "look_back_s": back if side != familiar else None,
                 "grasped": any(r["held"] for r in rows),
                 "settled_end": rows[-1]["settled"],
                 "free": summarize(angles),
@@ -104,6 +122,7 @@ def run_tables(folder: Path, exposure_s: float = 4.0, free_s: float = 6.0, memor
             print(name, results[name]["frames"], "grasp=", results[name]["grasped"],
                   "min_pinch_cm=", round(results[name]["free"]["min_pinch_m"] * 100, 1), flush=True)
     (folder / "report.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    publish(folder)
     return results
 
 

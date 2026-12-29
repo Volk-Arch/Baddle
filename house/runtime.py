@@ -10,7 +10,7 @@ from typing import Any, Optional
 import numpy as np
 from scipy.signal import resample_poly
 
-from hearing.cochlea import FRAME_S, SR, envelope_frames
+from hearing.cochlea import FRAME_S, SR, pickup
 from hearing.cortex import AuditoryCortex
 from house.bundle import PersistenceMixin, default_data_path
 from house.device import host_threads
@@ -20,11 +20,15 @@ from memory.night import SLEEP_S, Night
 from vision.imagery import VisualCortex
 from vision.look import Vision
 
+EYE_PORTS = ("eye.pan", "eye.tilt")
+
 
 class Runtime(PersistenceMixin):
     def __init__(self, data_path: str | Path | None = None, auto_load: bool = False,
                  *, seed: int = 42, n: int | None = None, k: int | None = None):
         self._core = threading.RLock()
+        self._played = threading.Condition(self._core)
+        self._playing = {}
         self.substrate = Substrate.fresh(seed=seed, n=n, k=k)
         self.night = Night()
         self.vision = Vision()
@@ -53,33 +57,74 @@ class Runtime(PersistenceMixin):
     def core(self):
         return self.substrate.core
 
-    def hear_audio(self, wav, sr: int = SR, *, source: str = "audio") -> dict:
+    def _ear(self, pcm):
+        common, side = pickup(pcm)
+        z = self.core.project(common, tag="ear")
+        if side is not None:
+            z = z + self.core.project(side, tag="ear.side")
+        return z
+
+    def _play(self, run, x, stop):
+        # One outstanding clip per producer. The reader releases the core
+        # lock while the world advances, including during a chat request.
+        key = threading.current_thread()
+        if key is run.thread:
+            raise RuntimeError("The camera thread cannot wait for its own audio")
+        self._playing[key] = (run, x)
+        try:
+            while len(x) and not (stop and stop.is_set()):
+                if self.drive_run is not run or not run.is_alive():
+                    raise RuntimeError("Playback interrupted by a stopped camera")
+                if not self._played.wait(timeout=5):
+                    raise RuntimeError("No camera exposure during audio playback")
+                _, x = self._playing[key]
+        finally:
+            del self._playing[key]
+
+    def _mix(self, pcm, dt):
+        if not self._playing:
+            return pcm
+        n = len(pcm) if pcm is not None else round(dt * SR)
+        mixed = np.zeros((n, 2), np.float32) if pcm is None else pcm.copy()
+        for key, (run, x) in self._playing.items():
+            if self.drive_run is run:
+                part = x[:n]
+                if part.ndim != mixed.ndim:
+                    part = part.mean(axis=1) if mixed.ndim == 1 else part[:, None]
+                mixed[:len(part)] += part
+                self._playing[key] = (run, x[n:])
+        return np.clip(mixed, -1., 1.)
+
+    def hear_audio(self, wav, sr: int = SR, *, source: str = "audio", stop=None) -> dict:
         x = np.asarray(wav, dtype=np.float32)
-        if x.ndim > 1:
-            x = x.mean(axis=1)
-        x = x.reshape(-1)
         if x.size == 0:
             return {"frames": 0, "duration_s": 0.0, "source": source}
+        if x.ndim == 2 and x.shape[1] != 2:
+            x = x.mean(axis=1)
+        duration = len(x) / float(sr)
         if int(sr) != SR:
-            x = resample_poly(x, SR, int(sr)).astype(np.float32)
-        env = envelope_frames(x)
-        if env.shape[0] == 0:
-            return {"frames": 0, "duration_s": 0.0, "source": source}
-        chunk = 5
+            x = resample_poly(x, SR, int(sr), axis=0).astype(np.float32)
+        frames = int(np.ceil(len(x) / (SR * FRAME_S)))
         with self._core:
-            zc = self.core
-            for i in range(0, env.shape[0], chunk):
-                seg = env[i : i + chunk]
-                vec = np.log1p(20.0 * seg.mean(axis=0)).astype(np.float32)
-                nrm = float(np.linalg.norm(vec))
-                if nrm <= 1e-6:
-                    continue
-                vec = vec / (0.25 + nrm)
-                dt = float(len(seg)) * FRAME_S
-                zc.step(zc.project(vec, tag="ear"), dt)
-                self._clock += dt
-            self.cortex.imprint(zc.H, x)
-        return {"frames": int(env.shape[0]), "duration_s": float(x.size / SR), "source": source}
+            run = self.drive_run
+            live = run is not None and run.is_alive()
+            if live:
+                self._play(run, x, stop)
+            else:
+                # Only standalone listening owns time. Count real samples,
+                # including silence and the final fractional frame.
+                start = 0
+                for i in range(0, frames, 5):
+                    end = min(len(x), round((i + 5) * FRAME_S * SR))
+                    if end == start:
+                        break
+                    dt = (end - start) * duration / len(x)
+                    self.core.step(self._ear(x[start:end]), dt)
+                    self._clock += dt
+                    start = end
+                if np.any(x):
+                    self.cortex.imprint(self.core.H, x.mean(axis=1) if x.ndim == 2 else x)
+        return {"frames": frames, "duration_s": duration, "source": source, "live": live}
 
     def chat(self, text: str) -> tuple[str, str]:
         """Chat door: text -> Piper TTS WAV -> cochlea -> ZeroCore -> raw wave audio (base64 WAV)."""
@@ -107,18 +152,35 @@ class Runtime(PersistenceMixin):
         return reply_note, audio_b64
 
     def see(self, frame, frame_right=None, law: dict | None = None, dt: float = 0.1,
-            *, body_vec: np.ndarray | None = None, motor_copy=None, explore: bool = False) -> dict:
+            *, body_vec: np.ndarray | None = None, motor_copy=None, explore: bool = False, pcm=None) -> dict:
         self.law = law or {"fov_deg": 90.0, "toe": 0.0}
         with self._core:
-            vis = self.vision.see(frame, frame_right, self.law)
             zc = self.core
+            # The effort held since the preceding exposure moves the eye.
+            # The copy carries that effort, while receptors measure its result.
+            effort = zc.act(EYE_PORTS)
+            velocity = self.vision.move(effort, dt)
+            orbit = np.concatenate((self.vision.proprioception, velocity))
+            ocular = zc.motor_copy_wave(EYE_PORTS, effort)
+            if ocular is not None:
+                motor_copy = ocular if motor_copy is None else motor_copy + ocular
+            vis = self.vision.see(frame, frame_right, self.law)
             z = zc.project(vis["features"], tag="eye")
+            if np.any(orbit):
+                z = z + zc.project(orbit, tag="orbit")
             if body_vec is not None and np.any(body_vec):
                 z = z + zc.project(body_vec, tag="body")
+            pcm = self._mix(pcm, dt)
+            audible = pcm is not None and np.any(pcm)
+            if audible:
+                z = z + self._ear(pcm)
             out = zc.step(z, dt, motor_copy=motor_copy, explore=explore)
             self._clock += float(dt)
             self.imagery.imprint("eye", zc.H, frame)
-            return {**vis, **out}
+            if audible:
+                self.cortex.imprint(zc.H, pcm.mean(axis=1) if pcm.ndim == 2 else pcm)
+            self._played.notify_all()
+            return {**vis, **out, "pcm": pcm}
 
     def sleep(self, span_s: float = SLEEP_S) -> dict:
         with self._core:

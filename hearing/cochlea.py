@@ -37,6 +37,40 @@ def _gammatone_impulse(cf: float, sr: int, duration: float = 0.04) -> np.ndarray
 _BANK = np.stack([_gammatone_impulse(cf, SR) for cf in _erb_centre_freqs(80.0, 8000.0, CHANNELS)])
 
 
+def _bands(x):
+    N = x.size
+    band = oaconvolve(np.broadcast_to(x, (CHANNELS, N)), _BANK, mode="same", axes=1)
+    return hilbert(band, N=2 * N, axis=-1)[:, :N]
+
+
+def pickup(audio):
+    """One pressure interval. Common and ear-odd currents share the same RMS gain.
+
+    Swapping the ears reverses both the power difference and the imaginary
+    cross spectrum. Two identical ears reproduce the mono current.
+    """
+    x = np.asarray(audio, dtype=np.float64)
+    if x.ndim == 1:
+        x = x[:, None]
+    if x.ndim != 2 or x.shape[1] not in (1, 2):
+        raise ValueError("Expected mono or stereo PCM")
+    left = _bands(x[:, 0])
+    pl = np.mean(np.abs(left) ** 2, axis=1)
+    if x.shape[1] == 2:
+        right = _bands(x[:, 1])
+        pr = np.mean(np.abs(right) ** 2, axis=1)
+        cross = np.mean(left * right.conj(), axis=1)
+        power = (pl + pr) / 2
+    else:
+        power = pl
+    level = np.log1p(20.0 * np.sqrt(power))
+    level /= 0.25 + np.linalg.norm(level)
+    if x.shape[1] == 1:
+        return level, None
+    scale = np.divide(level, power, out=np.zeros_like(power), where=power > 0)
+    return scale * cross.real, scale * ((pl - pr) / 2 + 1j * cross.imag)
+
+
 def envelope_frames(audio) -> np.ndarray:
     """Звук → огибающие каналов кадрами по `FRAME_S` (окно с центром на кадре), (кадров, CHANNELS); пустой звук — ноль
     кадров. Оси без свёртки совпадают: (1, N) против (C, K) молча свернулось бы одним каналом."""
@@ -44,8 +78,7 @@ def envelope_frames(audio) -> np.ndarray:
     if x.size == 0:
         return np.zeros((0, CHANNELS))
     N = x.size
-    band = oaconvolve(np.broadcast_to(x, (CHANNELS, N)), _BANK, mode="same", axes=1)
-    env = np.abs(hilbert(band, N=2 * N, axis=-1))[:, :N]
+    env = np.abs(_bands(x))
     hop = max(int(round(SR * FRAME_S)), 1)
     out = np.zeros(((N + hop - 1) // hop, CHANNELS))
     for f in range(out.shape[0]):

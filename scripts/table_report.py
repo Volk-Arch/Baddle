@@ -52,11 +52,42 @@ def contrast(unchanged, displaced):
     return x["shift"] - y["shift"]
 
 
+def zero_report(study):
+    def trial(name, title):
+        row = study[name]
+        free = row["free"]
+        seen = f'{int(free["ball_fovea_frames"])} / {int(free["gaze_frames"])}'
+        gap = f'{100 * float(free["min_pinch_m"]):.1f}'.replace(".", ",")
+        back = "—" if name[0] == name[2] else ("да" if row.get("look_back_s") is not None else "нет")
+        return f"""<article><h2>{title}</h2>
+        <p>Шар в фовее <b>{seen}</b> кадров</p>
+        <p>Возврат взгляда к прежнему месту <b>{back}</b></p>
+        <p>Минимальное расстояние <b>{gap} см</b></p>
+        <p>Захват <b>{'да' if row['grasped'] else 'нет'}</b></p>
+        <a href="{name}.html">Смотреть REWIND ↗</a></article>"""
+
+    return f"""<!doctype html><html lang="ru"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Baddle-Zero · Два стола</title>
+    <style>body{{font:16px/1.5 system-ui;max-width:900px;margin:4vh auto;padding:0 16px;color:#172e36}}
+    main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:1em}}
+    article{{background:#eff5f4;padding:1.3em;border-radius:14px}}h2{{font-size:1.2em;margin-top:0}}
+    b{{float:right}}a{{color:#046b69}}p{{overflow:auto}}</style>
+    <h1>Два стола и шар</h1><p>Baddle-Zero · Свободное движение после знакомства</p>
+    <main>{trial("a-b","Слева → справа")}{trial("b-a","Справа → слева")}
+    {trial("a-a","Остался слева")}{trial("b-b","Остался справа")}</main>
+    <p>Расстояние измерено от ближайшей точки захвата до центра шара. Фовеа определяется
+    по проекции шара без проверки перекрытий. Соседние кадры могут относиться к одной фиксации.</p>
+    <a href="report.json">Данные четырёх проб</a></html>"""
+
+
 def compose(folder):
     def read(filename):
         return json.loads((folder / filename).read_text(encoding="utf-8"))
 
     study = read("report.json")
+    if set(study) == {"a-a", "a-b", "b-a", "b-b"}:
+        return zero_report(study)
     geometry = read("initial.json")["tables"]
     trials = study["results"]
     if not study["complete"]:

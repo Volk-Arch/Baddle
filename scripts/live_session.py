@@ -65,8 +65,11 @@ def main() -> None:
             f.write(line + "\n")
 
     rt = Runtime(auto_load=False)
-    if args.memory is not None and args.memory.exists():
-        log(f"Loaded memory {args.memory}: ok={rt.load(args.memory)['ok']}")
+    if args.memory is not None:
+        loaded = rt.load(args.memory)
+        if not loaded["ok"]:
+            raise RuntimeError(f"Cannot load {args.memory}: {loaded['error']}")
+        log(f"Loaded memory {args.memory}")
     body = RoomBody(rt, dual=True, effort=True)
     t_start = time.monotonic()
     last_report = last_save = t_start
@@ -78,7 +81,7 @@ def main() -> None:
 
     log(f"Starting Baddle-Zero: site={args.site}, duration={args.seconds:.0f}s, n={rt.core.n}, k={rt.core.k}")
     try:
-        with Room(args.site, dual=True, continuous=True, effort=True) as room:
+        with Room(args.site, dual=True, continuous=True, effort=True, muscles=True, audio_channels=2) as room:
             while (elapsed := time.monotonic() - t_start) < args.seconds:
                 t0 = time.perf_counter()
                 sample = room.drive(action)

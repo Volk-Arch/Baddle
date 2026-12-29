@@ -81,9 +81,10 @@ class RadioFeed:
             self._thread.join(timeout=3.0)
 
     def _play(self, seg):
-        res = self.rt.hear_audio(seg, sr=SR, source="radio")
+        res = self.rt.hear_audio(seg, sr=SR, source="radio", stop=self._stop)
         self.chunks_fed += 1
         self.events_heard += int(res["frames"] > 0)
+        return res.get("live", False)
 
     def _run(self) -> None:
         try:
@@ -105,12 +106,17 @@ class RadioFeed:
                 if self._stop.is_set():
                     return
                 t0 = time.perf_counter()
-                seg = pcm[i: i + step]
-                self._play(seg)
-                if self.realtime and not self.rt._clock_owned():
+                # The live camera slices the original PCM at its own block
+                # boundaries. Feeding short chunks would insert silent tails.
+                run = self.rt.drive_run
+                seg = pcm[i:] if run is not None and run.is_alive() else pcm[i: i + step]
+                live = self._play(seg)
+                if self.realtime and not live:
                     rem = (seg.size / float(sr)) - (time.perf_counter() - t0)
                     if rem > 0.0:
                         self._stop.wait(rem)
+                if i + len(seg) == pcm.size:
+                    break
             if not self.loop:
                 break
 

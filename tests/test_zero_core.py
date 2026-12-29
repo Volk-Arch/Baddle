@@ -15,6 +15,37 @@ from scripts.partial_cue import optical_frames
 
 
 class ZeroCoreTests(TestCase):
+    def test_passive_current_is_independent_of_exposure_partition(self):
+        c = ZeroCore(n=512, k=16, seed=19)
+        rng = np.random.default_rng(1)
+        a, b = [c.project(rng.normal(size=16)) for _ in range(2)]
+        c.step(a, .5, explore=True)
+        d = deepcopy(c)
+        c.step(b, 1., learn=False, explore=True)
+        for dt in (.01, .32, .04, .63):
+            d.step(b, dt, learn=False, explore=True)
+        for name in ("H", "fatigue", "motor_wave"):
+            torch.testing.assert_close(getattr(d, name), getattr(c, name))
+        c.step(b, 60., learn=False, explore=True)
+        quiet = c.adjoint_read(c.W_tot, c.mismatch)
+        torch.testing.assert_close(c.motor_wave, quiet)
+        c.sleep(0.)
+        self.assertFalse(c.fatigue.any())
+        self.assertFalse(c.motor_wave.any())
+
+    def test_writing_never_changes_the_current_readout(self):
+        c = ZeroCore(n=512, k=16, seed=5)
+        rng = np.random.default_rng(5)
+        a, b = [c.project(rng.normal(size=12)) for _ in range(2)]
+        c.step(a, .5)
+        d = deepcopy(c)
+        copy = c.motor_copy_wave(["pan"], [.4])
+        for q, learn in ((c, True), (d, False)):
+            q.step(a + b, .3, motor_copy=copy, learn=learn)
+        self.assertGreater(float(c.mismatch.norm()), 0.)
+        self.assertFalse(torch.equal(c.W_tot, d.W_tot))
+        torch.testing.assert_close(c.motor_wave, d.motor_wave)
+
     def test_01_partial_cue_recall_after_sleep_from_single_tensor_W(self):
         wins, sims = 0, []
         for seed in range(88, 92):

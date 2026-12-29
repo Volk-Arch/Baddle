@@ -17,6 +17,13 @@ from vision.eye import (
 from vision.optics import frames, optics_of
 
 
+EYE_TAU_S = 0.015  # время механического отклика глаза
+_REST = (0.0, -float(np.radians(EYE_REST_DEG)))
+_ORBIT = float(np.radians(EYE_ORBIT_DEG))
+# Пик скорости при смене полного усилия с одного края орбиты на другой.
+_MAX_SPEED = 2.0 * _ORBIT / (np.e * EYE_TAU_S)
+
+
 def retinal_current(previous, current) -> np.ndarray:
     """Знаковый двухмасштабный ток движения на общей апертуре (фаза Габоров + огибающая Рейхардта)."""
     common = previous.seen & current.seen
@@ -57,11 +64,38 @@ class Vision:
     """Чистая лог-полярная сетчатка: стереопара → Габоры + цвет + ток Рейхардта → `ZeroCore`."""
 
     def __init__(self):
-        self._sight = None
-        self.eye = (0.0, -float(np.radians(EYE_REST_DEG)))
+        self.interrupt()
 
     def interrupt(self) -> None:
         self._sight = None
+        self.eye = _REST
+        self._velocity = np.zeros(2)
+
+    @property
+    def proprioception(self) -> np.ndarray:
+        """Отклонение от покоя в долях доступного хода вправо и вверх."""
+        x = np.subtract(self.eye, _REST)
+        return x / (_ORBIT - np.sign(x) * _REST)
+
+    def move(self, effort, dt: float) -> np.ndarray:
+        """Усилие двух пар мышц за интервал → средняя скорость в долях предельной."""
+        u = np.asarray(effort, dtype=float)
+        if u.shape != (2,) or not np.all(np.abs(u) <= 1.) or not np.isfinite(dt) or dt < 0:
+            raise ValueError("Invalid ocular effort or interval")
+        if dt == 0:
+            return np.zeros(2)
+        # τ²x″ + 2τx′ + x = F. Пружина разряжена в покое, при полном
+        # усилии натянута до края орбиты. Точное решение при удержании F.
+        x = np.subtract(self.eye, _REST)
+        force = _ORBIT * u - np.abs(u) * _REST
+        r = dt / EYE_TAU_S
+        decay = np.exp(-r)
+        shift = (-np.expm1(-r) - r * decay) * (force - x) + dt * decay * self._velocity
+        self._velocity = decay * ((1. - r) * self._velocity + r * (force - x) / EYE_TAU_S)
+        angle = np.clip(self.eye + shift, -_ORBIT, _ORBIT)
+        moved = angle - self.eye
+        self.eye = tuple(map(float, angle))
+        return moved / (dt * _MAX_SPEED)
 
     def see(self, frame, frame_right=None, law: dict | None = None, *, gaze=None) -> dict:
         torch, dev = torch_device()
@@ -91,22 +125,9 @@ class Vision:
         else:
             hue = np.zeros((coarse.rings, coarse.spokes), dtype=np.complex64)
 
-        sal = mag + 2.0 * np.abs(current) + np.abs(hue)
-        if np.any(sal > 0.0):
-            ux, uy = cell_dirs(sight.ecc, sight.alpha, g)
-            w = sal * sight.seen
-            ws = float(w.sum())
-            if ws > 1e-9:
-                tx, ty = float((w * ux).sum() / ws), float((w * uy).sum() / ws)
-                lim = float(np.radians(EYE_ORBIT_DEG))
-                self.eye = (
-                    float(np.clip(0.75 * g[0] + 0.25 * tx, -lim, lim)),
-                    float(np.clip(0.75 * g[1] + 0.25 * ty, -lim, lim)),
-                )
-
-        features = np.concatenate([
-            (mag / (float(np.linalg.norm(mag)) + 1e-6)).astype(np.complex64).ravel(),
-            (hue / (float(np.linalg.norm(hue)) + 1e-6)).ravel(),
-            (current / (float(np.linalg.norm(current)) + 1e-6)).ravel(),
-        ])
-        return {"sight": sight, "current": current, "features": features, "paired": bool(sight.paired), "gaze": self.eye}
+        # Unit input impedance. Weak currents retain amplitude and phase,
+        # while the transmitted power of each retinal band stays below one.
+        bands = np.stack([mag, hue, current]).reshape(3, -1)
+        power = np.sum(np.abs(bands) ** 2, axis=1, keepdims=True)
+        features = (bands / np.sqrt(1.0 + power)).ravel()
+        return {"sight": sight, "current": current, "features": features, "paired": bool(sight.paired), "gaze": g}

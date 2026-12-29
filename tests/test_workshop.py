@@ -45,7 +45,7 @@ class WorkshopTests(TestCase):
         h = DriveHistory(np.zeros((6, len(PORTS))), skin, 6)
         image = np.zeros(SHAPE, np.uint8)
         obs = Observation(image, image, dict(zip(SENSES, skin[-1])), np.zeros(2205))
-        with patch.object(rt, "see", return_value={"paired": True, "mismatch": rt.core.mismatch}):
+        with patch.object(rt, "see", return_value={"paired": True, "mismatch": rt.core.mismatch, "pcm": obs.pcm}):
             for _ in range(4):
                 body.respond(obs, h)
                 skin[0, -2] = .9

@@ -79,12 +79,20 @@ class BaddleZeroOrganismTests(TestCase):
     def test_04_live_godot_cradle_autonomous_exploration_on_zerocore(self):
         rt = Runtime(auto_load=False, n=1024, k=32, seed=42)
         body = RoomBody(rt, dual=True, effort=True, explore=True)
-        with Room("cradle", dual=True, continuous=True, effort=True, wall_hz=None) as room:
+        with Room("cradle", dual=True, continuous=True, effort=True, muscles=True,
+                  audio_channels=2, wall_hz=None) as room:
             cmd = None
+            gaze = []
             for _ in range(35):
                 frame = room.drive(cmd)
                 cmd, paired = body.respond(frame.senses, frame.history)
                 self.assertTrue(paired)
+                self.assertEqual(body.last_pcm.shape[1], 2)
+                self.assertIsNotNone(frame.history.force)
+                gaze.append(rt.vision.eye)
+            self.assertGreater(float(np.ptp(gaze, axis=0).max()), 0.)
+            self.assertAlmostEqual(rt.core.lived_to, body.elapsed)
+            self.assertEqual(rt.core.steps, body.steps)
             self.assertGreater(body.steps, 30)
             self.assertGreater(float(rt.core.W_tot.norm().item()), 0.0)
             self.assertGreater(float(frame.state["route"]), 0.05)

@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import math
 import os
+from pathlib import Path
 import time
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
@@ -30,6 +31,28 @@ def link(data):
 
 
 class HistoryTests(TestCase):
+    def test_godot_log_is_private_and_cleaned_after_failed_start(self):
+        logs = []
+
+        def launch(args, **kwargs):
+            engine_args = args[:args.index("--")]
+            log = Path(engine_args[engine_args.index("--log-file") + 1])
+            self.assertTrue(log.is_absolute())
+            log.write_text("startup", encoding="utf-8")
+            logs.append(log)
+            return Mock(returncode=1, poll=Mock(return_value=1))
+
+        with (patch("world.room_link.installation", return_value=(Path.cwd(), "godot")),
+              patch("world.room_link.socket.socket") as socket,
+              patch("world.room_link.subprocess.Popen", launch)):
+            socket.return_value.__enter__.return_value.getsockname.return_value = ("127.0.0.1", 8000)
+            for visitor in (False, True):
+                with self.assertRaisesRegex(RuntimeError, "Godot"):
+                    with Room(visitor=visitor):
+                        self.fail("unexpected connection")
+                self.assertFalse(logs[-1].parent.exists())
+        self.assertNotEqual(*logs)
+
     def test_header_and_binary_tail_stay_aligned_across_frames(self):
         ticks = 2 * SUBSTEPS
         rows = np.arange(ticks * 18, dtype="<f4").reshape(ticks, 18) / 256
