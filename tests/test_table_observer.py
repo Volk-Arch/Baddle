@@ -5,7 +5,7 @@ from math import asin, atan2, cos, degrees, radians, sin
 from unittest import TestCase
 
 from scripts.table_observer import hands_below_frame, measure, revisit, summarize
-from scripts.table_report import internal
+from scripts.table_report import alternate, internal
 
 
 CENTER = (0., 1.36, -1.22)
@@ -16,6 +16,32 @@ def state():
 
 
 class TableObserverTests(TestCase):
+    def test_horizontal_fov_changes_both_frame_edges_but_not_bearing(self):
+        # 1 m beyond lens, 120° gives ±1.732 m horizontally and ±.974 m vertically.
+        ball, origin = (1.7, 1.36, -1.22), (0., .4, -1.22)
+        narrow = measure(state(), (0., 0.), ball, origin, radius=.02)
+        wide = measure(dict(state(), fov_deg=120.), (0., 0.), ball, origin, radius=.02)
+        for key in ("ball", "origin"):
+            self.assertFalse(narrow[key + "_in_view"])
+            self.assertTrue(wide[key + "_in_view"])
+            self.assertEqual(narrow[key + "_deg"], wide[key + "_deg"])
+        for fov in (0., 180., float("nan")):
+            with self.assertRaises(ValueError):
+                measure(dict(state(), fov_deg=fov), None, ball, origin, radius=.02)
+
+    def test_report_uses_recorded_angle_and_defaults_to_legacy_optics(self):
+        geometry = dict(b=(0., .4, -1.22), radius=.02)
+        t = dict(body=dict(pan=0., tilt=0.), pose=state()["pose"], yaw=0., gaze=(0., 0.), ball=CENTER)
+        row = dict(seconds=1., observation=dict(ball_deg=0.))
+        alts = alternate([row, dict(row, fov_deg=120.), row],
+                         [dict(telemetry=t), dict(telemetry=t), dict(telemetry=dict(t, fov_deg=120.))],
+                         geometry, "a")
+        self.assertEqual([a["observation"]["origin_in_view"] for a in alts], [False, True, True])
+        sensors = dict(pan=0., tilt=0., slide=0., lift=.93/1.48, reach=.545/1.19,
+                       left_slide=0., left_lift=.93/1.48, left_reach=.545/1.19)
+        old = dict(phase="free", sensors=sensors, eye_motion=True, overlap=None, comparison=None)
+        self.assertEqual(internal([old, dict(old, fov_deg=120.)])["below"], 1)
+
     def test_only_count_definite_exclusion_and_distinguish_missing_from_zero(self):
         b = dict(pan=0., tilt=0., reach=.4, lift=.2, slide=.2, left_slide=-.2, left_lift=.2, left_reach=.4)
         self.assertTrue(hands_below_frame(b))
@@ -67,6 +93,8 @@ class TableObserverTests(TestCase):
         self.assertEqual(set(row["pinch_by_hand_m"]), {"right"})
 
     def test_either_camera_and_joint_bearing_with_vertical_and_near_clipping(self):
+        edge = measure(state(), None, (0., 1.36 + 9/16, -1.22), CENTER, radius=0.)
+        self.assertTrue(edge["ball_in_view"])
         # Only the right camera projects the centre, at 0.486 / 0.5.
         angle = (atan2(.554, .5) + atan2(.486, .5)) / 2
         row = measure(state(), (angle, 0.), (.52, 1.36, -.72), (.54, 1.36, -.72), radius=.02)

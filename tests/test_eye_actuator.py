@@ -39,7 +39,8 @@ class EyeActuatorTests(TestCase):
         speed = ref.move(effort, .1)
         expected = hand + c.motor_copy_wave(EYE_PORTS, effort)
         with patch.object(c, "step", wraps=c.step) as step:
-            view = rt.see(image, dt=.1, motor_copy=hand)
+            view = rt.see(image, dt=.1, motor_copy=hand, body_ports=["room.lift"])
+        self.assertEqual(step.call_args.kwargs["windings"], ("room.lift", *EYE_PORTS))
         self.assertEqual(view["gaze"], ref.eye)
         self.assertGreater(view["gaze"][0], 0.)
         torch.testing.assert_close(step.call_args.kwargs["motor_copy"], expected)

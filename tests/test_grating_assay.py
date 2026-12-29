@@ -30,7 +30,7 @@ def angles_after_sleep(seed, wiring):
         b.sleep(7200.)
         angle = 0.
         for _ in range(40):
-            b.step(b.project(np.cos(grid + angle)), 0.1, learn=False, explore=False)
+            b.step(b.project(np.cos(grid + angle)), 0.1, learn=False, explore=False, windings=("hand",))
             angle = float(np.clip(angle + 0.15 * b.act(["hand"])[0], -1.2, 1.2))
         ends.append(angle)
     return np.array(ends)

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+from math import degrees
 from pathlib import Path
 
 import numpy as np
@@ -19,8 +20,48 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from house.runtime import Runtime
+from vision.eye import FIELD_HALF_DEG
 from world.room import RoomBody
 from world.room_link import Room
+
+
+def _progress(site, state, start_pose):
+    dz = state["pose"][2] - start_pose[2]
+    if site == "cradle":
+        return float(state.get("cradle", {}).get("progress_z", dz))
+    return -float(dz)
+
+
+def _exposure(sample, body, previous, wall_s, prog_m):
+    """Observer only. World positions in metres, eye in head and neck in body (+right, +up)."""
+    state, history = sample.state, sample.history
+    tick = int(state["ticks"])
+    first = tick - history.ticks + 1
+    contacts = {}
+    for key in body.contacts:
+        pressure = history.body[:, body.senses.index(key)].tolist()
+        # As in RoomBody, a contact already present on the first sample has no known onset.
+        before = previous[key] if previous is not None else pressure[0]
+        onsets = [first + i for i, p in enumerate(pressure) if p > 0 and (pressure[i - 1] if i else before) == 0]
+        contacts[key] = dict(pressure=pressure, onset_ticks=onsets, held=pressure[-1] > 0)
+
+    def mean_effort(values):
+        return dict(zip(body.channels, values.mean(axis=0).tolist(), strict=True))
+
+    tilt, yaw, _ = state["head"]
+    row = dict(step=body.steps, wall_s=round(wall_s, 4), sim_s=round(body.elapsed, 6),
+               tick=tick, ticks=history.ticks, previous_ticks=history.previous_ticks,
+               pose=state["pose"], yaw_deg=degrees(state["yaw"]), prog_m=prog_m, fov_deg=state.get("fov_deg", 90.),
+               gaze_deg=list(map(degrees, body.rt.vision.eye)), neck_deg=[-degrees(yaw), degrees(tilt)],
+               hand=state["hand"], left_hand=state["left_hand"], contacts=contacts,
+               applied=mean_effort(history.drive), next_action=body.last_motor_effort,
+               expectation_effect=body.last_expectation_effect, mismatch_rms=body.last_mismatch_rms)
+    if history.force is not None:
+        row["force"] = mean_effort(history.force)
+    if state.get("spawn") == "cradle":
+        cradle = state.get("cradle", {})
+        row.update({key: cradle[key] for key in ("gate1_gap", "gate2_gap") if key in cradle})
+    return row
 
 
 def _tile(sample, label: str) -> np.ndarray:
@@ -51,6 +92,7 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, default=1800.0)
     ap.add_argument("--memory", type=Path, default=None)
     ap.add_argument("--snap-every", type=float, default=5.0)
+    ap.add_argument("--fov-deg", type=float, default=2 * FIELD_HALF_DEG, help="Horizontal lens angle in degrees")
     args = ap.parse_args()
 
     out = args.out_dir.resolve()
@@ -81,11 +123,15 @@ def main() -> None:
 
     log(f"Starting Baddle-Zero: site={args.site}, duration={args.seconds:.0f}s, n={rt.core.n}, k={rt.core.k}")
     try:
-        with Room(args.site, dual=True, continuous=True, effort=True, muscles=True, audio_channels=2) as room:
+        with (Room(args.site, dual=True, continuous=True, effort=True, muscles=True, audio_channels=2,
+                   fov_deg=args.fov_deg) as room,
+              (out / "exposures.jsonl").open("a", encoding="utf-8", buffering=1) as trace):
             while (elapsed := time.monotonic() - t_start) < args.seconds:
                 t0 = time.perf_counter()
                 sample = room.drive(action)
-                action, _ = body.respond(sample.senses, sample.history)
+                wall_s = time.monotonic() - t_start
+                previous = body.prev
+                action, _ = body.respond(sample.senses, sample.history, fov_deg=room.fov_deg)
                 dt_ms = (time.perf_counter() - t0) * 1000.0
                 step += 1
                 last_sample = sample
@@ -97,8 +143,14 @@ def main() -> None:
                 pose = sample.state["pose"]
                 if start_pose is None:
                     start_pose = list(pose)
-                prog = float(start_pose[2] - pose[2])
+                prog = _progress(args.site, sample.state, start_pose)
                 max_prog = max(max_prog, prog)
+                exposure = _exposure(sample, body, previous, wall_s, prog)
+                exposure["vergence_deg"] = degrees(rt.vision._sight.verge)
+                now = time.monotonic()
+                if now - last_snap >= args.snap_every:
+                    exposure["snapshot"] = f"frame_{snap_idx:05d}.jpg"
+                trace.write(json.dumps(exposure, separators=(",", ":"), allow_nan=False) + "\n")
 
                 cur_hour = sample.state["hour"]
                 if prev_hour is not None and prev_hour < 23 <= cur_hour:
@@ -107,15 +159,14 @@ def main() -> None:
                     log(f"Night #{nights} consolidated at step={step}")
                 prev_hour = cur_hour
 
-                now = time.monotonic()
-                if now - last_snap >= args.snap_every:
+                if "snapshot" in exposure:
                     last_snap = now
-                    pan_d = np.degrees(sample.senses.body["pan"] * 1.4)
-                    tilt_d = np.degrees(sample.senses.body["tilt"] * 1.32)
+                    pan_d, tilt_d = exposure["neck_deg"]
+                    eye_pan, eye_tilt = exposure["gaze_deg"]
                     lbl = (f"Baddle-Zero {args.site.upper()} {elapsed/60:4.1f}m | step={step} | "
                            f"touch={body.touches} | route={sample.state['route']:.1f}m | "
-                           f"prog={prog:+.2f}m | pan={pan_d:+4.0f} tilt={tilt_d:+4.0f} | {dt_ms:.0f}ms")
-                    Image.fromarray(_tile(sample, lbl)).save(frames_dir / f"frame_{snap_idx:05d}.jpg", quality=84)
+                           f"prog={prog:+.2f}m | neck={pan_d:+.0f},{tilt_d:+.0f} eye={eye_pan:+.0f},{eye_tilt:+.0f} deg | {dt_ms:.0f}ms")
+                    Image.fromarray(_tile(sample, lbl)).save(frames_dir / exposure["snapshot"], quality=84)
                     snap_idx += 1
 
                 if now - last_report >= 30.0 or step == 10:

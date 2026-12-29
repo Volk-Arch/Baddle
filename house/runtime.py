@@ -152,7 +152,8 @@ class Runtime(PersistenceMixin):
         return reply_note, audio_b64
 
     def see(self, frame, frame_right=None, law: dict | None = None, dt: float = 0.1,
-            *, body_vec: np.ndarray | None = None, motor_copy=None, explore: bool = False, pcm=None) -> dict:
+            *, body_vec: np.ndarray | None = None, motor_copy=None, explore: bool = False, pcm=None,
+            body_ports=()) -> dict:
         self.law = law or {"fov_deg": 90.0, "toe": 0.0}
         with self._core:
             zc = self.core
@@ -174,7 +175,8 @@ class Runtime(PersistenceMixin):
             audible = pcm is not None and np.any(pcm)
             if audible:
                 z = z + self._ear(pcm)
-            out = zc.step(z, dt, motor_copy=motor_copy, explore=explore)
+            out = zc.step(z, dt, motor_copy=motor_copy, explore=explore,
+                          windings=(*body_ports, *EYE_PORTS))
             self._clock += float(dt)
             self.imagery.imprint("eye", zc.H, frame)
             if audible:

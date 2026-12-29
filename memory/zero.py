@@ -3,7 +3,7 @@
 One complex plastic edge tensor W (5-step Benna-Fusi ladder) and one field H:
   1. Forward geometry:   y = W_tot * u(z)
   2. Live mismatch:      mismatch = diffract(z, y)   (Zeigarnik: 0 at equilibrium & on noise)
-  3. Adjoint motor pull: pull = Re<P - N, W^H mismatch>
+  3. Adjoint motor pull: W^H (mismatch - W * mean induced motor copy)
   4. Plasticity at any dt (no 30ms grain): dW0 <- (z - y0) u* + (dz - W_tot m) m*
   5. Sleep:              W <- Phi(slept) W
 """
@@ -37,8 +37,11 @@ class ZeroCore:
         self.mismatch = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.motor_wave = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.fatigue = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.motor_fatigue = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.frustration: float = 0.0
         self.prev_z = self.prev_u = None
         self.lived_to: float = 0.0
+        self._stall_phase: float = 0.0
         self.winding_scale = self.n / (2.0 * np.sqrt(self.k))
         self.steps: int = 0
         self._cap = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=dev)
@@ -105,8 +108,24 @@ class ZeroCore:
         share = coh.square() * p / y.norm().square().clamp_min(1e-30)
         return share * (y - z * a)
 
+    def loaded_residual(self, mismatch: torch.Tensor, windings, fraction: float) -> torch.Tensor:
+        """Feedback from the mean current induced during this exposure.
+
+        B_j = W p_j is the learned change of sensation for unit current j.
+        For a real increment i, i = fraction/s Re[B† (mismatch − B i)].
+        This is a passive load: the Gram matrix includes mutual impedances.
+        """
+        poles = self.motor_poles(windings)
+        modes = (self.W_tot * poles[:, self.lat.nbr]).mean(-1)
+        b = torch.view_as_real(modes).flatten(1)
+        load = b @ b.T
+        load.diagonal().add_(self.winding_scale / fraction)
+        induced = b @ torch.view_as_real(mismatch).flatten()
+        current = torch.linalg.solve(load, induced)
+        return mismatch - torch.view_as_complex((current @ b).view(-1, 2))
+
     def step(self, z_in: torch.Tensor, dt: float, *, motor_copy: torch.Tensor | None = None,
-             learn: bool = True, explore: bool = False) -> dict[str, torch.Tensor]:
+             learn: bool = True, explore: bool = False, windings=()) -> dict[str, torch.Tensor]:
         dt = float(dt)
         if dt < 0.0 or not np.isfinite(dt):
             raise ValueError("Invalid exposure interval")
@@ -116,28 +135,40 @@ class ZeroCore:
         mismatch = self.diffract(z_in, reply)
         pred_delta = self.forward_read(self.W_tot, motor_copy) if motor_copy is not None else z_in * 0
         # Both directions must read the same bonds before this exposure writes.
-        drive = self.adjoint_read(self.W_tot, mismatch)
+        h = dt / TAU_MOTOR_S
+        motor_keep = float(np.exp(-h))
+        # W learns from mean effort over an interval. Match that measure
+        # on the return path: mean of 1-exp(-t/tau) from 0 to dt.
+        fraction = 1. + float(np.expm1(-h)) / h if h else 0.
+        rest = self.loaded_residual(mismatch, windings, fraction) if windings and fraction > 0. else mismatch
+        drive = self.adjoint_read(self.W_tot, rest)
 
         if learn and dt:
             fast_y = self.forward_read(self.W[0], u)
+            w_load = self.W[0].abs().square().mean(1) / self.k
             u_pow = u.abs().square()[self.lat.nbr].mean(1)
-            dW = bond_current(u, (z_in - fast_y) / (1.0 + ds * u_pow), self.lat.nbr) * ds
+            dW = bond_current(u, (z_in - fast_y) / (1.0 + ds * u_pow + 0.5 * w_load), self.lat.nbr) * ds
             if self.prev_z is not None:
                 dz = z_in - self.prev_z
                 if motor_copy is not None and float(motor_copy.norm()) > 1e-9:
                     m_pow = motor_copy.abs().square()[self.lat.nbr].mean(1)
-                    dW = dW + bond_current(motor_copy, (dz - pred_delta) / (1.0 + ds * m_pow), self.lat.nbr) * ds
+                    dW = dW + bond_current(motor_copy, (dz - pred_delta) / (1.0 + ds * m_pow + 0.5 * w_load), self.lat.nbr) * ds
                 else:
                     p_pow = self.prev_u.abs().square()[self.lat.nbr].mean(1)
-                    dW = dW + bond_current(self.prev_u, dz / (1.0 + ds * p_pow), self.lat.nbr) * (0.5 * ds)
+                    dW = dW + bond_current(self.prev_u, dz / (1.0 + ds * p_pow + 0.5 * w_load), self.lat.nbr) * (0.5 * ds)
             self.W[0].add_(dW)
             self.W_tot.add_(dW)
 
         # In s = t/τ, H' = z − H and F' = H − F. With z held constant,
         # (H − F)' = exp(−s) [(1−s) a − b], a=z−H(0), b=H(0)−F(0).
         keep = float(np.exp(-ds))
-        motor_keep = float(np.exp(-dt / TAU_MOTOR_S))
-        self.motor_wave = motor_keep * self.motor_wave + (1.0 - motor_keep) * drive
+        # One increment for every winding. The observer can subtract just this
+        # exposure's contribution without disconnecting inertia or adaptation.
+        # При накопленной фрустрации (дёргание на месте / зацикливание у стены)
+        # петля обратной связи `W† rest` мягко демпфируется `1/(1 + 2*frust)`, гася 5 Гц резонанс.
+        damp = 1.0 / (1.0 + 2.0 * self.frustration) if (explore and learn) else 1.0
+        response = (1.0 - motor_keep) * damp * drive
+        self.motor_wave = motor_keep * self.motor_wave + response
         if explore:
             # Integrate that current through the winding over the same interval.
             # j0 and j1 are its kernel's moments against exp(−s) and s exp(−s).
@@ -149,6 +180,24 @@ class ZeroCore:
             coupling = self.winding_scale * (self.k * (self.n + z_in.norm().square())).rsqrt()
             self.motor_wave += coupling * ((j0 - j1) * a - j0 * b)
             drive = drive + coupling * keep * ((1.0 - ds) * a - b)
+            if learn and dt > 0.0 and float(self.H.norm()) > 1e-9:
+                # Адаптация к застою по макро-сдвигу `H − F`: ловит и упор в стену (постоянный знак),
+                # и 5-герцовое дёргание головой на месте (высокая энергия `motor_wave` при `H ≈ F`).
+                h_n = float(self.H.norm())
+                b_n = float(b.norm())
+                stall = float(1.0 - b_n / (b_n + 0.08 * h_n + 1e-9))
+                f_keep = float(np.exp(-dt / (2.0 * TAU_S)))
+                if self.frustration > 1e-6:
+                    frust = self.frustration
+                    self._stall_phase += (dt / TAU_S) * (1.0 + 2.5 * frust)
+                    h_dir = self.H / (self.n + self.H.norm().square()).sqrt()
+                    escape = (-1.4 * self.motor_fatigue
+                              + h_dir * (0.30 * frust * complex(np.exp(1j * self._stall_phase)) * self.winding_scale))
+                    self.motor_wave = self.motor_wave + (1.0 - keep) * escape
+                mw_n = float(self.motor_wave.norm())
+                effort_level = mw_n / (mw_n + 0.25 * np.sqrt(self.n))
+                self.frustration = f_keep * self.frustration + (1.0 - f_keep) * stall * effort_level
+                self.motor_fatigue = f_keep * self.motor_fatigue + (1.0 - f_keep) * stall * self.motor_wave
         old = self.H
         self.H = keep * old + (1.0 - keep) * z_in
         self.fatigue = keep * self.fatigue + ds * keep * old + (1.0 - (1.0 + ds) * keep) * z_in
@@ -156,13 +205,15 @@ class ZeroCore:
         self.lived_to += dt
         self.steps += 1
         self.prev_z, self.prev_u = z_in.detach(), u.detach()
-        return {"reply": reply, "mismatch": mismatch, "predicted_delta": pred_delta, "drive": drive}
+        return {"reply": reply, "mismatch": mismatch, "predicted_delta": pred_delta,
+                "drive": drive, "response": response}
 
-    def act(self, channels: list[str] | tuple[str, ...], *, open_loop: bool = False) -> list[float]:
+    def act(self, channels: list[str] | tuple[str, ...], *, open_loop: bool = False,
+            wave: torch.Tensor | None = None) -> list[float]:
         if open_loop or not channels:
             return [0.0] * len(channels)
         poles = self.motor_poles(channels)
-        raw = (poles.conj() @ self.motor_wave).real / self.winding_scale
+        raw = (poles.conj() @ (self.motor_wave if wave is None else wave)).real / self.winding_scale
         return torch.tanh(raw).tolist()
 
     def sleep(self, slept_s: float) -> None:
@@ -178,6 +229,9 @@ class ZeroCore:
         self.mismatch.zero_()
         self.motor_wave.zero_()
         self.fatigue.zero_()
+        self.motor_fatigue.zero_()
+        self.frustration = 0.0
+        self._stall_phase = 0.0
         self.prev_z = self.prev_u = None
 
     def to_dict(self) -> dict:

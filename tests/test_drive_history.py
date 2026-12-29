@@ -31,6 +31,17 @@ def link(data):
 
 
 class HistoryTests(TestCase):
+    def test_legacy_optics_and_invalid_calibration(self):
+        room = link(packet(1) + packet(2).replace(b'"depth": 42', b'"fov_deg": 120'))
+        room.startup["fov_deg"] = 150.
+        room.step()
+        self.assertEqual(room.fov_deg, 90.)
+        with self.assertRaisesRegex(ValueError, "calibration"):
+            room.step()
+        for bad in (-1, 180., float("nan"), True):
+            with self.assertRaises(ValueError):
+                Room(fov_deg=bad)
+
     def test_godot_log_is_private_and_cleaned_after_failed_start(self):
         logs = []
 

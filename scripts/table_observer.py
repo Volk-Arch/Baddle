@@ -21,7 +21,16 @@ def to_local(pose, yaw, point):
     return x * cos(yaw) - z * sin(yaw), y, x * sin(yaw) + z * cos(yaw)
 
 
-def stereo(local, head):
+def _half_width(z, fov_deg):
+    """Godot KEEP_WIDTH. One horizontal field of view or one per exposure."""
+    fov = np.asarray(fov_deg, dtype=float).reshape(-1, 1)
+    if len(fov) not in (1, len(z)) or not np.all((0. < fov) & (fov < 180.)):
+        raise ValueError("Expected a horizontal field of view between 0 and 180 degrees for each exposure")
+    # Preserve the inclusive edge of legacy 90° images (tan(pi/4) rounds down).
+    return z * np.where(fov == 90., 1., np.tan(np.radians(fov) / 2))
+
+
+def stereo(local, head, fov_deg=90.):
     yaw, tilt = head[:, :2].T[:, :, None]
     dx, dy, dz = np.moveaxis(local, -1, 0)
     dy = dy - 1.36
@@ -30,13 +39,14 @@ def stereo(local, head):
     z = forward * np.cos(tilt) + dy * np.sin(tilt) - 0.22
     y = dy * np.cos(tilt) - forward * np.sin(tilt)
     left, right = x + 0.034, x - 0.034
-    valid = (z >= 0.03) & (np.abs(y) <= z * 9 / 16)
-    eyes = np.stack((valid & (np.abs(left) <= z), valid & (np.abs(right) <= z)), axis=-1)
+    width = _half_width(z, fov_deg)
+    valid = (z >= 0.03) & (np.abs(y) <= width * 9 / 16)
+    eyes = np.stack((valid & (np.abs(left) <= width), valid & (np.abs(right) <= width)), axis=-1)
     return eyes, left, right, y, z
 
 
-def project(local, head):
-    eyes, left, right, y, z = stereo(local, head)
+def project(local, head, fov_deg=90.):
+    eyes, left, right, y, z = stereo(local, head, fov_deg)
     gx, gy = head[:, 2:].T[:, :, None]
     ax = 0.5 * (np.arctan2(left, z) + np.arctan2(right, z))
     error = np.degrees(np.hypot(ax - gx, np.arctan2(y, z) - gy))
@@ -48,14 +58,20 @@ PINCH_M = .175  # arm.gd, along the chassis -Z axis from each wrist
 HAND_CORNERS = np.array(list(product((-.149, .149), (-.073, .073), (-.207, .102))))
 
 
-def hands_below_frame(sensors):
+def palms_below_frame(wrists, head, fov_deg=90.):
+    """One verdict per exposure and hand, for wrists in the chassis frame."""
+    corners = wrists[:, :, None, :] + HAND_CORNERS
+    _, _, _, y, z = stereo(corners.reshape(len(wrists), -1, 3), head, fov_deg)
+    outside = y + _half_width(z, fov_deg) * 9 / 16 < 0
+    return outside.reshape(*wrists.shape[:2], -1).all(axis=-1)
+
+
+def hands_below_frame(sensors, fov_deg=90.):
     """Strict exclusion by one common frustum plane. False need not mean visible."""
     wrists = np.array([[.72*sensors[p+"slide"], 1.48*sensors[p+"lift"], -1.19*sensors[p+"reach"]]
                        for p in ("", "left_")])
-    corners = (wrists[:, None, :] + HAND_CORNERS).reshape(1, -1, 3)
     head = np.array([[-1.4*sensors["pan"], 1.32*sensors["tilt"], 0., 0.]])
-    _, _, _, y, z = stereo(corners, head)
-    return bool((y + z*9/16 < 0).all())
+    return bool(palms_below_frame(wrists[None], head, fov_deg).all())
 
 
 def measure(state, gaze, ball, origin, *, radius) -> dict:
@@ -67,8 +83,9 @@ def measure(state, gaze, ball, origin, *, radius) -> dict:
     gx, gy = (np.nan, np.nan) if gaze is None else gaze
     head = np.array([[pan, tilt, gx, gy]], dtype=float)
     local = np.array([[to_local(pose, yaw, p) for p in (ball, origin)]], dtype=float)
-    eyes, error = project(local, head)
-    _, left, right, height, depth = stereo(local, head)
+    fov_deg = state.get("fov_deg", 90.)
+    eyes, error = project(local, head, fov_deg)
+    _, left, right, height, depth = stereo(local, head, fov_deg)
     row = {}
     for i, name in enumerate(("ball", "origin")):
         inside = bool(eyes[0, i].any())

@@ -56,7 +56,7 @@ def probe(head: Head, trained: ZeroCore, ref: float, polarity: int, mode: str, s
             raise ValueError("Head did not start at rest at zero")
         z = b.project(grating(pos))
         b.step(z, DT, motor_copy=pole * cmd if abs(cmd) > 1e-6 else None,
-               explore=mode in ("explore", "no_adjoint"))
+               explore=mode in ("explore", "no_adjoint"), windings=PORTS)
         cmd = b.act(PORTS, open_loop=(mode == "open"))[0]
         gains.append(np.degrees(RAD_PER_PAN * (abs(ref) - abs(ref - pos))))
     return gains

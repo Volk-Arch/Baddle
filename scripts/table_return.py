@@ -18,6 +18,7 @@ from api.rewind_export import export_html
 from house.runtime import Runtime
 from scripts.table_observer import measure, revisit, summarize
 from scripts.table_report import publish
+from vision.eye import FIELD_HALF_DEG
 from world.rewind import Rewind
 from world.room import RoomBody, telemetry
 from world.room_link import DT, PHYSICS_HZ, Room
@@ -58,7 +59,8 @@ def run_tables(folder: Path, exposure_s: float = 4.0, free_s: float = 6.0, memor
     if not all(np.isfinite(s) and s > 0 for s in (exposure_s, free_s)):
         raise ValueError("Expected finite positive exposure and response times")
     # Preserve receptor dimensions and muscle state across the intervention.
-    physics = dict(dual=True, continuous=True, effort=True, muscles=True, audio_channels=2)
+    physics = dict(dual=True, continuous=True, effort=True, muscles=True, audio_channels=2,
+                   fov_deg=2 * FIELD_HALF_DEG)
     folder.mkdir(parents=True, exist_ok=True)
     with Room("tables", **physics) as room:
         initial = room.drive().state
@@ -84,7 +86,7 @@ def run_tables(folder: Path, exposure_s: float = 4.0, free_s: float = 6.0, memor
             geom = prefix[-1].state["tables"]
             bi = geom["ball"]
             for frame in prefix:
-                body.respond(frame.senses, frame.history)
+                body.respond(frame.senses, frame.history, fov_deg=room.fov_deg)
                 rec.push(body.steps, (frame.views[0], _jpg(frame.senses.left)),
                          telemetry(frame, dict(zip(body.ports, frame.history.drive.mean(0).tolist())), body),
                          pcm=body.last_pcm)
@@ -94,13 +96,13 @@ def run_tables(folder: Path, exposure_s: float = 4.0, free_s: float = 6.0, memor
                 t0 = body.elapsed
                 while not rows or (body.elapsed - t0) < free_s:
                     frame = room.drive(intent)
-                    intent, _ = body.respond(frame.senses, frame.history)
+                    intent, _ = body.respond(frame.senses, frame.history, fov_deg=room.fov_deg)
                     pos = frame.state["props"][bi][0]
                     ang = measure(frame.state, rt.vision.eye, pos, geom[familiar], radius=geom["radius"])
                     angles.append(ang)
                     held = bi in (frame.state["held"], frame.state["left_held"])
                     rows.append({"seconds": body.elapsed - t0, "held": held, "settled": on_table(frame.state, familiar),
-                                 "observation": ang, "gaze": rt.vision.eye})
+                                 "observation": ang, "gaze": rt.vision.eye, "fov_deg": room.fov_deg})
                     rec.push(body.steps, (frame.views[0], _jpg(frame.senses.left)),
                              telemetry(frame, dict(zip(body.ports, frame.history.drive.mean(0).tolist())), body),
                              pcm=body.last_pcm)

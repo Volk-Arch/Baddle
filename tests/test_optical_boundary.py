@@ -11,8 +11,8 @@ from unittest.mock import patch
 import numpy as np
 
 from house.device import torch_device
-from vision.eye import _to_cam
-from vision.optics import frames, gaze_frac
+from vision.eye import FIELD_HALF_DEG, _to_cam
+from vision.optics import focal, frames, gaze_frac
 from world.room_link import Room, SHAPE, SUBSTEPS
 
 
@@ -80,7 +80,7 @@ func _initialize():
 
 
 @contextmanager
-def chart(live=False):
+def chart(live=False, fov_deg=None):
     with TemporaryDirectory() as directory:
         script = Path(directory) / "chart.gd"
         script.write_text(_RIG, encoding="utf-8")
@@ -91,7 +91,7 @@ def chart(live=False):
             fps = ["--fixed-fps", "8"] if live else []
             return popen([args[0], *fps, "--script", str(script), *args[1:]], **kwargs)
 
-        with patch("world.room_link.subprocess.Popen", launch), Room("park", continuous=live) as room:
+        with patch("world.room_link.subprocess.Popen", launch), Room("park", continuous=live, fov_deg=fov_deg) as room:
             yield room
 
 
@@ -108,6 +108,19 @@ def centres(rgb):
 
 @skipUnless(os.environ.get("BADDLE_TEST_ROOM") == "1", "needs Godot and a graphical session")
 class OpticalBoundaryTests(TestCase):
+    def test_wide_stereo_calibration_matches_rendered_chart(self):
+        field = 2 * FIELD_HALF_DEG
+        with chart(fov_deg=field) as room:
+            frame = room.step()
+            self.assertEqual(room.fov_deg, field)
+        self.assertEqual(frame.state["fov_deg"], field)
+        left, right = centres(frame.senses.left), centres(frame.senses.right)
+        f = focal(field, SHAPE[1])
+        # Distances in the fixture are multiples of the physical stereo baseline.
+        mid = f * np.array([(0., 0.), (1/6, -1/12), (-1/3, 1/6)])
+        np.testing.assert_allclose((left + right) / 2, mid + [191.5, 107.5], atol=.55)
+        np.testing.assert_allclose(left - right, f * np.array([(1/12, 0), (1/24, 0), (1/12, 0)]), atol=.8)
+
     def assert_integrated(self, earlier, later):
         ticks = later.state["ticks"] - earlier.state["ticks"]
         delta_v = later.state["props"][0][2][1] - earlier.state["props"][0][2][1]

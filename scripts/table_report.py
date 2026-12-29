@@ -15,7 +15,7 @@ def internal(rows):
     free = [r for r in rows if r["phase"] == "free"]
     pairs = [r["comparison"] for r in free if r["comparison"] is not None]
     power = sum(p["observed"] for p in pairs)
-    return dict(frames=len(free), below=sum(hands_below_frame(r["sensors"]) for r in free),
+    return dict(frames=len(free), below=sum(hands_below_frame(r["sensors"], r.get("fov_deg", 90.)) for r in free),
                 motion=sum(r["eye_motion"] for r in free),
                 aligned=sum(r["overlap"] is not None for r in free),
                 effect=sum(p["error"] for p in pairs)/power - 1 if power else None)
@@ -32,7 +32,8 @@ def alternate(rows, frames, geometry, side):
     for row, frame in zip(rows, frames, strict=True):
         t = frame["telemetry"]
         body = t["body"]
-        state = dict(pose=t["pose"], yaw=t["yaw"], head=[1.32*body["tilt"], -1.4*body["pan"], 0.])
+        state = dict(pose=t["pose"], yaw=t["yaw"], head=[1.32*body["tilt"], -1.4*body["pan"], 0.],
+                     fov_deg=row.get("fov_deg", t.get("fov_deg", 90.)))
         comparison = measure(state, t["gaze"], t["ball"], location, radius=geometry["radius"])
         angle, live = comparison["ball_deg"], row["observation"]["ball_deg"]
         if (angle is None) != (live is None) or (live is not None and abs(angle-live) > 1.e-4):

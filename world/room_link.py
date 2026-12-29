@@ -36,6 +36,7 @@ LOAD_SENSES = (_ARM_LOADS + tuple("left_" + key for key in _ARM_LOADS)
                + ("wheel_pull", "left_wheel_pull", "wheel_load", "left_wheel_load")
                + _TENSIONS + tuple("left_" + key for key in _TENSIONS))
 SHAPE = (216, 384, 3)
+LEGACY_FOV_DEG = 90.
 SITES = ("home", "screen", "street", "garage", "car", "track", "park", "school", "library", "terminal",
          "lab", "workshop", "bench", "night", "tables", "cradle", "tilt", "push", *mentor_voice.SITES)
 
@@ -159,10 +160,16 @@ def _validate_muscles(state):
 class Room:
     """One client owns one Godot process. Legacy probes use one arm unless dual=True."""
     def __init__(self, spawn="home", resume=None, network=False, *, visitor=False, continuous=False, dual=False,
-                 velocity=None, effort=None, muscles=None, wall_hz=PHYSICS_HZ, audio_channels=None):
+                 velocity=None, effort=None, muscles=None, wall_hz=PHYSICS_HZ, audio_channels=None,
+                 fov_deg=None):
         if spawn not in SITES:
             raise ValueError("Unknown starting site")
         self.startup = dict(spawn=spawn, network=network, continuous=continuous)
+        if fov_deg is not None:
+            if type(fov_deg) not in (int, float) or not 1 <= fov_deg <= 179:
+                raise ValueError("Invalid horizontal field of view")
+            self.startup["fov_deg"] = float(fov_deg)
+        self.fov_deg = None  # Calibrated by the first image. Legacy cameras have a 90° lens.
         if audio_channels is None:
             audio_channels = resume["audio_channels"] if (resume is not None and "audio_channels" in resume) else 1
         if type(audio_channels) is not int or audio_channels not in (1, 2):
@@ -354,6 +361,11 @@ class Room:
         if len(line) == HEADER_LIMIT and not line.endswith(b"\n"):
             raise ValueError("Oversized room header")
         seq, values, a, b, audio, state, query = json.loads(line)
+        field = state["fov_deg"] if "fov_deg" in state else LEGACY_FOV_DEG
+        if (type(field) not in (int, float) or not 1 <= field <= 179
+                or self.fov_deg is not None and field != self.fov_deg):
+            raise ValueError("Invalid or changed camera calibration")
+        self.fov_deg = float(field)
         channels = state["audio_channels"] if "audio_channels" in state else 1
         if (type(channels) is not int or not 1 <= channels <= (self.startup["audio_channels"] if "audio_channels" in self.startup else 1)
                 or self.audio_channels is not None and channels != self.audio_channels):

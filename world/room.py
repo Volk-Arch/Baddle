@@ -7,10 +7,13 @@ import time
 
 import numpy as np
 
+from house.runtime import EYE_PORTS
+from vision.eye import FIELD_HALF_DEG
 from world.kiosk import Kiosk
 from world.rewind import Rewind
 from world.room_link import (
     DT,
+    LEGACY_FOV_DEG,
     LOAD_SENSES,
     PHYSICS_HZ,
     SHAPE,
@@ -52,6 +55,9 @@ class RoomBody:
         self.ports, self.senses = anatomy(dual)
         self.contacts = ("touch", "left_touch") if dual else ("touch",)
         self.channels = ["room." + p for p in self.ports]
+        self.windings = (*self.channels, *EYE_PORTS)
+        self.last_motor_effort = {}
+        self.last_expectation_effect = {}
         self.effort = bool(effort)
         self.explore = bool(explore)
         self.prev = None
@@ -87,7 +93,6 @@ class RoomBody:
         self.elapsed += dt
         law = {
             "t": self.elapsed,
-            "fov_deg": 90.0,
             "toe": 0.0,
             "baseline": 0.068,
             "neck": last["pan"] * 1.4,
@@ -95,25 +100,32 @@ class RoomBody:
         }
         return vec, dt, law
 
-    def respond(self, obs: Observation, history: DriveHistory | None = None) -> tuple[dict[str, float], bool]:
+    def respond(self, obs: Observation, history: DriveHistory | None = None, *,
+                fov_deg: float = LEGACY_FOV_DEG) -> tuple[dict[str, float], bool]:
         body_vec, dt, law = self._body_vector(obs, history)
+        law["fov_deg"] = fov_deg
         zc = self.rt.core
         m_copy = None
         if history is not None:
             mean_drive = history.drive.mean(axis=0).astype(np.float32)
             m_copy = zc.motor_copy_wave(self.channels, mean_drive)
         res = self.rt.see(obs.left, obs.right, law, dt, body_vec=body_vec, motor_copy=m_copy,
-                          explore=self.explore, pcm=obs.pcm)
+                          explore=self.explore, pcm=obs.pcm, body_ports=self.channels)
         self.last_pcm = res["pcm"]
         self.last_mismatch_rms = float(res["mismatch"].norm().item()) * zc.x_min
         self.steps += 1
-        pulls = zc.act(self.channels)
-        return dict(zip(self.ports, pulls, strict=True)), bool(res["paired"])
+        pulls = zc.act(self.windings)
+        self.last_motor_effort = dict(zip(self.windings, pulls, strict=True))
+        # Same physical state, same spontaneous current. Only the present
+        # response to the unconfirmed sensory wave is absent in this readout.
+        other = zc.act(self.windings, wave=zc.motor_wave - res["response"])
+        self.last_expectation_effect = {p: a - b for p, a, b in zip(self.windings, pulls, other, strict=True)}
+        return dict(zip(self.ports, pulls[:len(self.ports)], strict=True)), bool(res["paired"])
 
 
 
 def telemetry(frame, applied, learner: RoomBody | None = None) -> dict:
-    fields = ("zone", "region", "hour", "pose", "yaw", "in_car", "route", "hits", "distance")
+    fields = ("zone", "region", "hour", "pose", "yaw", "in_car", "route", "hits", "distance", "fov_deg")
     stats = {key: frame.state[key] for key in fields if key in frame.state}
     stats.update(body=frame.senses.body, motors=applied)
     if frame.history is not None and frame.history.loads is not None:
@@ -123,11 +135,13 @@ def telemetry(frame, applied, learner: RoomBody | None = None) -> dict:
             stats[k] = frame.state[k]
     if learner is not None:
         stats.update(touches=learner.touches, steps=learner.steps, body_s=learner.elapsed,
+                     next_action=learner.last_motor_effort, expectation_effect=learner.last_expectation_effect,
                      gaze=learner.rt.vision.eye, mismatch_rms=learner.last_mismatch_rms, load_s=learner.load_s)
         if learner.rt.vision._sight is not None:
             from vision.optics import eye_cams, gaze_frac
             s = learner.rt.vision._sight
-            stats["fovea_xy"] = gaze_frac((s.gaze[0] + 0.5 * s.verge, s.gaze[1]), SHAPE, 90.0, eye_cams()[0])
+            stats["fovea_xy"] = gaze_frac((s.gaze[0] + 0.5 * s.verge, s.gaze[1]), SHAPE,
+                                         learner.rt.law["fov_deg"], eye_cams()[0])
     return stats
 
 
@@ -152,6 +166,7 @@ class RoomRun(_RunBase):
         self.room = Room(
             "home" if spawn == "continue" else spawn, continuous=continuous, dual=dual,
             velocity=velocity, effort=effort, muscles=muscles, wall_hz=wall_hz, audio_channels=2,
+            fov_deg=None if saved else 2 * FIELD_HALF_DEG,
             resume=saved["physics"] if saved else None, network=self.kiosk is not None,
         )
         self.terminal = Terminal(self.room.root, self.kiosk is not None, saved.get("desktop") if saved else None,
@@ -182,7 +197,7 @@ class RoomRun(_RunBase):
                     applied = dict(zip(room.ports, frame.history.drive.mean(0, dtype=np.float64).tolist(), strict=True))
                     room.display = self.terminal.tick(key_contacts(frame.query))
                     with self.rt._core:
-                        action, self.paired = self.learner.respond(heard, frame.history)
+                        action, self.paired = self.learner.respond(heard, frame.history, fov_deg=room.fov_deg)
                         if self.continuous and not self.stop_event.is_set():
                             processed = time.monotonic()
                             budget = clock.budget(processed - started + overhead, room.pending, room.wall_hz)
