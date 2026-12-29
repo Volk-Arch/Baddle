@@ -122,3 +122,31 @@ class ZeroCoreTests(TestCase):
                         gains[cut] = float(np.degrees(RAD_PER_PAN * (abs(ref) - abs(ref - pos[-1]))))
                     self.assertGreater(gains["intact"], 12.0, (pol, side, gains))
                     self.assertAlmostEqual(gains["open"], 0.0, places=3)
+
+    def test_05_biological_adaptation_reverses_out_of_stall_and_recovers_on_change(self):
+        """При застревании (мир не отвечает, dz ≈ 0) адаптация `fatigue` сама снимает
+        давление и уводит моторику в другое/обратное направление; при возврате отклика мира тает."""
+        zc = ZeroCore(n=512, k=16, seed=19)
+        rng = np.random.default_rng(19)
+        ports = ["drive", "turn", "pan", "lift"]
+        wall = zc.project(rng.standard_normal(32))
+        zc.step(wall, 0.1, explore=True)
+        u0 = np.array(zc.act(ports), dtype=np.float64)
+        self.assertGreater(float(np.linalg.norm(u0)), 0.05)
+
+        # Застреваем перед неподвижной стеной на 6 секунд (dz == 0):
+        cosines = []
+        for _ in range(60):
+            zc.step(wall, 0.1, explore=True)
+            u = np.array(zc.act(ports), dtype=np.float64)
+            c = float(np.dot(u, u0) / (np.linalg.norm(u) * np.linalg.norm(u0) + 1e-9))
+            cosines.append(c)
+        fat_stalled = float(zc.fatigue.norm())
+        self.assertGreater(fat_stalled, 0.0)
+        # Адаптация обязана увести действие от застрявшего направления (откат / смена курса)
+        self.assertLess(min(cosines), -0.2, f"Motor never backed off from stall: min_cos={min(cosines):.3f}")
+
+        # Как только мир снова начинает живо откликаться (меняющийся поток z), утомление спадает
+        for _ in range(50):
+            zc.step(zc.project(rng.standard_normal(32)), 0.1, explore=True)
+        self.assertLess(float(zc.fatigue.norm()), 0.5 * fat_stalled)

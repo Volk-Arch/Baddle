@@ -35,8 +35,10 @@ class ZeroCore:
         self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.mismatch = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.motor_wave = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.fatigue = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.prev_z = self.prev_u = None
         self.lived_to: float = 0.0
+        self._explore_phase: float = 0.0
         self.steps: int = 0
         self._cap = torch.as_tensor(2.0 ** np.arange(LADDER), dtype=torch.float32, device=dev)
         self._ports: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
@@ -136,11 +138,28 @@ class ZeroCore:
         # `W† Δ` имеет масштаб n/(2√k), а единичная случайная волна `h_dir` с `poles` даёт O(1).
         scale_c = self.n / (2.0 * np.sqrt(self.k))
         if explore and float(self.H.norm()) > 1e-9:
+            # Биологическая адаптация (spike-frequency adaptation + extinction burst):
+            # когда мир перестал откликаться на действие (dz ≈ 0), накапливается утомление
+            # `fatigue` вдоль неэффективного стремления `intent` -> при тупике `intent - 1.6*fatigue`
+            # меняет знак (откат назад и смена направления) и ускоряет поисковую фазу.
+            f_norm = float(self.fatigue.norm())
+            frust = f_norm / (f_norm + 0.5 * scale_c)
             d_pow = drive.norm().square()
-            spont = float(1.0 / np.sqrt(1.0 + (self.k - 1.0) * float(d_pow / (d_pow + self.n))))
-            phase = complex(np.exp(1j * (self.lived_to / TAU_S)))
+            spont = max(
+                float(1.0 / np.sqrt(1.0 + (self.k - 1.0) * float(d_pow / (d_pow + self.n)))),
+                0.30 + 0.70 * frust,
+            )
+            self._explore_phase += (dt / TAU_S) * (1.0 + 3.0 * frust)
+            phase = complex(np.exp(1j * self._explore_phase))
             h_dir = self.H / (self.n + self.H.norm().square()).sqrt()
-            drive = drive + h_dir * (0.45 * spont * phase * scale_c)
+            intent = drive + h_dir * (0.45 * spont * phase * scale_c)
+            if self.prev_z is not None and dt > 0.0:
+                dz_n = float((z_in - self.prev_z).norm())
+                z_n = float(z_in.norm())
+                stall = float(1.0 - dz_n / (dz_n + 0.15 * z_n + 1e-9))
+                f_keep = float(np.exp(-dt / (2.0 * TAU_S)))
+                self.fatigue = f_keep * self.fatigue + (1.0 - f_keep) * stall * intent
+            drive = intent - 1.6 * self.fatigue
         m_keep = float(np.exp(-dt / 0.25))
         self.motor_wave = m_keep * self.motor_wave + (1.0 - m_keep) * drive
         self.prev_z, self.prev_u = z_in.detach(), u.detach()
@@ -166,6 +185,8 @@ class ZeroCore:
         self.H.zero_()
         self.mismatch.zero_()
         self.motor_wave.zero_()
+        self.fatigue.zero_()
+        self._explore_phase = 0.0
         self.prev_z = self.prev_u = None
 
     def to_dict(self) -> dict:
