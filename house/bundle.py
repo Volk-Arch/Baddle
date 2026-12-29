@@ -22,7 +22,7 @@ BUNDLE_VERSION = "baddle-v19.0-wave10d"   # MM теперь тоже храни�
 
 
 _CRYSTAL_ARRAYS = ("crystal_ME", "crystal_MA", "crystal_MK", "crystal_MC", "crystal_MP",
-                   "crystal_MM", "crystal_MR", "crystal_MG", "crystal_views")
+                   "crystal_MM", "crystal_MR", "crystal_MG", "crystal_views", "crystal_imprint")
 
 
 def _pack_binary(data: dict, target_file) -> None:

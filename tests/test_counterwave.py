@@ -261,12 +261,13 @@ class CounterwaveTests(TestCase):
             torch.testing.assert_close(bc._pending, initial * np.exp(-(k-1)*GRAIN_S/TAU_S))
         self.assertFalse(BeliefCore.from_dict(bc.to_dict()).orienting())
         bc.wake_at(0)
-        # Either simultaneous or sequential experience can now launch a front.
-        # The blank control has neither.
+        # Clear all three routes into expectation. A receptive pattern can
+        # survive in the resting displacement after MA and ME are erased.
         bc._ME_tot.zero_()
         bc.ME.zero_()
         bc._MA_tot.zero_()
         bc.MA.zero_()
+        bc._imprint = None
         bc.incident(self.z[1], 1.)
         bc.live_to(GRAIN_S)
         self.assertFalse(bc.orienting())

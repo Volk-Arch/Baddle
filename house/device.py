@@ -2,6 +2,8 @@
 выходы; повтор — одно обращение к устройству на миг; линейная алгебра хоста — на одном потоке BLAS."""
 from __future__ import annotations
 
+import gc
+
 _T = None
 
 
@@ -43,8 +45,16 @@ def capture(io, body, held=(), pool=None) -> None:
     io.graph = torch.cuda.CUDAGraph()
     released()
     torch.cuda.synchronize()
-    with torch.cuda.graph(io.graph, pool=pool, capture_error_mode="thread_local"):
-        io.out = body(io)
+    # Цикл поля зрения может владеть предыдущим CUDAGraph. Его деструктор
+    # вызывает reset, запрещённый между capture_begin и capture_end.
+    automatic = gc.isenabled()
+    gc.disable()
+    try:
+        with torch.cuda.graph(io.graph, pool=pool, capture_error_mode="thread_local"):
+            io.out = body(io)
+    finally:
+        if automatic:
+            gc.enable()
     released()
 
 

@@ -88,6 +88,7 @@ class BeliefCore(Core):
         self.holding_loss = self.confirmed_energy = self.return_energy = 0.
         self.release_motion()
         self._front = None
+        self._imprint = None
         self._optical_range = slice(0, 0)
         self._rp_cache: dict = {}
         self.Z = None
@@ -303,6 +304,7 @@ class BeliefCore(Core):
         if slept > 0.0:
             self._fold_views(list(self._views))
             self._age(slept)
+            timewaves.relax_imprint(self._imprint, slept / TAU_S)
         self._k = grain_of(t)
         self._src, self._aff, self._last = [], [], {}
         self._forecast = self._pending = self._absorbed = self._heat = None
@@ -627,6 +629,7 @@ class BeliefCore(Core):
             },
             "crystal_MG": self._att_gate.to("cpu", copy=True).numpy(),
             "crystal_area": self.medium.area.to("cpu", copy=True).numpy(),
+            "crystal_imprint": None if self._imprint is None else self._imprint.to("cpu", copy=True).numpy(),
         }
         for name, attr in self._VECS:
             v = getattr(self, attr)[: self._m].cpu().numpy()
@@ -692,7 +695,7 @@ class BeliefCore(Core):
         inst._born = int(d["born"])
         for cname, attr in (("crystal_views", "_views"), ("crystal_ME", "ME"), ("crystal_MA", "MA"), ("crystal_MK", "MK"),
                             ("crystal_MC", "MC"), ("crystal_MP", "MP"), ("crystal_MM", "MM"), ("crystal_MR", "MR"),
-                            ("crystal_MG", "_att_gate")):
+                            ("crystal_MG", "_att_gate"), ("crystal_imprint", "_imprint")):
             if cname in d and d[cname] is not None:
                 arr = d[cname]
                 if isinstance(arr, dict) and "__z16__" in arr:
@@ -704,6 +707,12 @@ class BeliefCore(Core):
                 if attr == "_views":
                     for (k, t), v in zip(d["views"], arr, strict=True):
                         inst._views[row[k]] = float(t), torch.tensor(v, dtype=torch.complex64, device=dev)
+                elif attr == "_imprint":
+                    arr = np.asarray(arr)
+                    if (arr.shape != (3, inst.n, inst._lat.k)
+                            or not np.iscomplexobj(arr) or not np.isfinite(arr).all()):
+                        raise ValueError("Invalid crystal_imprint")
+                    inst._imprint = torch.tensor(arr, dtype=torch.complex64, device=dev)
                 elif attr == "MM":
                     arr = np.asarray(arr)
                     if (arr.shape not in (inst.ME.shape, inst.ME.shape[1:])

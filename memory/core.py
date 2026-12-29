@@ -46,6 +46,7 @@ class _Front(NamedTuple):
     source: Tensor
     scatter: Tensor | float
     modes: list[Tensor]
+    diffracted: Tensor
 
 
 def grain_of(t: float) -> int:
@@ -209,7 +210,7 @@ class Core:
         """Только согласованная часть встречной волны, без усиления."""
         return self._gain(signal, reply) * reply
 
-    def _resonance(self, expected, modes, observed):
+    def _resonance(self, expected, modes, observed, *, absorbed=None):
         """В каждой моде встречаются доли действительно пришедших волн.
         Вклад контакта уже несёт амплитуду. Дробление его на несколько
         синфазных контактов не меняет долю, которую они могут вернуть.
@@ -219,15 +220,20 @@ class Core:
         torch, _ = torch_device()
         v = torch.stack(modes)
         incident = (v.conj() @ observed).real
-        overlap = (v.conj() @ expected).real
         # При убывании контакта обе проекции меняют знак. Если встречные
         # контакты взаимно стёрлись, их отдельная доля неразличима.
         # На уровне шума одной квадратуры остаётся общая доля фронта.
-        common = self._gain(expected, observed)
         noise = .5 * v.abs().square().mean(1) * observed.norm().square()
         power = incident.square()
-        share = cancellation_gain(overlap * incident, power)
-        share = common + cancellation_gain(power, noise) * (share - common)
+        common = self._gain(expected, observed)
+        overlap = (v.conj() @ expected).real
+        local = cancellation_gain(overlap * incident, power)
+        share = common + cancellation_gain(power, noise) * (local - common)
+        if absorbed is not None:
+            # Шум ограничивает различимость ожидания. Уже отданную
+            # амплитуду каждой моды считаем полностью и на ярком фоне.
+            spent = (v.conj() @ absorbed).real
+            share = torch.minimum(share, 1. - cancellation_gain(spent * incident, power))
         reply = v.T @ share.to(v.dtype)
         return self._cancelled(observed, self._cancelled(expected, reply))
 
@@ -896,7 +902,7 @@ class Core:
     def release_motion(self):
         self._efference = self._matched = self._motion_current = self._motion_unmet = self._motion_load = None
         self._outward = self._inward = self._travelling = self._held_copy = None
-        self._motor_front = None
+        self._motor_front = self._motor_flux = None
         self._strain = self._recoil = None
 
     def _passive_current(self, response, incident):
@@ -919,9 +925,9 @@ class Core:
         return self._motor_incident(rest, elastic)[0]
 
     def _motor_recall(self, wave):
-        """MM запомнила фазы hop. Возвращаем амплитуду рецепторной волны."""
-        incoming = self._lat.hop(wave) * (wave.norm() * self.x_min)
-        return self._read_hop(self._MM_tot, incoming) * self.x_min
+        """Взаимный перенос в обмотку. Сохраняем местную амплитуду обеих
+        квадратур, чтобы MM(P−A) совпадало с MM(P)−MM(A) до нагрузки."""
+        return self._read_hop(self._MM_tot, self._lat.gather(wave)) * self.x_min
 
     @staticmethod
     def _motor_shunt(wave, load, reference):
@@ -947,19 +953,19 @@ class Core:
         return current + mode * (reference**.5 * share), loss
 
     def _motor_incident(self, rest, elastic):
-        # Оба пути слышат одну уходящую волну. Вклад i в соседей за зерно
-        # имеет мощность Σⱼ|ω Δt Yⱼᵢ Hᵢ|². Норма столбца равна норме строки
-        # (Y эрмитова). Фаза остаётся на источнике, где её запоминала MM.
-        # При разомкнутых рёбрах напряжение рецептора само не даёт тока.
+        # Поток через обмотку за зерно. Норма столбца Y равна норме
+        # строки (Y эрмитова). Свободный ток наводит изменение потока.
+        # Постоянное поле не создаёт постоянной тяги случайной полярности.
+        # Через выученные рёбра поле и ожидание могут действовать и в покое.
         field = self.H * (GRAIN_S * self._lat.local_rate(area=self.medium.area))
-        current = field * self.x_min
+        current = (field if self._motor_flux is None else field - self._motor_flux) * self.x_min
         history = self._inward
         # На свободных полюсах единица — мощность поля. У подключённого
         # тела это мощность переноса при единичном поле на исходной решётке.
         binding = self._motor_coupling
         reference = 1. if binding is None else binding.reference_power
         if self.MM is not None:
-            response = self._read_hop(self._MM_tot, self._lat.gather(field)) * self.x_min
+            response = self._motor_recall(field)
             expected = self.H.new_zeros(self.n) if rest is None else self._motor_recall(rest)
             if self._absorbed is not None:
                 # Ортогональные ощущения могут вести на одну обмотку.
@@ -982,7 +988,7 @@ class Core:
             current = current + response + expected
             if self._motor_front is not None:
                 current, reference = self._motor_resonance(current, expected, reference)
-        return current / (reference + current.norm().square()).sqrt(), history
+        return current / (reference + current.norm().square()).sqrt(), history, field
 
     def motor_response(self, initial, drive, dt):
         """Точный ход w' = a(d−w) − L⟨L,w⟩/T при постоянном токе и нагрузке.
@@ -1026,12 +1032,13 @@ class Core:
     def _drive_until(self, t):
         dt = t - self._motor_at
         if dt > 0:
-            drive, history = self._motor_incident(self.expectation(), True)
+            drive, history, field = self._motor_incident(self.expectation(), True)
             self.motor_advance(drive, dt)
             if grain_of(t) > grain_of(self._motor_at):
                 # motor_advance заменяет тензор. Чтения и доли того же
                 # зерна не успевают замкнуть ещё один оборот.
                 self._motor_front = self._motor_wave
+                self._motor_flux = field
                 self._inward = history
                 # The old opening still acts until the next command arrives.
                 # Its leading edge was already transmitted.
@@ -1687,17 +1694,17 @@ class Core:
             return (1. - _KEEP) * (y * gain[:, None]).sum(0)
         return (1. - _KEEP) * sum(currents)
 
-    def _anticipate(self, contacts, incoming, source, observed):
+    def _anticipate(self, contacts, incoming, source, observed, diffracted=None):
         """Встречаются только физический вход и ответ уже прожитых связей.
 
         Согласованные проекции в одном направлении складываются, встречные
         вычитаются. До записи текущего перехода ME ещё не знает его исход.
         Ни собственное движение в MM, ни воспроизведение не служат уликой.
         """
-        ahead = self._reflection(source, 1., 1. - _KEEP)
+        ahead = self._reflection(source, 1., 1. - _KEEP, diffracted)
         self._expect(incoming + ahead)
         rest = self.expectation()
-        match = self._resonance(rest, contacts, observed)
+        match = self._resonance(rest, contacts, observed, absorbed=self._absorbed)
         # Счётчик наблюдателя. Измеряем непосредственно в момент встречи,
         # до следующей подпитки и независимо от частоты съёмки.
         released = (match.conj() @ (2*rest - match)).real / self.n
@@ -2046,7 +2053,7 @@ class Core:
         source = self.return_front() * self._front.scatter
         return _KEEP * wave + self._reflection(source, 1., (1 - _KEEP) * wave.abs())
 
-    def _reflection(self, source, level, amplitude):
+    def _reflection(self, source, level, amplitude, diffracted=None):
         """Отклик прежнего порядка без записи следующего фронта."""
         bonds = self._ME_tot
         # По Коши |ответ|² ≤ среднему |связь|² × среднему |вход|².
@@ -2055,8 +2062,31 @@ class Core:
         reply = self._read_hop(bonds, source)
         power = bonds.norm(dim=1).square() / self._lat.k
         power = power * source.abs().square()[self._lat.nbr].mean(1)
+        if diffracted is not None:
+            # Два отклика делят одну потерю поля. Верхняя граница модуля
+            # их суммы по неравенству треугольника.
+            power = (power.sqrt() + diffracted.abs()).square()
+            reply = reply + diffracted
         gain = level * (1 + level**2 * power).rsqrt()
         return amplitude * gain * reply
+
+    def _diffracted(self, z, reply):
+        """Вход возбуждает отклик только своей разрешимой синфазной долей.
+
+        Предел различимости одной квадратуры тот же, что в _projection.
+        Саму падающую волну вычитаем со всей её комплексной фазой.
+        """
+        power = z.abs().square().sum()
+        overlap = z.conj() @ reply
+        resolved = cancellation_gain(overlap.real - self.n * self._floor(z), overlap.real)
+        return resolved * (reply - z * (overlap / power.clamp_min(1.e-30)))
+
+    def spatial_return(self, z, source):
+        """Чтение рисунка по физическому току и его проекции, без записи."""
+        if self._imprint is None:
+            return z * 0
+        rest, x, p = self._imprint.unbind()
+        return self._diffracted(z, self._read_hop(rest + x - p, source))
 
     def recall_front(self, z):
         """Отклик на единичную подсказку без записи или продвижения времени.
@@ -2067,7 +2097,7 @@ class Core:
         """
         source = self._lat.hop(z)
         return self._residual(z, self._read_hop(self._MA_tot, source)
-                              + self._reflection(source, 1., 1.))
+                              + self._reflection(source, 1., 1., self.spatial_return(z, source)))
 
     def _turn(self, waves, strength, incoming=None, carried=None, words=0., *, optical=0, association=None):
         """Ориентированная площадь двух соседних фронтов на каждой локальной связи."""
@@ -2105,6 +2135,16 @@ class Core:
             modes.extend(projected.unbind())
             z, u = z + stimulus.sum(0), u + projected.sum(0)
         scatter = 1. if prev is None else timewaves.scattering_phase(prev.source, u, prev.scatter)
+        order = None
+        if prev is not None:
+            # У обоих направлений одна фаза, уже измеренная при отправке.
+            turn = timewaves.bond_turn(prev.observed, z, self._lat.nbr,
+                                       sources=(prev.source * prev.scatter, u * prev.scatter))
+            order = turn * (GRAIN_S / TAU_S)
+        if self._imprint is None:
+            self._imprint = self.H.new_zeros((3, self.n, self._lat.k))
+        reply = timewaves.step_imprint(self._imprint, z, u, self._lat.nbr, GRAIN_S / TAU_S, order)
+        diffracted = self._diffracted(z, reply)
         if incoming is not None:
             fraction = 0.
             if self._incident:
@@ -2115,17 +2155,13 @@ class Core:
             # Для порядка ME существенен только приток в пришедших модах.
             # Изменение одного рецептора не возобновляет все соседние.
             flux = u if prev is None else self._resonance(u - prev.source, modes, u)
-            self._anticipate(contacts, self._induced(incoming, fraction) + words, flux * scatter, z)
+            # Удержание одного уровня не подаёт второй импульс ожидания.
+            self._anticipate(contacts, self._induced(incoming, fraction) + words, flux * scatter, z,
+                             diffracted * self._gain(flux, u))
         # Ухо объединено в одну моду. Затем идут измеренный свет и кожа.
         first = int(bool(self._incident))
         self._optical_range = slice(first, first + optical)
-        self._front = _Front(raw, z, u, scatter, modes)
-        order = None
-        if prev is not None:
-            # У обоих направлений одна фаза, уже измеренная при отправке.
-            turn = timewaves.bond_turn(prev.observed, z, self._lat.nbr,
-                                       sources=(prev.source * prev.scatter, u * prev.scatter))
-            order = turn * (GRAIN_S / TAU_S)
+        self._front = _Front(raw, z, u, scatter, modes, diffracted)
         self._sense_write(association=association, order=order)
 
     def _simultaneous(self, waves, sources):
@@ -2383,11 +2419,13 @@ class Core:
                 # Погашение относится только к фронту, который сейчас ушёл.
                 self._matched = self._motion_unmet = None
                 if self._motor_at is None:
-                    self._motion_current = self._motion_load = self._motor_front = None
+                    self._motion_current = self._motion_load = self._motor_front = self._motor_flux = None
                 if self._pending is not None:
                     self._dissipate(pressure)
                 if k == k_seg:
                     self._forecast, receptors = self._together(on, body, elastic)
+                    if self._front is None:
+                        timewaves.relax_imprint(self._imprint, (k_next - k_seg) * GRAIN_S / TAU_S)
                 if m > 0:
                     code = self._step_grain(ci, forced, free, aff, new, pressure)
                     lit.append(code)

@@ -44,6 +44,48 @@ def bond_turn(old, new, neighbors, *, sources=None):
     return bond_current(past, new, neighbors) - bond_current(present, old, neighbors)
 
 
+def step_imprint(state, observed, source, neighbors, ds, turn=None):
+    """Один шаг вязкоупругого ребра. Возвращает отклик ДО записи.
+
+    r = R + x − p, дрейф покоя R' = F, x' = p − x + T, p' = F − x.
+    F = (z − mean(r u)) conj(u), T ds — уже измеренный поворот фронта.
+    Неявная середина. На узле все k рёбер связаны одним скалярным остатком.
+    """
+    rest, x, p = state.unbind()
+    u = source[neighbors]
+    r = rest + x - p
+    reply = (r * u).mean(-1)
+    a = .5 * ds
+    d = (1 + a) / (1 + a + a*a)
+    # Свободный ход до середины, включая работу поворота.
+    shift = 0. if turn is None else .5 * turn
+    x0 = (x + shift) / (1 + a)
+    v0 = d * (p - a * x0)
+    # v_mid = v0 + a d F, r_mid = r + shift + a v_mid.
+    r.add_(shift).add_(v0, alpha=a)
+    error = (observed - (r * u).mean(-1)) / (1 + a*a*d * u.abs().square().mean(-1))
+    force = error[:, None] * u.conj()
+    v = v0.add_(force, alpha=a*d)
+    xm = x0.add_(v, alpha=a/(1+a))
+    rest.add_(force, alpha=ds)
+    p.lerp_(v, 2.)
+    x.lerp_(xm, 2.)
+    return reply
+
+
+def relax_imprint(state, ds):
+    """Точный свободный ход без источника. Равновесие R остаётся на месте."""
+    if state is None or ds == 0:
+        return
+    _, x, p = state.unbind()
+    w = np.sqrt(.75)
+    decay = np.exp(-.5 * ds)
+    c, q = decay * np.cos(w * ds), decay * np.sin(w * ds) / w
+    nx = (c - .5*q) * x + q * p
+    p.mul_(c + .5*q).add_(x, alpha=-q)
+    x.copy_(nx)
+
+
 def deform(trace, current, load, conductance=None):
     """Запись на месте встречи. Возвращает фактически принятое приращение."""
     change = current / (1 + load)
