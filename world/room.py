@@ -67,11 +67,13 @@ class RoomBody:
         self.last_mismatch_rms = 0.0
         self.last_pcm = None
 
-    def _body_vector(self, obs: Observation, history: DriveHistory | None) -> tuple[np.ndarray, float, dict]:
+    def _body_vector(self, obs: Observation, history: DriveHistory | None) -> tuple[np.ndarray, float, dict, float]:
+        bump_idx = self.senses.index("bump")
         if history is not None:
             rows = history.body
             dt = float(history.ticks) / PHYSICS_HZ
             last = dict(zip(self.senses, map(float, rows[-1]), strict=True))
+            impact = float(np.max(rows[:, bump_idx]))
             for row in rows:
                 s = dict(zip(self.senses, map(float, row), strict=True))
                 old = self.prev or s
@@ -86,6 +88,7 @@ class RoomBody:
         else:
             dt = DT
             last = {k: float(obs.body[k]) for k in self.senses}
+            impact = float(last["bump"])
             old = self.prev or last
             self.touches += sum(last[k] > 0 and old[k] == 0 for k in self.contacts)
             self.prev = last
@@ -98,11 +101,11 @@ class RoomBody:
             "neck": last["pan"] * 1.4,
             "neck_pitch": last["tilt"] * 1.32,
         }
-        return vec, dt, law
+        return vec, dt, law, impact
 
     def respond(self, obs: Observation, history: DriveHistory | None = None, *,
                 fov_deg: float = LEGACY_FOV_DEG) -> tuple[dict[str, float], bool]:
-        body_vec, dt, law = self._body_vector(obs, history)
+        body_vec, dt, law, impact = self._body_vector(obs, history)
         law["fov_deg"] = fov_deg
         zc = self.rt.core
         m_copy = None
@@ -110,7 +113,7 @@ class RoomBody:
             mean_drive = history.drive.mean(axis=0).astype(np.float32)
             m_copy = zc.motor_copy_wave(self.channels, mean_drive)
         res = self.rt.see(obs.left, obs.right, law, dt, body_vec=body_vec, motor_copy=m_copy,
-                          explore=self.explore, pcm=obs.pcm, body_ports=self.channels)
+                          explore=self.explore, pcm=obs.pcm, body_ports=self.channels, impact=impact)
         self.last_pcm = res["pcm"]
         self.last_mismatch_rms = float(res["mismatch"].norm().item()) * zc.x_min
         self.steps += 1

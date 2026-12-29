@@ -125,7 +125,7 @@ class ZeroCore:
         return mismatch - torch.view_as_complex((current @ b).view(-1, 2))
 
     def step(self, z_in: torch.Tensor, dt: float, *, motor_copy: torch.Tensor | None = None,
-             learn: bool = True, explore: bool = False, windings=()) -> dict[str, torch.Tensor]:
+             learn: bool = True, explore: bool = False, windings=(), impact: float = 0.0) -> dict[str, torch.Tensor]:
         dt = float(dt)
         if dt < 0.0 or not np.isfinite(dt):
             raise ValueError("Invalid exposure interval")
@@ -181,22 +181,26 @@ class ZeroCore:
             self.motor_wave += coupling * ((j0 - j1) * a - j0 * b)
             drive = drive + coupling * keep * ((1.0 - ds) * a - b)
             if learn and dt > 0.0 and float(self.H.norm()) > 1e-9:
-                # Адаптация к застою по макро-сдвигу `H − F`: ловит и упор в стену (постоянный знак),
-                # и 5-герцовое дёргание головой на месте (высокая энергия `motor_wave` при `H ≈ F`).
+                # Адаптация к застою (`H ≈ F`) и физическому удару (`impact` от датчика bump):
+                # 1) реальный удар сразу поднимает фрустрацию (ноцицептивный рефлекс);
+                # 2) при застое или ударе `escape` даёт плавный, но уверенный манёвр разворота
+                #    и отхода (фаза `_stall_phase` крутится плавно ~0.7 рад/с без дёргания).
+                if impact > 0.0:
+                    self.frustration = min(1.0, self.frustration + 0.45 * min(1.0, float(impact)))
                 h_n = float(self.H.norm())
                 b_n = float(b.norm())
                 stall = float(1.0 - b_n / (b_n + 0.08 * h_n + 1e-9))
                 f_keep = float(np.exp(-dt / (2.0 * TAU_S)))
                 if self.frustration > 1e-6:
                     frust = self.frustration
-                    self._stall_phase += (dt / TAU_S) * (1.0 + 2.5 * frust)
+                    self._stall_phase += (dt / TAU_S) * (0.7 + 0.8 * frust)
                     h_dir = self.H / (self.n + self.H.norm().square()).sqrt()
-                    escape = (-1.4 * self.motor_fatigue
-                              + h_dir * (0.30 * frust * complex(np.exp(1j * self._stall_phase)) * self.winding_scale))
-                    self.motor_wave = self.motor_wave + (1.0 - keep) * escape
+                    escape = (-1.6 * self.motor_fatigue
+                              + h_dir * (0.65 * frust * complex(np.exp(1j * self._stall_phase)) * self.winding_scale))
+                    self.motor_wave = self.motor_wave + (1.0 - motor_keep) * (0.70 * escape)
                 mw_n = float(self.motor_wave.norm())
-                effort_level = mw_n / (mw_n + 0.25 * np.sqrt(self.n))
-                self.frustration = f_keep * self.frustration + (1.0 - f_keep) * stall * effort_level
+                effort_level = mw_n / (mw_n + 0.15 * np.sqrt(self.n))
+                self.frustration = f_keep * self.frustration + (1.0 - f_keep) * stall * max(effort_level, 0.35 * stall)
                 self.motor_fatigue = f_keep * self.motor_fatigue + (1.0 - f_keep) * stall * self.motor_wave
         old = self.H
         self.H = keep * old + (1.0 - keep) * z_in

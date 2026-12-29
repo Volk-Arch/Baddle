@@ -70,6 +70,12 @@ class Vision:
         self._sight = None
         self.eye = _REST
         self._velocity = np.zeros(2)
+        self._sal_mem = None
+        self._reflex = np.zeros(2)
+
+    def reflex_effort(self) -> np.ndarray:
+        """Врождённое рефлекторное усилие верхних бугорков на предыдущий стимул (0 при покое)."""
+        return self._reflex.copy()
 
     @property
     def proprioception(self) -> np.ndarray:
@@ -124,6 +130,32 @@ class Vision:
             hue = hue_c.reshape(coarse.rings, coarse.spokes)
         else:
             hue = np.zeros((coarse.rings, coarse.spokes), dtype=np.complex64)
+
+        # Врождённый рефлекс саккады (верхние бугорки): приоритет живому движению и цвету
+        # (руки, створки, яркие предметы), а не статичным серым стыкам стен/потолка.
+        # Сам `see()` глаз не двигает — вектор готовится к следующему физическому шагу `move()`.
+        raw_sal = (4.0 * np.abs(current) + 1.5 * np.abs(hue) + 0.15 * mag) * sight.seen
+        if self._sal_mem is None or self._sal_mem.shape != raw_sal.shape or not same:
+            self._sal_mem = np.zeros_like(raw_sal)
+        nov = np.maximum(0.0, raw_sal - self._sal_mem)
+        vis_vals = nov[sight.seen]
+        if vis_vals.size > 4:
+            med = float(np.median(vis_vals))
+            mad = float(np.median(np.abs(vis_vals - med))) * 1.4826
+            idx = int(np.argmax(nov))
+            r_pk, s_pk = divmod(idx, nov.shape[1])
+            if float(nov[r_pk, s_pk]) > med + max(2.5 * mad, 1e-4):
+                ux, uy = cell_dirs(sight.ecc, sight.alpha)
+                tgt = np.clip((g[0] + float(ux[r_pk, s_pk]), g[1] + float(uy[r_pk, s_pk])), -0.8 * _ORBIT, 0.8 * _ORBIT)
+                dx = tgt - np.asarray(_REST)
+                u_ref = np.clip(dx / (_ORBIT - np.sign(dx) * np.asarray(_REST)), -0.85, 0.85)
+                self._reflex = 0.50 * self._reflex + 0.50 * u_ref
+            else:
+                self._reflex *= 0.80
+        else:
+            self._reflex *= 0.80
+        # Привыкание к текущему стимулу (торможение возврата ~1.5 с) — взгляд не прилипает к стене
+        self._sal_mem = 0.90 * self._sal_mem + 0.10 * raw_sal
 
         # Unit input impedance. Weak currents retain amplitude and phase,
         # while the transmitted power of each retinal band stays below one.
