@@ -125,7 +125,7 @@ class ZeroCore:
         return mismatch - torch.view_as_complex((current @ b).view(-1, 2))
 
     def step(self, z_in: torch.Tensor, dt: float, *, motor_copy: torch.Tensor | None = None,
-             learn: bool = True, explore: bool = False, windings=(), impact: float = 0.0) -> dict[str, torch.Tensor]:
+             windings=(), impact: float = 0.0) -> dict[str, torch.Tensor]:
         dt = float(dt)
         if dt < 0.0 or not np.isfinite(dt):
             raise ValueError("Invalid exposure interval")
@@ -143,7 +143,7 @@ class ZeroCore:
         rest = self.loaded_residual(mismatch, windings, fraction) if windings and fraction > 0. else mismatch
         drive = self.adjoint_read(self.W_tot, rest)
 
-        if learn and dt:
+        if dt:
             fast_y = self.forward_read(self.W[0], u)
             w_load = self.W[0].abs().square().mean(1) / self.k
             u_pow = u.abs().square()[self.lat.nbr].mean(1)
@@ -166,42 +166,41 @@ class ZeroCore:
         # exposure's contribution without disconnecting inertia or adaptation.
         # При накопленной фрустрации (дёргание на месте / зацикливание у стены)
         # петля обратной связи `W† rest` мягко демпфируется `1/(1 + 2*frust)`, гася 5 Гц резонанс.
-        damp = 1.0 / (1.0 + 2.0 * self.frustration) if (explore and learn) else 1.0
+        damp = 1.0 / (1.0 + 2.0 * self.frustration)
         response = (1.0 - motor_keep) * damp * drive
         self.motor_wave = motor_keep * self.motor_wave + response
-        if explore:
-            # Integrate that current through the winding over the same interval.
-            # j0 and j1 are its kernel's moments against exp(−s) and s exp(−s).
-            rate = TAU_S / TAU_MOTOR_S
-            j0 = rate * (keep - motor_keep) / (rate - 1)
-            j1 = (rate * ds * keep - j0) / (rate - 1)
-            a, b = z_in - self.H, self.H - self.fatigue
-            # Incoherent currents from k neighbours add in power.
-            coupling = self.winding_scale * (self.k * (self.n + z_in.norm().square())).rsqrt()
-            self.motor_wave += coupling * ((j0 - j1) * a - j0 * b)
-            drive = drive + coupling * keep * ((1.0 - ds) * a - b)
-            if learn and dt > 0.0 and float(self.H.norm()) > 1e-9:
-                # Адаптация к застою (`H ≈ F`) и физическому удару (`impact` от датчика bump):
-                # 1) реальный удар сразу поднимает фрустрацию (ноцицептивный рефлекс);
-                # 2) при застое или ударе `escape` даёт плавный, но уверенный манёвр разворота
-                #    и отхода (фаза `_stall_phase` крутится плавно ~0.7 рад/с без дёргания).
-                if impact > 0.0:
-                    self.frustration = min(1.0, self.frustration + 0.45 * min(1.0, float(impact)))
-                h_n = float(self.H.norm())
-                b_n = float(b.norm())
-                stall = float(1.0 - b_n / (b_n + 0.08 * h_n + 1e-9))
-                f_keep = float(np.exp(-dt / (2.0 * TAU_S)))
-                if self.frustration > 1e-6:
-                    frust = self.frustration
-                    self._stall_phase += (dt / TAU_S) * (0.7 + 0.8 * frust)
-                    h_dir = self.H / (self.n + self.H.norm().square()).sqrt()
-                    escape = (-1.6 * self.motor_fatigue
-                              + h_dir * (0.65 * frust * complex(np.exp(1j * self._stall_phase)) * self.winding_scale))
-                    self.motor_wave = self.motor_wave + (1.0 - motor_keep) * (0.70 * escape)
-                mw_n = float(self.motor_wave.norm())
-                effort_level = mw_n / (mw_n + 0.15 * np.sqrt(self.n))
-                self.frustration = f_keep * self.frustration + (1.0 - f_keep) * stall * max(effort_level, 0.35 * stall)
-                self.motor_fatigue = f_keep * self.motor_fatigue + (1.0 - f_keep) * stall * self.motor_wave
+        # Integrate that current through the winding over the same interval.
+        # j0 and j1 are its kernel's moments against exp(−s) and s exp(−s).
+        rate = TAU_S / TAU_MOTOR_S
+        j0 = rate * (keep - motor_keep) / (rate - 1)
+        j1 = (rate * ds * keep - j0) / (rate - 1)
+        a, b = z_in - self.H, self.H - self.fatigue
+        # Incoherent currents from k neighbours add in power.
+        coupling = self.winding_scale * (self.k * (self.n + z_in.norm().square())).rsqrt()
+        self.motor_wave += coupling * ((j0 - j1) * a - j0 * b)
+        drive = drive + coupling * keep * ((1.0 - ds) * a - b)
+        if dt > 0.0 and float(self.H.norm()) > 1e-9:
+            # Адаптация к застою (`H ≈ F`) и физическому удару (`impact` от датчика bump):
+            # 1) реальный удар сразу поднимает фрустрацию (ноцицептивный рефлекс);
+            # 2) при застое или ударе `escape` даёт плавный, но уверенный манёвр разворота
+            #    и отхода (фаза `_stall_phase` крутится плавно ~0.7 рад/с без дёргания).
+            if impact > 0.0:
+                self.frustration = min(1.0, self.frustration + 0.45 * min(1.0, float(impact)))
+            h_n = float(self.H.norm())
+            b_n = float(b.norm())
+            stall = float(1.0 - b_n / (b_n + 0.08 * h_n + 1e-9))
+            f_keep = float(np.exp(-dt / (2.0 * TAU_S)))
+            if self.frustration > 1e-6:
+                frust = self.frustration
+                self._stall_phase += (dt / TAU_S) * (0.7 + 0.8 * frust)
+                h_dir = self.H / (self.n + self.H.norm().square()).sqrt()
+                escape = (-1.6 * self.motor_fatigue
+                          + h_dir * (0.65 * frust * complex(np.exp(1j * self._stall_phase)) * self.winding_scale))
+                self.motor_wave = self.motor_wave + (1.0 - motor_keep) * (0.70 * escape)
+            mw_n = float(self.motor_wave.norm())
+            effort_level = mw_n / (mw_n + 0.15 * np.sqrt(self.n))
+            self.frustration = f_keep * self.frustration + (1.0 - f_keep) * stall * max(effort_level, 0.35 * stall)
+            self.motor_fatigue = f_keep * self.motor_fatigue + (1.0 - f_keep) * stall * self.motor_wave
         old = self.H
         self.H = keep * old + (1.0 - keep) * z_in
         self.fatigue = keep * self.fatigue + ds * keep * old + (1.0 - (1.0 + ds) * keep) * z_in

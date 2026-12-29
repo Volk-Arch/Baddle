@@ -81,7 +81,7 @@ def run_tables(folder: Path, exposure_s: float = 4.0, free_s: float = 6.0, memor
                 if not loaded["ok"]:
                     raise RuntimeError(f"Cannot load {memory}: {loaded['error']}")
             born = rt.core.lived_to
-            body = RoomBody(rt, dual=True, effort=True, explore=True)
+            body = RoomBody(rt, dual=True, effort=True)
             rec = Rewind(capacity=len(prefix) + int(np.ceil(free_s / DT)) + 4)
             geom = prefix[-1].state["tables"]
             bi = geom["ball"]

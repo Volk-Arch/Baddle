@@ -152,19 +152,16 @@ class Runtime(PersistenceMixin):
         return reply_note, audio_b64
 
     def see(self, frame, frame_right=None, law: dict | None = None, dt: float = 0.1,
-            *, body_vec: np.ndarray | None = None, motor_copy=None, explore: bool = False, pcm=None,
+            *, body_vec: np.ndarray | None = None, motor_copy=None, pcm=None,
             body_ports=(), impact: float = 0.0) -> dict:
         self.law = law or {"fov_deg": 90.0, "toe": 0.0}
         with self._core:
             zc = self.core
             # The effort held since the preceding exposure moves the eye.
-            # В живом исследовании (`explore=True`) к выученной волне `EYE_PORTS`
-            # добавляется врождённый саккадный рефлекс верхних бугорков;
-            # фактическое усилие честно идёт в копию `ocular`, чтобы `W` учился саккадам.
-            effort = zc.act(EYE_PORTS)
-            if explore:
-                reflex = self.vision.reflex_effort()
-                effort = np.clip(np.asarray(effort, dtype=float) + reflex, -1.0, 1.0).tolist()
+            # К выученной волне `EYE_PORTS` всегда добавляется врождённый рефлекс саккады
+            # (на ровном кадре он 0); фактическое усилие идёт в копию `ocular`, чтобы `W` учился саккадам.
+            effort = np.clip(np.asarray(zc.act(EYE_PORTS), dtype=float) + self.vision.reflex_effort(),
+                             -1.0, 1.0).tolist()
             velocity = self.vision.move(effort, dt)
             orbit = np.concatenate((self.vision.proprioception, velocity))
             ocular = zc.motor_copy_wave(EYE_PORTS, effort)
@@ -180,7 +177,7 @@ class Runtime(PersistenceMixin):
             audible = pcm is not None and np.any(pcm)
             if audible:
                 z = z + self._ear(pcm)
-            out = zc.step(z, dt, motor_copy=motor_copy, explore=explore,
+            out = zc.step(z, dt, motor_copy=motor_copy,
                           windings=(*body_ports, *EYE_PORTS), impact=impact)
             self._clock += float(dt)
             self.imagery.imprint("eye", zc.H, frame)

@@ -55,8 +55,7 @@ def probe(head: Head, trained: ZeroCore, ref: float, polarity: int, mode: str, s
         if i == 0 and abs(pos) > 1e-6:
             raise ValueError("Head did not start at rest at zero")
         z = b.project(grating(pos))
-        b.step(z, DT, motor_copy=pole * cmd if abs(cmd) > 1e-6 else None,
-               explore=mode in ("explore", "no_adjoint"), windings=PORTS)
+        b.step(z, DT, motor_copy=pole * cmd if abs(cmd) > 1e-6 else None, windings=PORTS)
         cmd = b.act(PORTS, open_loop=(mode == "open"))[0]
         gains.append(np.degrees(RAD_PER_PAN * (abs(ref) - abs(ref - pos))))
     return gains
@@ -72,7 +71,7 @@ def run_benchmark(seeds: list[int], steps: int = 80, polarity: int | None = None
     polarities = (1, -1) if paired else (1,)
     if polarity is not None:
         polarities = (polarity,)
-    modes = ("intact", "explore", "no_adjoint") if paired else ("intact", "open")
+    modes = ("intact", "no_adjoint") if paired else ("intact", "open")
     gains = {mode: [] for mode in modes}
     with Head() as head:
         practice, poses = record(head, 0.5)

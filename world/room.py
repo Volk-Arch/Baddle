@@ -50,7 +50,7 @@ class ExposureClock:
 class RoomBody:
     """Thin physical transducer between Baddle_World and ZeroCore (zero rewards, zero metadata)."""
 
-    def __init__(self, rt, *, dual: bool = True, effort: bool = True, explore: bool = True):
+    def __init__(self, rt, *, dual: bool = True, effort: bool = True):
         self.rt = rt
         self.ports, self.senses = anatomy(dual)
         self.contacts = ("touch", "left_touch") if dual else ("touch",)
@@ -59,7 +59,6 @@ class RoomBody:
         self.last_motor_effort = {}
         self.last_expectation_effect = {}
         self.effort = bool(effort)
-        self.explore = bool(explore)
         self.prev = None
         self.steps = self.touches = 0
         self.elapsed = 0.0
@@ -113,7 +112,7 @@ class RoomBody:
             mean_drive = history.drive.mean(axis=0).astype(np.float32)
             m_copy = zc.motor_copy_wave(self.channels, mean_drive)
         res = self.rt.see(obs.left, obs.right, law, dt, body_vec=body_vec, motor_copy=m_copy,
-                          explore=self.explore, pcm=obs.pcm, body_ports=self.channels, impact=impact)
+                          pcm=obs.pcm, body_ports=self.channels, impact=impact)
         self.last_pcm = res["pcm"]
         self.last_mismatch_rms = float(res["mismatch"].norm().item()) * zc.x_min
         self.steps += 1

@@ -78,7 +78,7 @@ class BaddleZeroOrganismTests(TestCase):
     @skipUnless(os.environ.get("BADDLE_TEST_ROOM") == "1", "needs Godot and Baddle_World")
     def test_04_live_godot_cradle_autonomous_exploration_on_zerocore(self):
         rt = Runtime(auto_load=False, n=1024, k=32, seed=42)
-        body = RoomBody(rt, dual=True, effort=True, explore=True)
+        body = RoomBody(rt, dual=True, effort=True)
         with Room("cradle", dual=True, continuous=True, effort=True, muscles=True,
                   audio_channels=2, wall_hz=None) as room:
             cmd = None

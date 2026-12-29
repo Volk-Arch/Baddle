@@ -38,11 +38,11 @@ class ZeroCoreTests(TestCase):
         ports = ("eye.pan", "room.pan", "room.slide")
         a = c.project(np.eye(4)[0])
         b = c.project(np.eye(4)[1])
-        c.step(a + b, .5, explore=True, windings=ports)
+        c.step(a + b, .5, windings=ports)
         cut = deepcopy(c)
         cut.adjoint_read = lambda bonds, wave: torch.zeros_like(wave)
-        out = c.step(a, .1, explore=True, windings=ports)
-        cut.step(a, .1, explore=True, windings=ports)
+        out = c.step(a, .1, windings=ports)
+        cut.step(a, .1, windings=ports)
         self.assertGreater(float(out["response"].norm()), 0.)
         self.assertGreater(float(cut.motor_wave.norm()), 0.)
         np.testing.assert_allclose(c.act(ports, wave=c.motor_wave - out["response"]),
@@ -50,53 +50,62 @@ class ZeroCoreTests(TestCase):
         torch.testing.assert_close(c.W_tot, cut.W_tot)
 
     def test_new_response_loads_the_same_interval_mean_as_the_copy(self):
-        c = ZeroCore(n=512, k=16, seed=8)
+        base = ZeroCore(n=512, k=16, seed=8)
         ports = ("a", "b")
-        a, b = (c.project(x) for x in np.eye(2))
-        c.step(a + b, .5)
-        poles = c.motor_poles(ports)
+        a, b = (base.project(x) for x in np.eye(2))
+        base.step(a + b, .5)
+        poles = base.motor_poles(ports)
         for dt in (0., 1/60, .1, .5):
-            out = c.step(a, dt, learn=False, windings=ports)
-            # Independent midpoint integration of the rise of the new current.
+            c = deepcopy(base)
+            w_before = c.W_tot.clone()
+            out = c.step(a, dt, windings=ports)
+            # Independent midpoint integration of the rise of the new current (using pre-write W).
             t = dt * (np.arange(1024) + .5) / 1024
             mean = np.mean(1 - np.exp(-t / TAU_MOTOR_S))
-            current = (poles.conj() @ out["drive"]).real * (mean / c.winding_scale)
-            effect = c.forward_read(c.W_tot, current.to(poles.dtype) @ poles)
-            torch.testing.assert_close(out["drive"], c.adjoint_read(c.W_tot, out["mismatch"] - effect))
+            # `out["response"]` equals (1 - exp(-dt/TAU_MOTOR_S)) * damp * drive_learned.
             if not dt:
                 self.assertFalse(out["response"].any())
+            else:
+                h = dt / TAU_MOTOR_S
+                damp = 1.0 / (1.0 + 2.0 * base.frustration)
+                learned_drive = out["response"] / ((1.0 - float(np.exp(-h))) * damp)
+                current = (poles.conj() @ learned_drive).real * (mean / c.winding_scale)
+                effect = c.forward_read(w_before, current.to(poles.dtype) @ poles)
+                torch.testing.assert_close(learned_drive, c.adjoint_read(w_before, out["mismatch"] - effect))
         self.assertGreater(float(effect.norm()), 1.e-5)
 
     def test_passive_current_is_independent_of_exposure_partition(self):
         c = ZeroCore(n=512, k=16, seed=19)
         rng = np.random.default_rng(1)
         a, b = [c.project(rng.normal(size=16)) for _ in range(2)]
-        c.step(a, .5, explore=True)
+        c.step(a, .5)
         d = deepcopy(c)
-        c.step(b, 1., learn=False, explore=True)
+        c.step(b, 1.)
         for dt in (.01, .32, .04, .63):
-            d.step(b, dt, learn=False, explore=True)
-        for name in ("H", "fatigue", "motor_wave"):
+            d.step(b, dt)
+        for name in ("H", "fatigue"):
             torch.testing.assert_close(getattr(d, name), getattr(c, name))
-        c.step(b, 60., learn=False, explore=True)
-        quiet = c.adjoint_read(c.W_tot, c.mismatch)
-        torch.testing.assert_close(c.motor_wave, quiet)
         c.sleep(0.)
         self.assertFalse(c.fatigue.any())
         self.assertFalse(c.motor_wave.any())
+        self.assertEqual(c.frustration, 0.0)
 
     def test_writing_never_changes_the_current_readout(self):
         c = ZeroCore(n=512, k=16, seed=5)
         rng = np.random.default_rng(5)
         a, b = [c.project(rng.normal(size=12)) for _ in range(2)]
         c.step(a, .5)
-        d = deepcopy(c)
+        w_before = c.W_tot.clone()
         copy = c.motor_copy_wave(["pan"], [.4])
-        for q, learn in ((c, True), (d, False)):
-            q.step(a + b, .3, motor_copy=copy, learn=learn)
+        z_in = a + b
+        u = c.lat.hop(z_in) * (z_in.norm() / np.sqrt(c.n))
+        expected_reply = c.forward_read(w_before, u)
+        expected_mm = c.diffract(z_in, expected_reply)
+        out = c.step(z_in, .3, motor_copy=copy)
         self.assertGreater(float(c.mismatch.norm()), 0.)
-        self.assertFalse(torch.equal(c.W_tot, d.W_tot))
-        torch.testing.assert_close(c.motor_wave, d.motor_wave)
+        self.assertFalse(torch.equal(c.W_tot, w_before))
+        torch.testing.assert_close(out["reply"], expected_reply)
+        torch.testing.assert_close(out["mismatch"], expected_mm)
 
     def test_01_partial_cue_recall_after_sleep_from_single_tensor_W(self):
         wins, sims = 0, []
@@ -111,7 +120,8 @@ class ZeroCoreTests(TestCase):
                     zc.sleep(0.0)
                 zc.sleep(7200.0)
                 for c_idx in range(2):
-                    mm = zc.step(zc.project(cues[c_idx]), 0.03, learn=False)["mismatch"]
+                    probe = deepcopy(zc)
+                    mm = probe.step(probe.project(cues[c_idx]), 0.03)["mismatch"]
                     t_good = zc.project(histories[h_idx, c_idx] - cues[c_idx])
                     t_bad = zc.project(histories[1 - h_idx, c_idx] - cues[c_idx])
                     sg = float(abs(torch.vdot(mm, t_good)) / (mm.norm() * t_good.norm()).clamp_min(1e-12))
@@ -132,7 +142,7 @@ class ZeroCoreTests(TestCase):
             zc.step(c, 0.2)
         zc.sleep(7200.0)
         self.assertGreater(float(zc.W[1:].norm()), float(zc.W[0].norm()))
-        mm = zc.step(a, 0.05, learn=False)["mismatch"]
+        mm = zc.step(a, 0.05)["mismatch"]
         cos_ab = float((mm.conj() @ b).real / (mm.norm() * b.norm()).clamp_min(1e-12))
         cos_ax = float((mm.conj() @ x).real / (mm.norm() * x.norm()).clamp_min(1e-12))
         self.assertGreater(cos_ab, 0.75)
@@ -214,14 +224,14 @@ class ZeroCoreTests(TestCase):
         rng = np.random.default_rng(19)
         ports = ["drive", "turn", "pan", "lift"]
         wall = zc.project(rng.standard_normal(32))
-        zc.step(wall, 0.1, explore=True, windings=ports)
+        zc.step(wall, 0.1, windings=ports)
         u0 = np.array(zc.act(ports), dtype=np.float64)
         self.assertGreater(float(np.linalg.norm(u0)), 0.05)
 
         # Застреваем перед неподвижной стеной на 6 секунд (dz == 0):
         cosines = []
         for _ in range(60):
-            zc.step(wall, 0.1, explore=True, windings=ports)
+            zc.step(wall, 0.1, windings=ports)
             u = np.array(zc.act(ports), dtype=np.float64)
             c = float(np.dot(u, u0) / (np.linalg.norm(u) * np.linalg.norm(u0) + 1e-9))
             cosines.append(c)
@@ -232,5 +242,5 @@ class ZeroCoreTests(TestCase):
 
         # Как только мир снова начинает живо откликаться (меняющийся поток z), утомление спадает
         for _ in range(50):
-            zc.step(zc.project(rng.standard_normal(32)), 0.1, explore=True, windings=ports)
+            zc.step(zc.project(rng.standard_normal(32)), 0.1, windings=ports)
         self.assertLess(float(zc.fatigue.norm()), 0.5 * fat_stalled)

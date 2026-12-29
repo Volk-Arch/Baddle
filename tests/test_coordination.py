@@ -27,12 +27,11 @@ class CoordinationTests(TestCase):
         self.assertEqual(totals["all_three"], 1)
 
     def test_single_joint_copy_reversal_and_matching_rewire(self):
-        trials = run(range(4, 6), learn=False)
-        for suffix in ("", "_explore"):
-            self.assertEqual(trials["opposite" + suffix]["n"], 4)
-            reversed_hand = trials["reversed" + suffix]
-            for wire in ("intact", "rewired"):
-                normal = trials[wire + suffix]
-                self.assertEqual(normal["n"], 4)
-                self.assertGreater(normal["all_three"], reversed_hand["all_three"])
-                self.assertLess(normal["hand_error_rad"], reversed_hand["hand_error_rad"])
+        trials = run(range(4, 6))
+        self.assertEqual(trials["opposite"]["n"], 4)
+        reversed_hand = trials["reversed"]
+        for wire in ("intact", "rewired"):
+            normal = trials[wire]
+            self.assertEqual(normal["n"], 4)
+            self.assertGreater(normal["all_three"], reversed_hand["all_three"])
+            self.assertLess(normal["hand_error_rad"], reversed_hand["hand_error_rad"])

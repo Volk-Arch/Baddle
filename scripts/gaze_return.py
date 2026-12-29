@@ -49,13 +49,12 @@ def run(seeds=range(4, 12)):
                 for _ in range(40):
                     trained.step(light, .1)
                 trained.sleep(7200.)
-                for explore in (False, True):
-                    rt.vision.interrupt()
-                    rt.substrate.core = deepcopy(trained)
-                    rt.see(image, image, explore=explore)
-                    view = rt.see(image, image, explore=explore)
-                    angle = float(np.degrees(view["gaze"][0]))
-                    gains[label + ("_explore" if explore else "")].append(side * angle)
+                rt.vision.interrupt()
+                rt.substrate.core = deepcopy(trained)
+                rt.see(image, image)
+                view = rt.see(image, image)
+                angle = float(np.degrees(view["gaze"][0]))
+                gains[label].append(side * angle)
     return {k: dict(n=len(a), toward=sum(x > 0 for x in a), signed_deg=round(float(np.mean(a)), 3))
             for k, a in gains.items()}
 

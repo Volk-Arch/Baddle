@@ -21,12 +21,14 @@ TONE = (.2 * np.sin(2 * np.pi * 440 * np.arange(SR // 10) / SR)).astype(np.float
 class SensoryIntervalTests(TestCase):
     def test_room_change_compares_two_simultaneous_exposures(self):
         rt = Runtime(n=512, k=16, seed=19)
-        body = RoomBody(rt, explore=False)
+        body = RoomBody(rt)
         drive = np.full((6, len(body.channels)), .03, np.float32)
         history = DriveHistory(drive, np.zeros((6, len(body.senses))), 6)
         obs = Observation(IMAGE, IMAGE, {}, np.column_stack([TONE, TONE]))
         body.respond(obs, history, fov_deg=150.)
         previous = rt.core.prev_z.clone()
+        # Для сравнения двух идентичных входов фиксируем позу глаза в самом тесте.
+        rt.core.motor_wave.zero_()
         body.respond(obs, history, fov_deg=150.)
         self.assertEqual(rt.law["fov_deg"], 150.)
         self.assertEqual(set(body.last_expectation_effect), set(body.windings))

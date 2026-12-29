@@ -55,14 +55,14 @@ def familiar(base, angle, hand_angle):
     return c
 
 
-def probe(trained, explore, *, learn=True, hand_polarity=1):
+def probe(trained, *, hand_polarity=1):
     """The free organism receives only current light and its own last effort."""
     c = deepcopy(trained)
     p = np.zeros(3)
     copy = None
     path = []
     for _ in range(40):
-        c.step(c.project(strip(*p)), DT, motor_copy=copy, learn=learn, explore=explore, windings=PORTS)
+        c.step(c.project(strip(*p)), DT, motor_copy=copy, windings=PORTS)
         cmd = np.asarray(c.act(PORTS))
         copy = c.motor_copy_wave(PORTS, cmd)
         p = np.clip(p + TRAVEL * cmd * (1, 1, hand_polarity), -1., 1.)
@@ -86,25 +86,22 @@ def score(rows):
                 separation_rad=float(np.mean(abs(gaze - hand))))
 
 
-def run(seeds, *, learn=True):
+def run(seeds):
     results = defaultdict(list)
     for seed in seeds:
         for label, wire in (("intact", 1), ("absent", 0), ("reversed", -1)):
             base = practice(seed, wire)
             for angle in (-.4, .4):
                 trained = familiar(base, angle, angle)
+                path = probe(trained)
+                results[label].append((angle, angle, path[-1]))
                 if wire == 1:
                     opposite = familiar(base, angle, -angle)
-                for explore in (False, True):
-                    suffix = "_explore" if explore else ""
-                    path = probe(trained, explore, learn=learn)
-                    results[label + suffix].append((angle, angle, path[-1]))
-                    if wire == 1:
-                        counter = probe(opposite, explore, learn=learn)
-                        results["opposite" + suffix].append((angle, -angle, counter[-1]))
-                    if wire == -1:
-                        restored = probe(trained, explore, learn=learn, hand_polarity=-1)
-                        results["rewired" + suffix].append((angle, angle, restored[-1]))
+                    counter = probe(opposite)
+                    results["opposite"].append((angle, -angle, counter[-1]))
+                if wire == -1:
+                    restored = probe(trained, hand_polarity=-1)
+                    results["rewired"].append((angle, angle, restored[-1]))
     return {key: score(rows) for key, rows in results.items()}
 
 
@@ -112,8 +109,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--first", type=int, default=4)
     parser.add_argument("--seeds", type=int, default=16)
-    parser.add_argument("--freeze", action="store_true", help="Disable writing only during free movement")
     args = parser.parse_args()
     if args.seeds < 1:
         parser.error("At least one seed is required")
-    print(json.dumps(run(range(args.first, args.first + args.seeds), learn=not args.freeze), indent=2))
+    print(json.dumps(run(range(args.first, args.first + args.seeds)), indent=2))
