@@ -140,10 +140,16 @@ def installation():
     room = Path(os.environ.get("BADDLE_WORLD", Path(__file__).resolve().parents[2] / "Baddle_World"))
     if not (room / "project.godot").is_file():
         raise FileNotFoundError(f"Не найден {room / 'project.godot'}. Задайте BADDLE_WORLD.")
-    local = room / ".engine" / "Godot_v4.5.1-stable_win64.exe"
-    exe = os.environ.get("BADDLE_GODOT") or (str(local) if local.is_file() else shutil.which("godot4") or shutil.which("godot"))
+    candidates = (
+        room / ".engine" / "Godot_v4.5.1-stable_win64.exe",
+        room / ".engine" / "Godot_v4.5.1-stable_linux.x86_64",
+        room / ".engine" / "Godot_v4.5.1-stable_linux.arm64",
+        room / ".engine" / "Godot.app" / "Contents" / "MacOS" / "Godot",
+    )
+    local = next((p for p in candidates if p.is_file()), None)
+    exe = os.environ.get("BADDLE_GODOT") or (str(local) if local else shutil.which("godot4") or shutil.which("godot"))
     if not exe or not Path(exe).is_file():
-        raise FileNotFoundError("Укажите путь к исполняемому файлу Godot 4.5 в BADDLE_GODOT.")
+        raise FileNotFoundError("Укажите путь к исполняемому файлу Godot 4.5 в BADDLE_GODOT или запустите Baddle_World/setup.ps1 (setup.sh).")
     return room, exe
 
 
