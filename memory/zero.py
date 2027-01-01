@@ -35,6 +35,8 @@ class ZeroCore:
         self.W_tot = torch.zeros((self.n, self.k), dtype=torch.complex64, device=dev)
         self.H = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.mismatch = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.forecast = torch.zeros(self.n, dtype=torch.complex64, device=dev)
+        self.horizon = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.motor_wave = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.fatigue = torch.zeros(self.n, dtype=torch.complex64, device=dev)
         self.motor_fatigue = torch.zeros(self.n, dtype=torch.complex64, device=dev)
@@ -133,6 +135,19 @@ class ZeroCore:
         u = self.lat.hop(z_in) * (z_in.norm() / np.sqrt(self.n))
         reply = self.forward_read(self.W_tot, u)
         mismatch = self.diffract(z_in, reply)
+        # Естественный 2-й шаг внутреннего конуса будущего на тех же рёбрах W_tot (ряд Неймана)
+        if float(mismatch.norm()) > 1e-9:
+            u2 = self.lat.hop(mismatch) * (mismatch.norm() / np.sqrt(self.n))
+            horizon = self.diffract(mismatch, self.forward_read(self.W_tot, u2))
+        else:
+            horizon = mismatch.new_zeros(self.n)
+        # Постоянное внутреннее предвосхищение `self.forecast`: остаток между
+        # уже представленным будущим и приходящим миром z_in (0 при совпадении)
+        if float(self.forecast.norm()) > 1e-9:
+            p_in = z_in.norm().square().clamp_min(1e-30)
+            f_gap = self.forecast - z_in * ((z_in.conj() @ self.forecast) / p_in)
+        else:
+            f_gap = mismatch.new_zeros(self.n)
         pred_delta = self.forward_read(self.W_tot, motor_copy) if motor_copy is not None else z_in * 0
         # Both directions must read the same bonds before this exposure writes.
         h = dt / TAU_MOTOR_S
@@ -140,7 +155,9 @@ class ZeroCore:
         # W learns from mean effort over an interval. Match that measure
         # on the return path: mean of 1-exp(-t/tau) from 0 to dt.
         fraction = 1. + float(np.expm1(-h)) / h if h else 0.
-        rest = self.loaded_residual(mismatch, windings, fraction) if windings and fraction > 0. else mismatch
+        # Единый ток рассогласования: мгновенный склон `mismatch` + незавершённое предвосхищение `f_gap`
+        active = mismatch + f_gap
+        rest = self.loaded_residual(active, windings, fraction) if windings and fraction > 0. else active
         drive = self.adjoint_read(self.W_tot, rest)
 
         if dt:
@@ -205,10 +222,15 @@ class ZeroCore:
         self.H = keep * old + (1.0 - keep) * z_in
         self.fatigue = keep * self.fatigue + ds * keep * old + (1.0 - (1.0 + ds) * keep) * z_in
         self.mismatch = mismatch
+        self.horizon = horizon
+        # Внутренняя модель будущего непрерывно обновляется вдоль открытого 2-шагового конуса
+        cone = mismatch + horizon
+        self.forecast = keep * f_gap + (1.0 - keep) * cone
         self.lived_to += dt
         self.steps += 1
         self.prev_z, self.prev_u = z_in.detach(), u.detach()
-        return {"reply": reply, "mismatch": mismatch, "predicted_delta": pred_delta,
+        return {"reply": reply, "mismatch": mismatch, "horizon": horizon,
+                "forecast": self.forecast, "predicted_delta": pred_delta,
                 "drive": drive, "response": response}
 
     def act(self, channels: list[str] | tuple[str, ...], *, open_loop: bool = False,
@@ -230,6 +252,8 @@ class ZeroCore:
             self.W_tot.copy_(torch.view_as_complex(torch.tensordot(self._cap, torch.view_as_real(self.W), dims=([-1], [0]))))
         self.H.zero_()
         self.mismatch.zero_()
+        self.forecast.zero_()
+        self.horizon.zero_()
         self.motor_wave.zero_()
         self.fatigue.zero_()
         self.motor_fatigue.zero_()
